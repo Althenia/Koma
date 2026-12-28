@@ -57,18 +57,26 @@ Invoke-Cargo @('clippy', '--workspace', '--all-targets', '--target', $target, '-
 Invoke-Cargo @('test', '--workspace', '--target', $target, '--locked')
 Invoke-Cargo @('build', '--release', '--target', $target, '--locked', '-p', 'koma-desktop')
 
-$dir = Join-Path (Get-Location) "target/$target/release"
+$dir = Join-Path (Get-Location) "target\$target\release"
 $login = Join-Path $dir 'login'
 New-Item $login -ItemType Directory -Force | Out-Null
-$zip = Join-Path (Get-Location) 'target/webview.zip'
+$zip = Join-Path (Get-Location) 'target\webview.zip'
 $webviewVersion = '1.0.3537.50'
 Invoke-WebRequest -UseBasicParsing "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/$webviewVersion/microsoft.web.webview2.$webviewVersion.nupkg" -OutFile $zip
 if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne '5ea526bbd728adda0da4d31219267e96460494a427e4894c4e09d9f320f4b9aa') { throw 'Unexpected WebView2 SDK hash' }
-Expand-Archive $zip -DestinationPath target/sdk -Force
-Copy-Item target/sdk/lib/net462/Microsoft.Web.WebView2.Core.dll,target/sdk/lib/net462/Microsoft.Web.WebView2.WinForms.dll,target/sdk/runtimes/win-x64/native/WebView2Loader.dll,target/sdk/LICENSE.txt,target/sdk/NOTICE.txt $login -Force
+Expand-Archive $zip -DestinationPath target\sdk -Force
+Copy-Item target\sdk\lib\net462\Microsoft.Web.WebView2.Core.dll,target\sdk\lib\net462\Microsoft.Web.WebView2.WinForms.dll,target\sdk\runtimes\win-x64\native\WebView2Loader.dll,target\sdk\LICENSE.txt,target\sdk\NOTICE.txt $login -Force
 
 $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-& $compiler /nologo /target:winexe /platform:x64 "/out:$login/SignIn.exe" "/lib:$login" /reference:System.Web.Extensions.dll,System.Windows.Forms.dll,System.Drawing.dll,Microsoft.Web.WebView2.Core.dll,Microsoft.Web.WebView2.WinForms.dll apps/desktop/SignIn.cs
+$signInOut = Join-Path $login 'SignIn.exe'
+$signInSrc = Join-Path (Get-Location) 'apps\desktop\SignIn.cs'
+& $compiler '/nologo' '/target:winexe' '/platform:x64' "/out:$signInOut" "/lib:$login" `
+    '/reference:System.Web.Extensions.dll' `
+    '/reference:System.Windows.Forms.dll' `
+    '/reference:System.Drawing.dll' `
+    '/reference:Microsoft.Web.WebView2.Core.dll' `
+    '/reference:Microsoft.Web.WebView2.WinForms.dll' `
+    $signInSrc
 if ($LASTEXITCODE -ne 0) { throw 'Sign-in helper compilation failed' }
 
 $cert = $null
@@ -93,6 +101,8 @@ if (-not $SkipInstaller) {
     $iscc = Get-Command iscc.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
     if (-not $iscc) {
         foreach ($cand in @(
+            "$env:ProgramFiles\Inno Setup 7\ISCC.exe",
+            "${env:ProgramFiles(x86)}\Inno Setup 7\ISCC.exe",
             "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
             "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
             "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
@@ -100,10 +110,11 @@ if (-not $SkipInstaller) {
             if (Test-Path $cand) { $iscc = $cand; break }
         }
     }
-    if (-not $iscc) { throw 'Inno Setup 6 (ISCC.exe) not found' }
+    if (-not $iscc) { throw 'Inno Setup (ISCC.exe) not found' }
     $installerBase = "Koma-Setup-$Version-x64"
-    $installerPath = Join-Path (Get-Location) "target/$installerBase.exe"
-    & $iscc "/DMyAppVersion=$Version" "/DMyAppCommit=$Commit" "/DMySourceDir=$dir" "/DMyRepoDir=$(Get-Location)" "/DMyOutputDir=$(Join-Path (Get-Location) 'target')" "/DMyOutputBaseFilename=$installerBase" installer/koma.iss
+    $installerPath = Join-Path (Get-Location) "target\$installerBase.exe"
+    $issPath = Join-Path (Get-Location) 'installer\koma.iss'
+    & $iscc "/DMyAppVersion=$Version" "/DMyAppCommit=$Commit" "/DMySourceDir=$dir" "/DMyRepoDir=$(Get-Location)" "/DMyOutputDir=$(Join-Path (Get-Location) 'target')" "/DMyOutputBaseFilename=$installerBase" $issPath
     if ($LASTEXITCODE -ne 0) { throw 'Inno Setup compilation failed' }
     if ($cert) {
         Sign-Binary -Path $installerPath -Cert $cert
