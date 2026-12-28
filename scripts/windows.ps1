@@ -36,11 +36,33 @@ function Invoke-Cargo {
     if ($LASTEXITCODE -ne 0) { throw "cargo $CargoArgs failed" }
 }
 
+function Find-SignTool {
+    $cmd = Get-Command signtool.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
+    if ($cmd) { return $cmd }
+    $kitsRoot = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
+    if (Test-Path $kitsRoot) {
+        $found = Get-ChildItem $kitsRoot -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match '\\x64\\' } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1 -ExpandProperty FullName
+        if ($found) { return $found }
+    }
+    return $null
+}
+
+$script:SignToolPath = $null
+$script:SignPassPlain = $null
+
 function Sign-Binary {
-    param([string]$Path, [System.Security.Cryptography.X509Certificates.X509Certificate2]$Cert)
-    $sig = Set-AuthenticodeSignature -FilePath $Path -Certificate $Cert -HashAlgorithm SHA256 -TimestampServer 'http://timestamp.digicert.com'
-    if ($sig.Status -eq 'HashMismatch' -or -not $sig.SignerCertificate) {
-        $sig = Set-AuthenticodeSignature -FilePath $Path -Certificate $Cert -HashAlgorithm SHA256
+    param([string]$Path)
+    if (-not $script:SignToolPath) {
+        $script:SignToolPath = Find-SignTool
+        if (-not $script:SignToolPath) { throw 'signtool.exe not found in PATH or Windows Kits' }
+    }
+    & $script:SignToolPath sign /fd SHA256 /f $SignPfx /p $script:SignPassPlain /tr 'http://timestamp.digicert.com' /td SHA256 $Path
+    if ($LASTEXITCODE -ne 0) {
+        & $script:SignToolPath sign /fd SHA256 /f $SignPfx /p $script:SignPassPlain $Path
+        if ($LASTEXITCODE -ne 0) { throw "signtool failed for $Path (exit $LASTEXITCODE)" }
     }
     $check = Get-AuthenticodeSignature -FilePath $Path
     if (-not $check.SignerCertificate) {
@@ -79,17 +101,15 @@ $signInSrc = Join-Path (Get-Location) 'apps\desktop\SignIn.cs'
     $signInSrc
 if ($LASTEXITCODE -ne 0) { throw 'Sign-in helper compilation failed' }
 
-$cert = $null
+$doSign = $false
 if ($SignPfx) {
     if (-not $SignPasswordFile -or -not (Test-Path $SignPasswordFile)) {
         throw 'SignPasswordFile is required when SignPfx is provided'
     }
-    $pass = (Get-Content $SignPasswordFile -Raw).Trim()
-    $secPass = ConvertTo-SecureString $pass -AsPlainText -Force
-    $cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2
-    $cert.Import($SignPfx, $secPass, [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::DefaultKeySet)
-    Sign-Binary -Path (Join-Path $dir 'koma-desktop.exe') -Cert $cert
-    Sign-Binary -Path (Join-Path $login 'SignIn.exe') -Cert $cert
+    $script:SignPassPlain = (Get-Content $SignPasswordFile -Raw).Trim()
+    $doSign = $true
+    Sign-Binary -Path (Join-Path $dir 'koma-desktop.exe')
+    Sign-Binary -Path (Join-Path $login 'SignIn.exe')
 }
 
 $portableZip = Join-Path (Get-Location) 'target/Koma-x64.zip'
@@ -116,8 +136,8 @@ if (-not $SkipInstaller) {
     $issPath = Join-Path (Get-Location) 'installer\koma.iss'
     & $iscc "/DMyAppVersion=$Version" "/DMyAppCommit=$Commit" "/DMySourceDir=$dir" "/DMyRepoDir=$(Get-Location)" "/DMyOutputDir=$(Join-Path (Get-Location) 'target')" "/DMyOutputBaseFilename=$installerBase" $issPath
     if ($LASTEXITCODE -ne 0) { throw 'Inno Setup compilation failed' }
-    if ($cert) {
-        Sign-Binary -Path $installerPath -Cert $cert
+    if ($doSign) {
+        Sign-Binary -Path $installerPath
     }
     $artifacts += $installerPath
 }
