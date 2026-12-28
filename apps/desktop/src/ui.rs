@@ -888,6 +888,19 @@ impl Render for Desk {
                 }
                 body = body.child(bar)
             }
+            body = body.child(
+                div()
+                    .pt_2()
+                    .text_xs()
+                    .text_color(rgb(theme.ink_muted))
+                    .child(format!(
+                        "About · Koma {} ({}) · {} · Data: {}",
+                        env!("CARGO_PKG_VERSION"),
+                        env!("KOMA_GIT_SHA"),
+                        env!("KOMA_TARGET"),
+                        root().display()
+                    )),
+            );
         } else if self.tab == 3 {
             let mut has_offline = false;
             for g in &self.lib.entries {

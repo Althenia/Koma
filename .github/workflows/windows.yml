@@ -16,5 +16,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Koma-windows-x64
-          path: target/Koma-x64.zip
+          path: |
+            target/Koma-Setup-*.exe
+            target/Koma-x64.zip
+            target/Koma-*-sbom.cdx.json
+            target/SHA256SUMS.txt
           if-no-files-found: error

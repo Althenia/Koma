@@ -1,26 +1,157 @@
-# Run from a Windows x64 checkout with MSVC and Windows SDK installed.
+# Run from a Windows x64 checkout with MSVC, Windows SDK, and Inno Setup 6 installed.
+param(
+    [string]$Version = '',
+    [string]$Commit = '',
+    [string]$SignPfx = '',
+    [string]$SignPasswordFile = '',
+    [string]$ExpectedThumbprint = '',
+    [switch]$SkipInstaller
+)
+
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
 $target = 'x86_64-pc-windows-msvc'
+
+if (-not $Version) {
+    $cargoToml = Get-Content Cargo.toml -Raw
+    if ($cargoToml -match '(?m)^version\s*=\s*"([^"]+)"') {
+        $Version = $matches[1]
+    } else {
+        throw 'Unable to read workspace version from Cargo.toml'
+    }
+}
+if (-not $Commit) {
+    $gitSha = (& git rev-parse --short=12 HEAD 2>$null)
+    if ($LASTEXITCODE -eq 0 -and $gitSha) {
+        $Commit = $gitSha.Trim()
+    } else {
+        $Commit = 'unknown'
+    }
+}
+$env:KOMA_GIT_SHA = $Commit
+
 function Invoke-Cargo {
     param([string[]]$CargoArgs)
     & cargo @CargoArgs
     if ($LASTEXITCODE -ne 0) { throw "cargo $CargoArgs failed" }
 }
+
+function Sign-Binary {
+    param([string]$Path, [System.Security.Cryptography.X509Certificates.X509Certificate2]$Cert)
+    $sig = Set-AuthenticodeSignature -FilePath $Path -Certificate $Cert -HashAlgorithm SHA256 -TimestampServer 'http://timestamp.digicert.com'
+    if ($sig.Status -eq 'HashMismatch' -or -not $sig.SignerCertificate) {
+        $sig = Set-AuthenticodeSignature -FilePath $Path -Certificate $Cert -HashAlgorithm SHA256
+    }
+    $check = Get-AuthenticodeSignature -FilePath $Path
+    if (-not $check.SignerCertificate) {
+        throw "Authenticode signing failed for $Path"
+    }
+    if ($ExpectedThumbprint -and $check.SignerCertificate.Thumbprint -ne $ExpectedThumbprint) {
+        throw "Unexpected signer thumbprint $($check.SignerCertificate.Thumbprint) on $Path"
+    }
+    Write-Host "Signed $Path => Status=$($check.Status) Thumbprint=$($check.SignerCertificate.Thumbprint)"
+}
+
 Invoke-Cargo @('fmt', '--all', '--', '--check')
 Invoke-Cargo @('clippy', '--workspace', '--all-targets', '--target', $target, '--locked', '--', '-D', 'warnings')
 Invoke-Cargo @('test', '--workspace', '--target', $target, '--locked')
 Invoke-Cargo @('build', '--release', '--target', $target, '--locked', '-p', 'koma-desktop')
+
 $dir = Join-Path (Get-Location) "target/$target/release"
 $login = Join-Path $dir 'login'
 New-Item $login -ItemType Directory -Force | Out-Null
 $zip = Join-Path (Get-Location) 'target/webview.zip'
-$version = '1.0.3537.50'
-Invoke-WebRequest -UseBasicParsing "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/$version/microsoft.web.webview2.$version.nupkg" -OutFile $zip
-if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne '5ea526bbd728adda0da4d31219267e96460494a427e4894c4e09d9f320f4b9aa') {throw 'Unexpected WebView2 SDK hash'}
+$webviewVersion = '1.0.3537.50'
+Invoke-WebRequest -UseBasicParsing "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/$webviewVersion/microsoft.web.webview2.$webviewVersion.nupkg" -OutFile $zip
+if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne '5ea526bbd728adda0da4d31219267e96460494a427e4894c4e09d9f320f4b9aa') { throw 'Unexpected WebView2 SDK hash' }
 Expand-Archive $zip -DestinationPath target/sdk -Force
 Copy-Item target/sdk/lib/net462/Microsoft.Web.WebView2.Core.dll,target/sdk/lib/net462/Microsoft.Web.WebView2.WinForms.dll,target/sdk/runtimes/win-x64/native/WebView2Loader.dll,target/sdk/LICENSE.txt,target/sdk/NOTICE.txt $login -Force
+
 $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 & $compiler /nologo /target:winexe /platform:x64 "/out:$login/SignIn.exe" "/lib:$login" /reference:System.Web.Extensions.dll,System.Windows.Forms.dll,System.Drawing.dll,Microsoft.Web.WebView2.Core.dll,Microsoft.Web.WebView2.WinForms.dll apps/desktop/SignIn.cs
 if ($LASTEXITCODE -ne 0) { throw 'Sign-in helper compilation failed' }
-Compress-Archive -Path "$dir/koma-desktop.exe",$login,docs/GPUI-LICENSE -DestinationPath target/Koma-x64.zip -Force
+
+$cert = $null
+if ($SignPfx) {
+    if (-not $SignPasswordFile -or -not (Test-Path $SignPasswordFile)) {
+        throw 'SignPasswordFile is required when SignPfx is provided'
+    }
+    $pass = (Get-Content $SignPasswordFile -Raw).Trim()
+    $secPass = ConvertTo-SecureString $pass -AsPlainText -Force
+    $cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2
+    $cert.Import($SignPfx, $secPass, [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::DefaultKeySet)
+    Sign-Binary -Path (Join-Path $dir 'koma-desktop.exe') -Cert $cert
+    Sign-Binary -Path (Join-Path $login 'SignIn.exe') -Cert $cert
+}
+
+$portableZip = Join-Path (Get-Location) 'target/Koma-x64.zip'
+Compress-Archive -Path "$dir/koma-desktop.exe",$login,docs/GPUI-LICENSE,docs/INSTALL-GUIDE.md,docs/LICENSES.md -DestinationPath $portableZip -Force
+
+$artifacts = @($portableZip)
+
+if (-not $SkipInstaller) {
+    $iscc = Get-Command iscc.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
+    if (-not $iscc) {
+        foreach ($cand in @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+            "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+        )) {
+            if (Test-Path $cand) { $iscc = $cand; break }
+        }
+    }
+    if (-not $iscc) { throw 'Inno Setup 6 (ISCC.exe) not found' }
+    $installerBase = "Koma-Setup-$Version-x64"
+    $installerPath = Join-Path (Get-Location) "target/$installerBase.exe"
+    & $iscc "/DMyAppVersion=$Version" "/DMyAppCommit=$Commit" "/DMySourceDir=$dir" "/DMyRepoDir=$(Get-Location)" "/DMyOutputDir=$(Join-Path (Get-Location) 'target')" "/DMyOutputBaseFilename=$installerBase" installer/koma.iss
+    if ($LASTEXITCODE -ne 0) { throw 'Inno Setup compilation failed' }
+    if ($cert) {
+        Sign-Binary -Path $installerPath -Cert $cert
+    }
+    $artifacts += $installerPath
+}
+
+$sbomPath = Join-Path (Get-Location) "target/Koma-$Version-sbom.cdx.json"
+$lockLines = Get-Content Cargo.lock
+$components = New-Object System.Collections.ArrayList
+$curName = $null; $curVer = $null
+foreach ($line in $lockLines) {
+    if ($line -eq '[[package]]') {
+        if ($curName -and $curVer) {
+            [void]$components.Add([ordered]@{ type = 'library'; name = $curName; version = $curVer; purl = "pkg:cargo/$curName@$curVer" })
+        }
+        $curName = $null; $curVer = $null
+    } elseif ($line -match '^name = "([^"]+)"') {
+        $curName = $matches[1]
+    } elseif ($line -match '^version = "([^"]+)"') {
+        $curVer = $matches[1]
+    }
+}
+if ($curName -and $curVer) {
+    [void]$components.Add([ordered]@{ type = 'library'; name = $curName; version = $curVer; purl = "pkg:cargo/$curName@$curVer" })
+}
+[void]$components.Add([ordered]@{ type = 'library'; name = 'Microsoft.Web.WebView2'; version = $webviewVersion; purl = "pkg:nuget/Microsoft.Web.WebView2@$webviewVersion" })
+
+$sbom = [ordered]@{
+    bomFormat = 'CycloneDX'
+    specVersion = '1.5'
+    version = 1
+    metadata = [ordered]@{
+        timestamp = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+        component = [ordered]@{
+            type = 'application'
+            name = 'Koma'
+            version = "$Version+$Commit"
+        }
+    }
+    components = $components
+}
+$sbom | ConvertTo-Json -Depth 6 | Set-Content -Path $sbomPath -Encoding UTF8
+$artifacts += $sbomPath
+
+$sumsPath = Join-Path (Get-Location) 'target/SHA256SUMS.txt'
+$sumLines = foreach ($a in $artifacts) {
+    $h = (Get-FileHash $a -Algorithm SHA256).Hash.ToLowerInvariant()
+    "$h  $(Split-Path $a -Leaf)"
+}
+Set-Content -Path $sumsPath -Value $sumLines -Encoding Ascii
