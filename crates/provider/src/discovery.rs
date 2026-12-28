@@ -455,9 +455,23 @@ fn forum_listing(
 }
 
 pub(super) fn matches_chips(g: &Gallery, q: &Query) -> bool {
-    q.chips
-        .iter()
-        .all(|(tag, excluded)| g.tags.contains(tag) != *excluded)
+    q.chips.iter().all(|(tag, excluded)| {
+        let has = if *excluded {
+            g.tags.contains(tag)
+        } else if tag.kind == "language"
+            && tag.name == "japanese"
+            && matches!(g.site, Site::Eh | Site::Ex)
+        {
+            g.tags.contains(tag) || g.effective_language() == Some("japanese")
+        } else if tag.kind == "language"
+            && matches!(tag.name.as_str(), "textless narrative" | "speechless")
+        {
+            g.tags.contains(tag) || g.effective_language() == Some("textless narrative")
+        } else {
+            g.tags.contains(tag)
+        };
+        has != *excluded
+    })
 }
 
 pub(super) fn eh(site: Site, doc: &Html) -> Result<Vec<Gallery>> {

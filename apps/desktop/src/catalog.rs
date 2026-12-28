@@ -436,13 +436,49 @@ pub fn ranked_hints(
     translated: &[(Tag, u8)],
     chinese_first: bool,
 ) -> Vec<(Option<Site>, Tag)> {
+    ranked_hints_inner(query, hits, vocabulary, translated, chinese_first, None, 8)
+}
+
+pub fn ranked_hints_scoped(
+    query: &Query,
+    hits: &[(Site, Tag)],
+    vocabulary: &[Tag],
+    translated: &[(Tag, u8)],
+    chinese_first: bool,
+    namespace_filter: Option<&str>,
+) -> Vec<(Option<Site>, Tag)> {
+    ranked_hints_inner(
+        query,
+        hits,
+        vocabulary,
+        translated,
+        chinese_first,
+        namespace_filter,
+        12,
+    )
+}
+
+fn ranked_hints_inner(
+    query: &Query,
+    hits: &[(Site, Tag)],
+    vocabulary: &[Tag],
+    translated: &[(Tag, u8)],
+    chinese_first: bool,
+    namespace_filter: Option<&str>,
+    limit: usize,
+) -> Vec<(Option<Site>, Tag)> {
     let raw = query
         .text
         .trim()
         .trim_start_matches(['+', '-'])
         .trim()
         .to_lowercase();
-    let (kind, needle) = raw.split_once(':').unwrap_or(("", &raw));
+    let (typed_kind, needle) = raw.split_once(':').unwrap_or(("", &raw));
+    let kind = if !typed_kind.is_empty() {
+        typed_kind
+    } else {
+        namespace_filter.unwrap_or("")
+    };
     let needle = needle.trim_matches(['"', '$', ' ']);
     if needle.is_empty() {
         return vec![];
@@ -450,7 +486,10 @@ pub fn ranked_hints(
     let mut ranked = Vec::new();
     let mut add = |source: Option<Site>, t: &Tag, translation: Option<u8>| {
         if !t.public_tag()
-            || (!kind.is_empty() && kind != t.kind && !(kind == "other" && t.kind == "tag"))
+            || (!kind.is_empty()
+                && kind != t.kind
+                && !(kind == "other" && t.kind == "tag")
+                && !(kind == "tag" && t.kind == "other"))
             || query.chips.iter().any(|(c, _)| c == t)
         {
             return;
@@ -501,6 +540,6 @@ pub fn ranked_hints(
         .into_iter()
         .map(|(_, hint)| hint)
         .filter(|hint| seen.insert(hint.clone()))
-        .take(8)
+        .take(limit)
         .collect()
 }

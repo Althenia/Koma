@@ -121,8 +121,11 @@ struct Desk {
     vocabulary: Vec<Tag>,
     hint: Option<usize>,
     hint_open: bool,
+    hint_namespace: Option<&'static str>,
     advanced: advanced::Panel,
     shelves: [collections::Shelf; 8],
+    shelf_languages: Vec<String>,
+    shelf_language_status: LanguageStatus,
     active: Option<Gallery>,
     page: usize,
     reader: reader::Reader,
@@ -153,7 +156,6 @@ struct Desk {
     #[cfg(windows)]
     window_icons: [Option<platform::WindowIcon>; 2],
     revealed: Option<String>,
-    color_input: Entity<input::TextInput>,
     history_tabs: Vec<usize>,
     exit_prompt: Option<Instant>,
     swipe_start: Option<Point<Pixels>>,
@@ -179,9 +181,9 @@ impl Desk {
             let field = input::create(
                 cx,
                 if tab == 1 {
-                    "Search by title, artist or tag"
+                    "Search titles, keywords, or type to add tags…"
                 } else {
-                    "Filter by title, artist or tag"
+                    "Filter by title, artist, or type to add tags…"
                 },
             );
             cx.observe(&field, move |s: &mut Self, entry, c| {
@@ -192,7 +194,7 @@ impl Desk {
                 if s.query.text != new.as_str() {
                     s.query.text = new.to_string();
                     s.query_changed();
-                    s.hint_open = !s.query.text.is_empty();
+                    s.hint_open = true;
                     s.search_tools = discover::Tools::Closed;
                     s.request_hints(c);
                     c.notify();
@@ -210,9 +212,6 @@ impl Desk {
         let tab = lib.startup.min(7);
         let input = fields[tab].clone();
         let motion = !cx.reduce_motion();
-        let color_input = input::create(cx, "Hex color · #006948");
-        cx.observe(&color_input, |_: &mut Desk, _, c| c.notify())
-            .detach();
         let (link_queue, jobs) = async_channel::bounded::<(u64, String, ReadControl)>(1);
         let answers = tx.clone();
         thread::spawn(move || {
@@ -232,7 +231,6 @@ impl Desk {
             window_icons: [None, None],
             revealed: None,
             history_tabs: vec![],
-            color_input,
             exit_prompt: None,
             swipe_start: None,
             focus,
@@ -258,8 +256,11 @@ impl Desk {
             vocabulary: vec![],
             hint: None,
             hint_open: false,
+            hint_namespace: None,
             advanced: advanced::Panel::new(cx),
             shelves: Default::default(),
+            shelf_languages: vec![],
+            shelf_language_status: LanguageStatus::Any,
             active: None,
             page: 0,
             reader: reader::Reader::new(cx),
@@ -533,6 +534,7 @@ impl Desk {
         self.lift = None;
         self.hint = None;
         self.hint_open = false;
+        self.hint_namespace = None;
         self.status.clear();
         self.palette = false;
         self.search_tools = discover::Tools::Closed;
@@ -545,6 +547,9 @@ impl Desk {
         if tab == 3 {
             self.refresh_offline();
         }
+    }
+    pub(super) fn matches_shelf_language(&self, g: &Gallery) -> bool {
+        g.matches_languages(&self.shelf_languages, self.shelf_language_status)
     }
     fn invalidate(&mut self) {
         for shelf in &mut self.shelves {

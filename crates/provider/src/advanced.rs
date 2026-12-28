@@ -1,7 +1,8 @@
 use super::{Feed, SearchPage, agent, discovery::counted_feed};
 use anyhow::{Context, Result, bail, ensure};
 use koma_domain::{
-    Advanced, CATEGORY_MASK, Gallery, Query, SearchOrder, SearchScope, Site, Tag, TagPower,
+    Advanced, CATEGORY_MASK, Gallery, LanguageStatus, Query, SearchOrder, SearchScope, Site, Tag,
+    TagPower,
 };
 use serde_json::Value;
 use std::{
@@ -44,6 +45,57 @@ pub(super) fn namespace(site: Site, kind: &str) -> bool {
         | "cosplayer" | "temp" => site != Site::Nh,
         _ => false,
     }
+}
+
+fn eh_language_term(name: &str, prefix: &str) -> String {
+    if name.contains(' ') {
+        format!(r#"{prefix}language:"{name}$""#)
+    } else {
+        format!("{prefix}language:{name}$")
+    }
+}
+
+fn count_positive_terms(query: &Query) -> usize {
+    let mut count = 0usize;
+    let mut in_quotes = false;
+    let mut in_token = false;
+    let mut token_excluded = false;
+    for ch in query.text.chars() {
+        if ch == '"' {
+            if !in_token {
+                in_token = true;
+                token_excluded = false;
+            }
+            in_quotes = !in_quotes;
+        } else if ch.is_whitespace() && !in_quotes {
+            if in_token {
+                if !token_excluded {
+                    count += 1;
+                }
+                in_token = false;
+                token_excluded = false;
+            }
+        } else if !in_token {
+            in_token = true;
+            token_excluded = ch == '-';
+        }
+    }
+    if in_token && !token_excluded {
+        count += 1;
+    }
+    count
+        + query
+            .chips
+            .iter()
+            .filter(|(_, excluded)| !*excluded)
+            .count()
+}
+
+fn append_text_term(target: &mut String, term: &str) {
+    if !target.trim().is_empty() {
+        target.push(' ');
+    }
+    target.push_str(term);
 }
 
 pub fn compile(site: Site, feed: Feed, q: &Query, a: &Advanced) -> Result<SearchRequest> {
@@ -199,6 +251,16 @@ pub fn compile(site: Site, feed: Feed, q: &Query, a: &Advanced) -> Result<Search
         term.push('"');
         query.text = term;
     }
+    for raw in a.languages.iter() {
+        let input = raw.trim().to_lowercase();
+        ensure!(
+            !input.is_empty()
+                && input
+                    .chars()
+                    .all(|c| c.is_alphabetic() || c == ' ' || c == '-'),
+            "Enter a language name."
+        );
+    }
     if !a.language.is_empty() {
         let input = a.language.trim().to_lowercase();
         ensure!(
@@ -208,16 +270,90 @@ pub fn compile(site: Site, feed: Feed, q: &Query, a: &Advanced) -> Result<Search
                     .all(|c| c.is_alphabetic() || c == ' ' || c == '-'),
             "Enter a language name."
         );
-        let name = ["english", "japanese", "chinese", "spanish"]
-            .into_iter()
-            .find(|lang| Tag::new("language", lang).rank(&input) == Some(0))
-            .unwrap_or(&input);
-        let language = Tag::new("language", name);
+    }
+    ensure!(
+        !nh || a.language_status != LanguageStatus::Rewrite,
+        "nhentai does not support Rewrite language status."
+    );
+    let langs = a.effective_languages();
+    for lang in &langs {
+        let mapped = if nh && lang == "textless narrative" {
+            "speechless"
+        } else {
+            lang.as_str()
+        };
         ensure!(
-            !query.chips.contains(&(language.clone(), true)),
+            !query.chips.contains(&(Tag::new("language", mapped), true))
+                && !query.chips.contains(&(Tag::new("language", lang), true)),
             "The requested language is already excluded."
         );
-        query.add(language, false);
+    }
+    match a.language_status {
+        LanguageStatus::Translated => ensure!(
+            !query
+                .chips
+                .contains(&(Tag::new("language", "translated"), true)),
+            "The requested language is already excluded."
+        ),
+        LanguageStatus::Rewrite => ensure!(
+            !query
+                .chips
+                .contains(&(Tag::new("language", "rewrite"), true)),
+            "The requested language is already excluded."
+        ),
+        LanguageStatus::Original => ensure!(
+            !query
+                .chips
+                .contains(&(Tag::new("language", "translated"), false)),
+            "Original language status conflicts with an included translated tag."
+        ),
+        LanguageStatus::Any => {}
+    }
+    if nh {
+        if langs.len() == 1 {
+            let mapped = if langs[0] == "textless narrative" {
+                "speechless"
+            } else {
+                langs[0].as_str()
+            };
+            query.add(Tag::new("language", mapped), false);
+        }
+        match a.language_status {
+            LanguageStatus::Translated => query.add(Tag::new("language", "translated"), false),
+            LanguageStatus::Original => query.add(Tag::new("language", "translated"), true),
+            LanguageStatus::Any | LanguageStatus::Rewrite => {}
+        }
+    } else {
+        if langs.len() == 1 {
+            let tag = Tag::new("language", &langs[0]);
+            if query.chips.contains(&(tag.clone(), false)) || count_positive_terms(&query) < 5 {
+                query.add(tag, false);
+            }
+        } else if langs.len() > 1 && count_positive_terms(&query) + langs.len() <= 5 {
+            for lang in &langs {
+                append_text_term(&mut query.text, &eh_language_term(lang, "~"));
+            }
+        }
+        match a.language_status {
+            LanguageStatus::Translated => {
+                let tag = Tag::new("language", "translated");
+                if query.chips.contains(&(tag.clone(), false)) || count_positive_terms(&query) < 5 {
+                    query.add(tag, false);
+                }
+            }
+            LanguageStatus::Rewrite => {
+                let tag = Tag::new("language", "rewrite");
+                if query.chips.contains(&(tag.clone(), false)) || count_positive_terms(&query) < 5 {
+                    query.add(tag, false);
+                }
+            }
+            LanguageStatus::Original => {
+                if count_positive_terms(&query) > 0 {
+                    query.add(Tag::new("language", "translated"), true);
+                }
+            }
+            LanguageStatus::Any => {}
+        }
     }
     let flags = [
         ("f_sto", a.torrent),
@@ -305,6 +441,7 @@ pub fn compile(site: Site, feed: Feed, q: &Query, a: &Advanced) -> Result<Search
                 }
                 if matches!(a.scope, SearchScope::Anywhere | SearchScope::Tags)
                     || !query.chips.is_empty()
+                    || a.has_language_filter()
                 {
                     params.push(("st".into(), "on".into()));
                 }
@@ -325,7 +462,14 @@ pub fn compile(site: Site, feed: Feed, q: &Query, a: &Advanced) -> Result<Search
             if let Some(n) = a.rating {
                 params.push(("f_srdd".into(), n.to_string()));
             }
-            for (key, on) in flags {
+            let emit_f_sfl = a.ignore_language || a.has_language_filter();
+            for (key, on) in [
+                ("f_sto", a.torrent),
+                ("f_sh", a.expunged),
+                ("f_sfl", emit_f_sfl),
+                ("f_sfu", a.ignore_uploader),
+                ("f_sft", a.ignore_tags),
+            ] {
                 if on {
                     params.push((key.into(), "on".into()));
                 }
@@ -382,6 +526,9 @@ pub(super) fn search_compiled(
     let mut page = counted_feed(site, feed, &request.query, cursor, &request.params, a)?;
     let before = page.rows.len();
     let text = q.text.trim().to_lowercase();
+    let langs = a.effective_languages();
+    let has_lang_filter = a.has_language_filter();
+    let mut lang_misses = 0usize;
     page.rows.retain(|g| {
         let matches = match a.scope {
             SearchScope::Tags if a.power == TagPower::Active => Some(g.tags.iter().any(|t| {
@@ -401,9 +548,14 @@ pub(super) fn search_compiled(
             ),
             _ => None,
         };
-        let keep = matches.is_none_or(|m| m != a.exclude)
+        let base_ok = matches.is_none_or(|m| m != a.exclude)
             && a.min_pages.is_none_or(|min| g.pages >= min as usize)
             && a.max_pages.is_none_or(|max| g.pages <= max as usize);
+        let lang_ok = !has_lang_filter || g.matches_languages(&langs, a.language_status);
+        if base_ok && !lang_ok {
+            lang_misses += 1;
+        }
+        let keep = base_ok && lang_ok;
         if !keep {
             page.gallery_tags.remove(&g.url);
         }
@@ -414,7 +566,7 @@ pub(super) fn search_compiled(
         page.range = None;
     }
     ensure!(
-        before == 0 || !page.rows.is_empty() || page.next.is_some(),
+        before == 0 || !page.rows.is_empty() || page.next.is_some() || lang_misses == before,
         "Returned metadata did not match the requested filters."
     );
     Ok(page)

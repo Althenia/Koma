@@ -69,7 +69,9 @@ fn aliases_for(canonical: &str) -> &'static [&'static str] {
         "japanese" => &["jp", "jpn", "ja"],
         "english" => &["en", "eng"],
         "chinese" => &["zh", "cn"],
+        "korean" => &["kr", "ko"],
         "spanish" => &["es"],
+        "textless narrative" => &["speechless", "textless", "no text"],
         "webtoon" => &["web toon"],
         "story arc" => &["storyline"],
         "multi work series" => &["multi-work series", "multiwork"],
@@ -118,6 +120,79 @@ impl Tag {
 
     pub fn matches(&self, text: &str) -> bool {
         self.rank(text).is_some()
+    }
+
+    pub fn namespace_rank(&self) -> u8 {
+        match self.kind.as_str() {
+            "language" => 0,
+            "category" => 1,
+            "parody" => 2,
+            "character" => 3,
+            "group" => 4,
+            "artist" => 5,
+            "female" => 6,
+            "male" => 7,
+            "mixed" => 8,
+            "cosplayer" => 9,
+            "location" => 10,
+            "reclass" => 11,
+            "uploader" => 12,
+            "tag" | "other" => 13,
+            "temp" => 14,
+            _ => 15,
+        }
+    }
+
+    pub fn namespace_label(&self) -> &'static str {
+        match self.kind.as_str() {
+            "language" => "Language",
+            "category" => "Category",
+            "parody" => "Parody",
+            "character" => "Character",
+            "group" => "Group",
+            "artist" => "Artist",
+            "female" => "Female",
+            "male" => "Male",
+            "mixed" => "Mixed",
+            "cosplayer" => "Cosplayer",
+            "location" => "Location",
+            "reclass" => "Reclass",
+            "uploader" => "Uploader",
+            "other" => "Other",
+            "temp" => "Temp",
+            _ => "Tag",
+        }
+    }
+
+    pub fn hint_text(&self) -> Option<&'static str> {
+        match self.name.as_str() {
+            "full color" => Some("Every page is colored rather than black-and-white."),
+            "story arc" => Some("Multi-chapter narrative told across a single release."),
+            "webtoon" => Some("Vertical long-strip comic formatted for scrolling."),
+            "rough translation" => Some("Unpolished or machine-assisted translation."),
+            "multi-work series" => Some("Part of a numbered or ongoing series of releases."),
+            "sole female" => Some("Features a single female character in the main focus."),
+            "sole male" => Some("Features a single male character in the main focus."),
+            "uncensored" => Some("Published without mosaic or bar censorship."),
+            "translated" => Some("Third-party translation from another original language."),
+            "rewrite" => Some("Dialogue was replaced or invented rather than translated."),
+            "textless narrative" => {
+                Some("Story comic with no dialogue text (formerly speechless).")
+            }
+            "speechless" => Some("Story comic with no dialogue text."),
+            "text cleaned" => Some("Original text has been erased from the artwork."),
+            "english" => Some("Dialogue and text are in English."),
+            "japanese" => Some("Dialogue and text are in Japanese."),
+            "chinese" => Some("Dialogue and text are in Chinese."),
+            "korean" => Some("Dialogue and text are in Korean."),
+            "spanish" => Some("Dialogue and text are in Spanish."),
+            "anthology" => Some("Collection of works by multiple artists in one volume."),
+            "tankoubon" => Some("Commercial standalone paperback volume."),
+            "oneshot" => Some("Single standalone chapter not part of an ongoing series."),
+            "mosaic censorship" => Some("Areas are obscured with pixel mosaic censorship."),
+            "full censorship" => Some("Areas are fully obscured with solid bars or whiteout."),
+            _ => None,
+        }
     }
 }
 
@@ -269,6 +344,104 @@ impl Gallery {
             .map(|t| t.name.as_str())
     }
 
+    pub fn effective_language(&self) -> Option<&str> {
+        let mut textless = false;
+        let mut text_cleaned = false;
+        for tag in self.tags.iter().filter(|t| t.kind == "language") {
+            match tag.name.as_str() {
+                "translated" | "rewrite" => continue,
+                "speechless" | "textless narrative" => textless = true,
+                "text cleaned" => text_cleaned = true,
+                other if !other.is_empty() => return Some(other),
+                _ => {}
+            }
+        }
+        if textless {
+            Some("textless narrative")
+        } else if text_cleaned {
+            Some("text cleaned")
+        } else if matches!(self.site, Site::Eh | Site::Ex) {
+            Some("japanese")
+        } else {
+            None
+        }
+    }
+
+    pub fn language_code(&self) -> &'static str {
+        self.effective_language().map_or("", language_code)
+    }
+
+    pub fn is_translated(&self) -> bool {
+        self.tags
+            .iter()
+            .any(|t| t.kind == "language" && t.name == "translated")
+    }
+
+    pub fn matches_languages(&self, languages: &[String], status: LanguageStatus) -> bool {
+        let is_rewrite = self
+            .tags
+            .iter()
+            .any(|t| t.kind == "language" && t.name == "rewrite");
+        let status_ok = match status {
+            LanguageStatus::Any => true,
+            LanguageStatus::Translated => self.is_translated(),
+            LanguageStatus::Rewrite => is_rewrite,
+            LanguageStatus::Original => !self.is_translated() && !is_rewrite,
+        };
+        if !status_ok {
+            return false;
+        }
+        let requested: Vec<String> = languages
+            .iter()
+            .map(|l| normalize_language(l))
+            .filter(|l| !l.is_empty())
+            .collect();
+        if requested.is_empty() {
+            return true;
+        }
+        let mut gallery_langs: Vec<String> = self
+            .tags
+            .iter()
+            .filter(|t| {
+                t.kind == "language" && !matches!(t.name.as_str(), "translated" | "rewrite")
+            })
+            .map(|t| normalize_language(&t.name))
+            .filter(|l| !l.is_empty())
+            .collect();
+        if let Some(eff) = self.effective_language() {
+            let norm = normalize_language(eff);
+            if !norm.is_empty() && !gallery_langs.contains(&norm) {
+                gallery_langs.push(norm);
+            }
+        }
+        requested
+            .iter()
+            .any(|req| gallery_langs.iter().any(|gl| gl == req))
+    }
+
+    pub fn curated_tags(&self, limit: usize) -> (Vec<&Tag>, usize) {
+        let mut eligible: Vec<&Tag> = self
+            .tags
+            .iter()
+            .filter(|t| {
+                !matches!(t.kind.as_str(), "language" | "category" | "uploader")
+                    && !(t.kind == "parody" && t.name == "original")
+            })
+            .collect();
+        eligible.sort_by_key(|t| match t.kind.as_str() {
+            "parody" => 0u8,
+            "artist" | "group" => 1,
+            "female" | "male" | "mixed" => 2,
+            "other" | "tag" => 3,
+            "character" => 4,
+            _ => 5,
+        });
+        let total = eligible.len();
+        eligible.truncate(limit);
+        let hidden = total.saturating_sub(eligible.len());
+        (eligible, hidden)
+    }
+
     pub fn matches_query(&self, query: &Query) -> bool {
         if let Some(site) = query.source
             && self.site != site
@@ -350,7 +523,7 @@ impl Density {
     }
 }
 
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Library {
     pub show_dawn: bool,
@@ -418,6 +591,78 @@ pub struct Library {
     pub spread: bool,
     pub fit: ReaderFit,
     pub sort: SortOrder,
+}
+
+impl Default for Library {
+    fn default() -> Self {
+        Self {
+            show_dawn: false,
+            show_encounters: false,
+            reminder_minutes: None,
+            last_dawn: 0,
+            last_notice_check: 0,
+            last_encounter: 0,
+            locale: String::new(),
+            maintenance: maintenance::Preferences::default(),
+            shelf_options: ShelfOptions::default(),
+            display_uuid: String::new(),
+            forum_links: None,
+            window_position: None,
+            fullscreen: false,
+            confirm_exit: false,
+            edge_swipe: false,
+            manual_theme: false,
+            dark_accent: None,
+            light_accent: None,
+            crop_covers: false,
+            no_images: false,
+            show_sensitive: false,
+            details: DetailOptions::default(),
+            discovery: DiscoveryPreferences::default(),
+            connection: ConnectionOptions::default(),
+            blocking: Blocking::default(),
+            sync_folder: String::new(),
+            quick_searches: Vec::new(),
+            chinese_tags: false,
+            chinese_first: false,
+            schema: 0,
+            collapsed: false,
+            directory: String::new(),
+            scan_roots: Vec::new(),
+            image_directory: String::new(),
+            reader: ReaderOptions::default(),
+            transfers: Vec::new(),
+            transfer_options: TransferOptions::default(),
+            search_history: Vec::new(),
+            layout: Layout::default(),
+            layouts: HashMap::new(),
+            density: Density::default(),
+            show_tags: true,
+            right_cover: false,
+            hide_titles: false,
+            hide_covers: false,
+            simple_home: false,
+            startup: 0,
+            tab_order: Vec::new(),
+            window_size: None,
+            maximized: false,
+            reduced_motion: false,
+            privacy: false,
+            clipboard: false,
+            entries: Vec::new(),
+            favorites: Vec::new(),
+            later: Vec::new(),
+            history: Vec::new(),
+            progress: HashMap::new(),
+            searches: Vec::new(),
+            dark: false,
+            png: false,
+            rtl: false,
+            spread: false,
+            fit: ReaderFit::default(),
+            sort: SortOrder::default(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

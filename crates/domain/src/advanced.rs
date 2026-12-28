@@ -16,6 +16,194 @@ pub const CATEGORIES: [(&str, u16); 10] = [
 
 pub const CATEGORY_MASK: u16 = (1 << CATEGORIES.len()) - 1;
 
+pub const LANGUAGES: &[(&str, &str)] = &[
+    ("english", "English"),
+    ("japanese", "Japanese"),
+    ("chinese", "Chinese"),
+    ("korean", "Korean"),
+    ("spanish", "Spanish"),
+    ("french", "French"),
+    ("german", "German"),
+    ("russian", "Russian"),
+    ("italian", "Italian"),
+    ("portuguese", "Portuguese"),
+    ("thai", "Thai"),
+    ("vietnamese", "Vietnamese"),
+    ("indonesian", "Indonesian"),
+    ("polish", "Polish"),
+    ("turkish", "Turkish"),
+    ("dutch", "Dutch"),
+    ("czech", "Czech"),
+    ("hungarian", "Hungarian"),
+    ("arabic", "Arabic"),
+    ("textless narrative", "Textless / Speechless"),
+    ("text cleaned", "Text Cleaned"),
+];
+
+pub fn normalize_language(input: &str) -> String {
+    let cleaned = input
+        .trim()
+        .to_lowercase()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    match cleaned.as_str() {
+        "en" | "eng" => "english".into(),
+        "jp" | "jpn" | "ja" => "japanese".into(),
+        "zh" | "cn" => "chinese".into(),
+        "kr" | "ko" => "korean".into(),
+        "es" => "spanish".into(),
+        "speechless" => "textless narrative".into(),
+        _ => cleaned,
+    }
+}
+
+pub fn language_label(slug: &str) -> &str {
+    let normalized = normalize_language(slug);
+    LANGUAGES
+        .iter()
+        .find(|&&(s, _)| s == normalized)
+        .map_or(slug, |&(_, label)| label)
+}
+
+pub fn language_code(slug: &str) -> &'static str {
+    match normalize_language(slug).as_str() {
+        "english" => "EN",
+        "japanese" => "JP",
+        "chinese" => "ZH",
+        "korean" => "KR",
+        "spanish" => "ES",
+        "french" => "FR",
+        "german" => "DE",
+        "russian" => "RU",
+        "italian" => "IT",
+        "portuguese" => "PT",
+        "thai" => "TH",
+        "vietnamese" => "VI",
+        "indonesian" => "ID",
+        "polish" => "PL",
+        "turkish" => "TR",
+        "dutch" => "NL",
+        "czech" => "CS",
+        "hungarian" => "HU",
+        "arabic" => "AR",
+        "textless narrative" => "N/A",
+        "text cleaned" => "CLN",
+        _ => "",
+    }
+}
+
+const NH_NAMESPACES: &[(&str, &str)] = &[
+    ("tag", "Tag"),
+    ("artist", "Artist"),
+    ("group", "Group"),
+    ("parody", "Parody"),
+    ("character", "Character"),
+    ("language", "Language"),
+    ("category", "Category"),
+];
+
+const EH_NAMESPACES: &[(&str, &str)] = &[
+    ("artist", "Artist"),
+    ("group", "Group"),
+    ("parody", "Parody"),
+    ("character", "Character"),
+    ("female", "Female"),
+    ("male", "Male"),
+    ("mixed", "Mixed"),
+    ("other", "Other"),
+    ("cosplayer", "Cosplayer"),
+    ("location", "Location"),
+    ("reclass", "Reclass"),
+    ("uploader", "Uploader"),
+    ("language", "Language"),
+    ("temp", "Temp"),
+];
+
+const ALL_NAMESPACES: &[(&str, &str)] = &[
+    ("artist", "Artist"),
+    ("group", "Group"),
+    ("parody", "Parody"),
+    ("character", "Character"),
+    ("female", "Female"),
+    ("male", "Male"),
+    ("mixed", "Mixed"),
+    ("other", "Other"),
+    ("tag", "Tag"),
+    ("cosplayer", "Cosplayer"),
+    ("location", "Location"),
+    ("reclass", "Reclass"),
+    ("uploader", "Uploader"),
+    ("language", "Language"),
+    ("category", "Category"),
+    ("temp", "Temp"),
+];
+
+pub fn namespaces_for(site: Option<Site>) -> &'static [(&'static str, &'static str)] {
+    match site {
+        Some(Site::Nh) => NH_NAMESPACES,
+        Some(Site::Eh | Site::Ex) => EH_NAMESPACES,
+        None | Some(Site::Local) => ALL_NAMESPACES,
+    }
+}
+
+pub const PAGE_PRESETS: &[(&str, Option<u32>, Option<u32>)] = &[
+    ("Any", None, None),
+    ("Short · ≤30p", None, Some(30)),
+    ("Standard · 30–100p", Some(30), Some(100)),
+    ("Long · 100–300p", Some(100), Some(300)),
+    ("Anthology · 300p+", Some(300), None),
+];
+
+pub const FAVORITE_PRESETS: &[(&str, Option<u32>)] = &[
+    ("Any", None),
+    ("100+", Some(100)),
+    ("500+", Some(500)),
+    ("1,000+", Some(1000)),
+    ("5,000+", Some(5000)),
+    ("10,000+", Some(10000)),
+];
+
+pub const UPLOAD_AGE_PRESETS: &[(&str, &str)] = &[
+    ("Any time", ""),
+    ("Past 7 days", "7d"),
+    ("Past 30 days", "30d"),
+    ("Past 3 months", "3m"),
+    ("Past 6 months", "6m"),
+    ("Past 1 year", "12m"),
+];
+
+pub fn valid_eh_page_range(min: Option<u32>, max: Option<u32>) -> bool {
+    match (min, max) {
+        (Some(min), Some(max)) => {
+            max >= min && (max - min >= 20 || f64::from(min) / f64::from(max.max(1)) <= 0.8)
+        }
+        _ => true,
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub enum LanguageStatus {
+    #[default]
+    Any,
+    Original,
+    Translated,
+    Rewrite,
+}
+
+impl LanguageStatus {
+    pub const ALL: [Self; 4] = [Self::Any, Self::Original, Self::Translated, Self::Rewrite];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Any => "Any",
+            Self::Original => "Original",
+            Self::Translated => "Translated",
+            Self::Rewrite => "Rewrite",
+        }
+    }
+}
+
 fn category_key(name: &str) -> impl Iterator<Item = u8> + '_ {
     name.bytes()
         .filter(|&c| !matches!(c, b' ' | b'-' | b'_'))
@@ -59,6 +247,8 @@ pub struct Advanced {
     pub scope: SearchScope,
     pub namespace: String,
     pub language: String,
+    pub languages: Vec<String>,
+    pub language_status: LanguageStatus,
     pub exact: bool,
     pub exclude: bool,
     pub power: TagPower,
@@ -82,6 +272,71 @@ pub struct Advanced {
 }
 
 impl Advanced {
+    pub fn effective_languages(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for raw in self.languages.iter().chain(std::iter::once(&self.language)) {
+            let norm = normalize_language(raw);
+            if !norm.is_empty() && !out.contains(&norm) {
+                out.push(norm);
+            }
+        }
+        out
+    }
+
+    pub fn has_language(&self, slug: &str) -> bool {
+        let norm = normalize_language(slug);
+        !norm.is_empty() && self.effective_languages().iter().any(|l| l == &norm)
+    }
+
+    pub fn toggle_language(&mut self, slug: &str) {
+        let norm = normalize_language(slug);
+        if norm.is_empty() {
+            return;
+        }
+        let mut langs = self.effective_languages();
+        self.language.clear();
+        if let Some(pos) = langs.iter().position(|l| l == &norm) {
+            langs.remove(pos);
+        } else {
+            langs.push(norm);
+        }
+        self.languages = langs;
+    }
+
+    pub fn clear_languages(&mut self) {
+        self.languages.clear();
+        self.language.clear();
+        self.language_status = LanguageStatus::Any;
+    }
+
+    pub fn has_language_filter(&self) -> bool {
+        !self.effective_languages().is_empty() || self.language_status != LanguageStatus::Any
+    }
+
+    pub fn active_filter_count(&self) -> usize {
+        usize::from(self.has_language_filter())
+            + usize::from(self.excluded != 0)
+            + usize::from(self.min_pages.is_some() || self.max_pages.is_some())
+            + usize::from(self.rating.is_some())
+            + usize::from(self.torrent)
+            + usize::from(self.expunged)
+            + usize::from(self.ignore_language)
+            + usize::from(self.ignore_uploader)
+            + usize::from(self.ignore_tags)
+            + usize::from(self.favorite_category.is_some())
+            + usize::from(self.order != SearchOrder::Default)
+            + usize::from(self.min_favorites.is_some() || self.max_favorites.is_some())
+            + usize::from(!self.newer.trim().is_empty() || !self.older.trim().is_empty())
+            + usize::from(!self.hash.trim().is_empty() || self.similar.is_some())
+            + usize::from(
+                self.scope != SearchScope::Anywhere
+                    || !self.namespace.trim().is_empty()
+                    || self.exact
+                    || self.exclude
+                    || self.power != TagPower::Active,
+            )
+    }
+
     pub fn category_selected(&self, bit: u16) -> bool {
         self.excluded != 0
             && bit.is_power_of_two()

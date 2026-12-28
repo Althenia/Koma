@@ -123,7 +123,7 @@ impl Desk {
                         move |s, _, _| s.shelves[4].history_page(page - 1),
                     ));
                 }
-                controls = controls.child(heading(format!("{} / {pages}", page + 1), 14.));
+                controls = controls.child(folio_num(format!("{} / {pages}", page + 1), 13.));
                 if page + 1 < pages {
                     controls = controls.child(self.icon_button(
                         cx,
@@ -203,10 +203,14 @@ impl Desk {
                                 .flex()
                                 .items_center()
                                 .gap_2()
-                                .px_2()
+                                .px(px(10.))
+                                .rounded(px(6.))
                                 .hover(move |d| d.bg(rgb(t.surface_2)))
                                 .child(title(label).truncate().flex_1())
-                                .child(heading(group.count.to_string(), 14.))
+                                .child(
+                                    folio_num(group.count.to_string(), 13.)
+                                        .text_color(rgb(t.muted)),
+                                )
                                 .child(Icon::Right.draw(16., t.muted)),
                             )
                         })

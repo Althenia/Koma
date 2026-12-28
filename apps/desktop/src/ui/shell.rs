@@ -236,37 +236,47 @@ impl Desk {
         } else {
             format!("{name} · Ctrl+{}", i + 1)
         };
-        let edge = if selected { t.focus } else { t.surface };
+        let edge = if selected { t.primary } else { t.surface };
         let mut button = self
             .trigger(format!("nav-{i}"), label, cx, move |s, w, c| s.go(i, w, c))
             .aria_selected(selected)
             .aria_keyshortcuts(format!("Control+{}", i + 1))
-            .h(px(if self.viewport.1 < 480. { 32. } else { 40. }))
+            .h(px(if self.viewport.1 < 480. { 32. } else { 38. }))
             .w_full()
             .flex_shrink_0()
             .flex()
             .items_center()
             .gap(px(9.))
             .px(px(if compact { 0. } else { 6. }))
-            .rounded(px(4.))
+            .rounded(px(6.))
+            .text_color(rgb(if selected { t.ink } else { t.muted }))
             .when(compact, |d| d.justify_center())
             .when(selected, |d| {
-                d.bg(rgb(t.selection))
-                    .text_color(rgb(t.info))
-                    .font_weight(FontWeight::SEMIBOLD)
+                d.bg(rgb(t.selection)).font_weight(FontWeight::SEMIBOLD)
             })
-            .hover(move |d| d.bg(rgb(if selected { t.selection } else { t.surface_2 })))
+            .hover(move |d| {
+                d.bg(rgb(if selected { t.selection } else { t.surface_2 }))
+                    .text_color(rgb(t.ink))
+            })
             .active(move |d| d.bg(rgb(t.selection)))
-            .child(div().w(px(2.)).h(px(20.)).bg(rgb(edge)))
-            .child(icon.draw(20., if selected { t.info } else { t.ink }));
+            .child(
+                div()
+                    .w(px(3.))
+                    .h(px(18.))
+                    .rounded_full()
+                    .flex_shrink_0()
+                    .bg(rgb(edge)),
+            )
+            .child(icon.draw(18., if selected { t.primary } else { t.muted }));
         if !compact {
             button = button.child(div().flex_1().min_w_0().truncate().child(name));
             if count > 0 {
-                button = button.child(heading(count.to_string(), 14.).text_color(rgb(if i == 3 {
-                    t.attention
-                } else {
-                    t.muted
-                })));
+                button =
+                    button.child(folio_num(count.to_string(), 12.).text_color(rgb(if i == 3 {
+                        t.attention
+                    } else {
+                        t.muted
+                    })));
             }
         } else if i == 3 && count > 0 {
             button = button.relative().child(
@@ -289,11 +299,32 @@ impl Desk {
             .gap(px(if short { 2. } else { 3. }))
             .w_full()
             .flex_shrink_0();
-        for (pos, i) in self.ordered_tabs().into_iter().enumerate() {
-            if !short && (pos == 2 || pos == 4) {
-                links = links.child(div().h(px(9.)));
+        if !compact && !short && self.lib.tab_order.is_empty() {
+            links = links.child(
+                section_kicker("LIBRARY", t)
+                    .px(px(10.))
+                    .pt(px(4.))
+                    .pb(px(2.)),
+            );
+            for i in [0, 2, 5, 6, 4] {
+                links = links.child(self.nav_entry(i, cx));
             }
-            links = links.child(self.nav_entry(i, cx));
+            links = links.child(
+                section_kicker("DISCOVER", t)
+                    .px(px(10.))
+                    .pt(px(12.))
+                    .pb(px(2.)),
+            );
+            for i in [1, 3] {
+                links = links.child(self.nav_entry(i, cx));
+            }
+        } else {
+            for (pos, i) in self.ordered_tabs().into_iter().enumerate() {
+                if !short && (pos == 2 || pos == 4) {
+                    links = links.child(div().h(px(9.)));
+                }
+                links = links.child(self.nav_entry(i, cx));
+            }
         }
         let mut logo = row()
             .justify_center()
@@ -305,8 +336,19 @@ impl Desk {
         } else {
             logo = logo
                 .justify_between()
-                .pl(px(10.))
-                .child(mark(self.lib.dark, 104., false))
+                .pl(px(8.))
+                .child(
+                    column()
+                        .gap(px(2.))
+                        .child(mark(self.lib.dark, 88., false))
+                        .when(!short, |d| {
+                            d.child(
+                                meta("Nocturne Folio · 0.3", t)
+                                    .text_size(px(10.))
+                                    .line_height(px(14.)),
+                            )
+                        }),
+                )
                 .child(self.icon_button(
                     cx,
                     "rail-toggle",
@@ -323,6 +365,8 @@ impl Desk {
             .w(px(self.rail_width()))
             .flex_shrink_0()
             .bg(rgb(t.surface))
+            .border_r_1()
+            .border_color(rgb(t.rule))
             .px(px(if compact { 6. } else { 12. }))
             .pb(px(if short { 4. } else { 10. }))
             .overflow_y_scroll()
@@ -366,16 +410,38 @@ impl Desk {
                 })
                 .flex()
                 .flex_col()
-                .p_2()
-                .gap_1()
-                .child(meta(self.tr(phase), t).text_color(rgb(t.primary)))
-                .child(div().truncate().child(task.gallery.title.clone()))
-                .child(meta(
-                    format!("{} / {} pages", task.done, task.gallery.pages),
-                    t,
-                ))
+                .p(px(10.))
+                .mb(px(6.))
+                .gap(px(4.))
+                .rounded(px(8.))
+                .bg(rgb(t.surface_1))
+                .border_1()
+                .border_color(rgb(t.rule))
+                .hover(move |d| d.bg(rgb(t.surface_2)))
+                .child(
+                    row()
+                        .justify_between()
+                        .child(
+                            meta(self.tr(phase), t)
+                                .text_color(rgb(t.primary))
+                                .font_weight(FontWeight::SEMIBOLD),
+                        )
+                        .child(folio_num(
+                            format!("{}/{}", task.done, task.gallery.pages),
+                            11.,
+                        )),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .truncate()
+                        .child(task.gallery.title.clone()),
+                )
                 .child(meter(task.done, task.gallery.pages, t)),
             );
+        }
+        if !compact && !short {
+            rail = rail.child(div().h(px(1.)).w_full().bg(rgb(t.rule)).my(px(4.)));
         }
         rail.child(self.nav_entry(7, cx)).into_any_element()
     }
@@ -394,6 +460,7 @@ impl Desk {
             .child(heading(self.tr(label), 24.))
             .child(
                 row()
+                    .gap(px(6.))
                     .child(self.icon_button(
                         cx,
                         "global-search",
@@ -408,12 +475,32 @@ impl Desk {
                             .gap_2()
                             .items_center()
                             .h(px(32.))
-                            .rounded(px(4.))
-                            .px_2()
+                            .rounded(px(6.))
+                            .px(px(10.))
+                            .bg(rgb(t.surface_1))
+                            .border_1()
+                            .border_color(rgb(t.rule))
+                            .focus_visible(move |s| s.border_2().border_color(rgb(t.focus)))
                             .hover(move |h| h.bg(rgb(t.surface_2)))
-                            .child(Icon::Commands.draw(16., t.ink))
-                            .when(self.available > 520., |d| d.child(self.tr("Commands")))
-                            .child(meta("Ctrl+K", t)),
+                            .child(Icon::Commands.draw(15., t.muted))
+                            .when(self.available > 520., |d| {
+                                d.child(
+                                    div()
+                                        .text_size(px(13.))
+                                        .text_color(rgb(t.ink))
+                                        .child(self.tr("Commands")),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .px(px(5.))
+                                    .py(px(1.))
+                                    .rounded(px(4.))
+                                    .bg(rgb(t.surface_2))
+                                    .text_size(px(11.))
+                                    .text_color(rgb(t.muted))
+                                    .child("Ctrl+K"),
+                            ),
                     ),
             );
         let mut stage = column()
@@ -428,7 +515,12 @@ impl Desk {
                 row()
                     .flex_shrink_0()
                     .bg(rgb(t.danger_subtle))
-                    .px_2()
+                    .border_1()
+                    .border_color(rgb(t.danger))
+                    .rounded(px(6.))
+                    .px(px(10.))
+                    .py(px(6.))
+                    .mb_2()
                     .text_color(rgb(t.danger))
                     .child(div().flex_1().child(if self.protected {
                         "Library unreadable or newer than Koma. Saving is off. Your file is intact."
@@ -459,9 +551,13 @@ impl Desk {
         if !self.status.is_empty() {
             stage = stage.child(
                 row()
-                    .px_2()
+                    .px(px(10.))
+                    .py(px(6.))
                     .mb_2()
+                    .rounded(px(6.))
                     .bg(rgb(t.surface_1))
+                    .border_1()
+                    .border_color(rgb(t.rule))
                     .flex_shrink_0()
                     .child(Icon::Info.draw(16., t.info))
                     .child(div().flex_1().child(self.status.clone()))
@@ -585,7 +681,6 @@ impl Desk {
             Command::Quick => self.quick_searches(w, cx),
             Command::Theme => {
                 self.lib.manual_theme = true;
-                self.color_input.update(cx, |f, c| f.set("", w, c));
                 self.lib.dark = !self.lib.dark;
                 self.apply_preferences(cx);
                 self.save();
@@ -627,7 +722,7 @@ impl Desk {
             .w(px(480f32.min(self.viewport.0 - 32.)))
             .border_1()
             .border_color(rgb(t.rule))
-            .rounded(px(8.))
+            .rounded(px(10.))
             .bg(rgb(t.surface_1))
             .occlude()
             .child(self.commands.clone());
@@ -641,31 +736,38 @@ impl Desk {
             let (text, key, icon) = cmd.label(self.lib.dark);
             let id = format!("command-{text}");
             let text = self.tr(text);
+            let active = i == self.command_index;
             panel = panel.child(
                 self.trigger(id, text, cx, move |s, w, c| s.execute(cmd, w, c))
-                    .aria_selected(i == self.command_index)
+                    .aria_selected(active)
                     .tab_stop(false)
-                    .h(px(32.))
-                    .px_2()
+                    .h(px(34.))
+                    .px(px(10.))
+                    .rounded(px(6.))
                     .flex()
                     .gap_3()
                     .items_center()
-                    .when(i == self.command_index, |d| {
+                    .when(active, |d| {
                         d.bg(rgb(t.selection))
-                            .text_color(rgb(t.info))
+                            .text_color(rgb(t.ink))
+                            .font_weight(FontWeight::SEMIBOLD)
                             .aria_active_descendant()
                     })
                     .hover(move |d| d.bg(rgb(t.surface_2)))
-                    .child(icon.draw(
-                        16.,
-                        if i == self.command_index {
-                            t.info
-                        } else {
-                            t.ink
-                        },
-                    ))
+                    .child(icon.draw(16., if active { t.primary } else { t.muted }))
                     .child(div().flex_1().child(text))
-                    .child(meta(key, t)),
+                    .when(!key.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .px(px(6.))
+                                .py(px(2.))
+                                .rounded(px(4.))
+                                .bg(rgb(t.surface_2))
+                                .text_size(px(11.))
+                                .text_color(rgb(t.muted))
+                                .child(key),
+                        )
+                    }),
             );
         }
         if commands.is_empty() {
@@ -673,6 +775,9 @@ impl Desk {
         }
         panel = panel.child(
             row()
+                .pt(px(4.))
+                .border_t_1()
+                .border_color(rgb(t.rule))
                 .justify_between()
                 .child(meta("↑ ↓  Choose      Enter  Run      Esc  Close", t))
                 .child(meta(
@@ -688,7 +793,7 @@ impl Desk {
             .justify_center()
             .items_start()
             .pt(px((self.viewport.1 * 0.1).min(70.)))
-            .bg(rgba(0x0b1c3055))
+            .bg(rgba(0x110f0d88))
             .opacity(opacity)
             .occlude()
             .on_click(cx.listener(|s, _, w, c| {

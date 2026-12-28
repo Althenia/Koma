@@ -42,7 +42,7 @@ pub(super) struct Transfers {
     queue: TransferQueue,
     search: Entity<input::TextInput>,
     name: Entity<input::TextInput>,
-    page: Entity<input::TextInput>,
+    repair_page: usize,
     filter: Option<(String, Option<regex::Regex>)>,
     observed: bool,
     reset_search: bool,
@@ -76,7 +76,7 @@ impl Transfers {
             queue: TransferQueue::default(),
             search: input::create(cx, "Search downloads"),
             name: input::create(cx, "Group name"),
-            page: input::create(cx, "Page number"),
+            repair_page: 1,
             filter: None,
             observed: false,
             reset_search: false,
@@ -114,6 +114,7 @@ impl Transfers {
         self.tab = tab;
         self.group = None;
         self.menu = None;
+        self.repair_page = 1;
         self.confirm = None;
         self.pending = None;
         self.scroll.scroll_to_item(0);
@@ -551,7 +552,67 @@ impl Desk {
         if let Some(pending) = &state.pending {
             body = body.child(self.download_picker(pending, cx).flex_none());
         }
-        body = body.child(self.download_header(cx).flex_none());
+        let t = self.theme();
+        let active_count = self.active_downloads();
+        let queued_count = self
+            .lib
+            .transfers
+            .iter()
+            .filter(|j| j.state == Queued)
+            .count();
+        let completed_count = self
+            .lib
+            .transfers
+            .iter()
+            .filter(|j| j.state == Completed)
+            .count();
+        let failed_count = self
+            .lib
+            .transfers
+            .iter()
+            .filter(|j| matches!(j.state, Failed(_)))
+            .count();
+        let summary_strip = row()
+            .flex_wrap()
+            .flex_none()
+            .justify_between()
+            .px(px(14.))
+            .py(px(10.))
+            .rounded(px(8.))
+            .bg(rgb(t.surface_1))
+            .border_1()
+            .border_color(rgb(t.rule))
+            .child(
+                row()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(t.muted))
+                            .child("TRANSFERS"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(if active_count > 0 { t.primary } else { t.muted }))
+                            .child(format!("{active_count} active")),
+                    )
+                    .child(meta(format!("{queued_count} queued"), t))
+                    .child(meta(format!("{completed_count} completed"), t))
+                    .when(failed_count > 0, |el| {
+                        el.child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(rgb(t.danger))
+                                .child(format!("{failed_count} failed")),
+                        )
+                    }),
+            )
+            .child(meta(format!("{} total", self.lib.transfers.len()), t));
+        body = body
+            .child(summary_strip)
+            .child(self.download_header(cx).flex_none());
         if let Some(op) = state.operation {
             body = body.child(meta(op.label(), self.theme()));
         }

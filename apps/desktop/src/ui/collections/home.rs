@@ -9,7 +9,10 @@ const SECTIONS: [(usize, &str, &str); 4] = [
 
 impl Desk {
     fn home_section(&self, tab: usize, count: usize, by_url: &HashMap<&str, usize>) -> Vec<usize> {
-        let visible = |i: &usize| !self.lib.blocking.gallery(&self.lib.entries[*i]);
+        let visible = |i: &usize| {
+            let g = &self.lib.entries[*i];
+            !self.lib.blocking.gallery(g) && self.matches_shelf_language(g)
+        };
         let resolve = |url: &String| by_url.get(url.as_str()).copied();
         match tab {
             4 => {
@@ -110,12 +113,17 @@ impl Desk {
         let cover = self
             .item_action(g, "feature", origin.clone(), cx)
             .flex_shrink_0()
-            .child(self.measured_cover(g, cover_width, cover_width * 1.5, origin));
-        let detail = [Some(self.tr(g.site.name())), g.artist(), g.language()]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join("  ·  ");
+            .rounded(px(6.))
+            .child(self.cover_frame(g, cover_width, cover_width * 1.5, origin));
+        let detail = [
+            Some(self.tr(g.site.name())),
+            g.artist(),
+            g.effective_language(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("  ·  ");
         let read = if lead {
             self.read_action(g, "feature", cx)
         } else {
@@ -134,10 +142,10 @@ impl Desk {
         } else {
             format!("featured-details-{}", g.url)
         };
-        let actions = row().gap_1().flex_wrap().child(read).child(self.button(
+        let actions = row().gap_2().flex_wrap().child(read).child(self.button(
             cx,
             details_id,
-            Quiet,
+            Secondary,
             "Details",
             move |s, w, c| s.details(book.clone(), w, c),
         ));
@@ -148,36 +156,46 @@ impl Desk {
                 d.child(
                     meta("Offline", t)
                         .flex_shrink_0()
-                        .text_color(rgb(t.primary)),
+                        .text_color(rgb(t.primary))
+                        .font_weight(FontWeight::SEMIBOLD),
                 )
             });
         let progress = row()
             .w_full()
             .gap_3()
-            .child(heading(self.folio(g), 14.).flex_shrink_0())
+            .child(folio_num(self.folio(g), 13.).flex_shrink_0())
             .child(div().flex_1().child(meter(p, g.pages, t)));
+        let tags = self.card_tags(g, if lead { "home-lead" } else { "home-next" }, 4, cx);
         let mut info = column()
             .flex_1()
-            .gap_2()
+            .gap(px(8.))
+            .when(lead, |d| {
+                d.child(section_kicker("CONTINUE READING", t).text_color(rgb(t.primary)))
+            })
             .child(
                 heading(
                     self.book_title(g),
-                    if lead && width >= 480. { 24. } else { 18. },
+                    if lead && width >= 480. { 22. } else { 17. },
                 )
                 .line_clamp(2),
             )
             .child(caption)
+            .when(!g.tags.is_empty(), |d| d.child(tags))
             .child(progress);
         let mut panel = row()
             .id(format!("home-resume-{}", g.url))
             .w(px(width))
             .flex_shrink_0()
-            .gap_4()
-            .p_3()
+            .items_start()
+            .gap(px(16.))
+            .p(px(16.))
+            .rounded(px(10.))
             .bg(rgb(t.surface_1))
+            .border_1()
+            .border_color(rgb(t.rule))
             .child(cover);
         if width == self.available && width >= 760. {
-            panel = panel.child(info).child(actions);
+            panel = panel.items_center().child(info).child(actions);
         } else {
             info = info.child(actions);
             panel = panel.child(info);
@@ -228,10 +246,10 @@ impl Desk {
             .min_h_0()
             .w_full()
             .overflow_y_scroll()
-            .py(px(if compact { 8. } else { 12. }))
-            .gap(px(if compact { 16. } else { 24. }));
+            .py(px(if compact { 8. } else { 14. }))
+            .gap(px(if compact { 18. } else { 28. }));
         let columns = shelf.home_count as f32;
-        let caption_extra = if self.lib.show_tags { 16. } else { 0. };
+        let caption_extra = if self.lib.show_tags { 24. } else { 0. };
         let width = ((self.available + theme::GUTTER) / columns - theme::GUTTER)
             .floor()
             .min(((height - 432.) / 2. - caption_extra).clamp(120., 216.));
@@ -265,7 +283,7 @@ impl Desk {
                         s.focus.focus(w, c);
                     },
                 ));
-            let mut section = column().flex_shrink_0().gap_2().child(header);
+            let mut section = column().flex_shrink_0().gap(px(10.)).child(header);
             if tab == 4 {
                 section = section.child(self.reading_row(books, height, cx));
             } else {

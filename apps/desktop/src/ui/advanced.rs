@@ -11,30 +11,14 @@ enum Section {
     Chinese,
 }
 
-#[derive(Clone, Copy)]
-enum Field {
-    Language,
-    Namespace,
-    From,
-    To,
-    MinFavorites,
-    MaxFavorites,
-    Newer,
-    Older,
-    Name,
+struct StepperSpec {
+    prefix: &'static str,
+    label: &'static str,
+    display: String,
+    small: i32,
+    big: i32,
+    has_value: bool,
 }
-
-const FIELDS: [&str; 9] = [
-    "Language",
-    "Tag namespace",
-    "Minimum pages",
-    "Maximum pages",
-    "Minimum favorites",
-    "Maximum favorites",
-    "Newer than (7d)",
-    "Older than (1m)",
-    "Search name",
-];
 
 type TranslatedHints = (Query, bool, Vec<(Tag, u8)>);
 struct TabResults {
@@ -46,8 +30,8 @@ struct TabResults {
 pub(super) struct Panel {
     pub(super) filters: Advanced,
     pub(super) browse: discover::Browse,
-    draft: Advanced,
-    fields: [Entity<input::TextInput>; 9],
+    pub(super) draft: Advanced,
+    name_input: Entity<input::TextInput>,
     section: Option<Section>,
     edit: Option<String>,
     active: Option<String>,
@@ -60,7 +44,7 @@ pub(super) struct Panel {
     loading: bool,
     attempted: bool,
     hints: RefCell<Option<TranslatedHints>>,
-    error: String,
+    pub(super) error: String,
 }
 
 impl Panel {
@@ -69,7 +53,7 @@ impl Panel {
             filters: Advanced::default(),
             browse: discover::Browse::new(cx),
             draft: Advanced::default(),
-            fields: FIELDS.map(|label| input::create(cx, label)),
+            name_input: input::create(cx, "Search name"),
             section: None,
             edit: None,
             active: None,
@@ -89,65 +73,39 @@ impl Panel {
     pub(super) fn translation_ready(&self) -> bool {
         self.translations.is_some()
     }
+
     pub(super) fn private(&self) -> bool {
         self.filters.scope == SearchScope::Notes || self.draft.scope == SearchScope::Notes
     }
 
-    fn value(&self, field: Field, cx: &App) -> String {
-        self.fields[field as usize]
-            .read(cx)
-            .content
-            .trim()
-            .to_owned()
+    pub(super) fn is_open(&self) -> bool {
+        self.section.is_some()
     }
 
-    fn set(&self, field: Field, value: &str, w: &Window, cx: &mut App) {
-        self.fields[field as usize].update(cx, |entry, cx| entry.set(value, w, cx));
+    fn name_value(&self, cx: &App) -> String {
+        self.name_input.read(cx).content.trim().to_owned()
     }
 
-    pub(super) fn set_draft(&mut self, a: Advanced, w: &Window, cx: &mut App) {
+    fn set_name(&self, value: &str, w: &Window, cx: &mut App) {
+        self.name_input
+            .update(cx, |entry, cx| entry.set(value, w, cx));
+    }
+
+    pub(super) fn set_draft(&mut self, a: Advanced, _w: &Window, _cx: &mut App) {
         self.lookup = None;
         self.error.clear();
-        self.set(Field::Language, &a.language, w, cx);
-        self.set(Field::Namespace, &a.namespace, w, cx);
-        self.set(Field::Newer, &a.newer, w, cx);
-        self.set(Field::Older, &a.older, w, cx);
-        for (field, n) in [
-            (Field::From, a.min_pages),
-            (Field::To, a.max_pages),
-            (Field::MinFavorites, a.min_favorites),
-            (Field::MaxFavorites, a.max_favorites),
-        ] {
-            self.set(field, &n.map(|n| n.to_string()).unwrap_or_default(), w, cx);
-        }
         self.draft = a;
     }
 
-    fn read(&self, cx: &App) -> Result<Advanced, String> {
-        let number = |field: Field| {
-            let value = self.value(field, cx);
-            if value.is_empty() {
-                return Ok(None);
-            }
-            value
-                .parse::<u32>()
-                .map(Some)
-                .map_err(|_| format!("{} must be a whole number.", FIELDS[field as usize]))
-        };
+    fn read(&self) -> Advanced {
         let mut a = self.draft.clone();
-        a.language = self.value(Field::Language, cx).to_lowercase();
-        a.namespace = if a.scope == SearchScope::Tags {
-            self.value(Field::Namespace, cx).to_lowercase()
-        } else {
-            String::new()
-        };
-        a.min_pages = number(Field::From)?;
-        a.max_pages = number(Field::To)?;
-        a.min_favorites = number(Field::MinFavorites)?;
-        a.max_favorites = number(Field::MaxFavorites)?;
-        a.newer = self.value(Field::Newer, cx).to_lowercase();
-        a.older = self.value(Field::Older, cx).to_lowercase();
-        Ok(a)
+        a.language.clear();
+        if a.scope != SearchScope::Tags {
+            a.namespace.clear();
+            a.exact = false;
+            a.power = TagPower::Active;
+        }
+        a
     }
 }
 
@@ -176,7 +134,59 @@ fn quick_feed(feed: QuickFeed) -> net::Feed {
     }
 }
 
+fn parse_age(raw: &str) -> Option<(u32, char)> {
+    let trimmed = raw.trim();
+    let unit = trimmed.chars().last().filter(|u| matches!(u, 'd' | 'm'))?;
+    let count = trimmed[..trimmed.len() - 1]
+        .parse::<u32>()
+        .ok()
+        .filter(|&n| n > 0)?;
+    Some((count, unit))
+}
+
+fn step_age(current: &str, delta: i32) -> String {
+    match parse_age(current) {
+        Some((n, unit)) => {
+            let next = (n as i32 + delta).max(0) as u32;
+            if next == 0 {
+                String::new()
+            } else {
+                format!("{next}{unit}")
+            }
+        }
+        None if delta > 0 => format!("{}d", delta as u32),
+        None => String::new(),
+    }
+}
+
+fn set_age_unit(current: &str, unit: char) -> String {
+    match parse_age(current) {
+        Some((n, _)) => format!("{n}{unit}"),
+        None => format!("1{unit}"),
+    }
+}
+
+fn step_opt(current: Option<u32>, delta: i32, min_val: u32) -> Option<u32> {
+    let base = current.unwrap_or(0) as i32;
+    let next = base + delta;
+    if next < min_val as i32 {
+        None
+    } else {
+        Some(next as u32)
+    }
+}
+
 impl Desk {
+    pub(super) fn toggle_advanced(&mut self) {
+        self.hint_open = false;
+        self.search_tools = discover::Tools::Closed;
+        self.advanced.section = if self.advanced.section.is_some() {
+            None
+        } else {
+            Some(Section::Terms)
+        };
+    }
+
     pub(super) fn toggle_quick(&mut self) {
         self.hint_open = false;
         self.search_tools = discover::Tools::Closed;
@@ -186,6 +196,7 @@ impl Desk {
             Some(Section::Named)
         };
     }
+
     pub(super) fn select_category(&mut self, bit: Option<u16>) -> bool {
         let p = &mut self.advanced;
         let changed = self
@@ -196,6 +207,7 @@ impl Desk {
         }
         changed
     }
+
     pub(super) fn switch_search_source(
         &mut self,
         site: Option<Site>,
@@ -216,6 +228,9 @@ impl Desk {
             for filters in [&mut p.filters, &mut p.draft] {
                 filters.hash.clear();
                 filters.similar = None;
+                if site == Some(Site::Nh) && filters.language_status == LanguageStatus::Rewrite {
+                    filters.language_status = LanguageStatus::Any;
+                }
             }
             if site == Some(Site::Nh) && self.feed == net::Feed::Watched {
                 self.feed = net::Feed::Newest;
@@ -223,6 +238,7 @@ impl Desk {
         }
         self.query.source = site;
     }
+
     pub(super) fn reset_advanced(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.suspend_tab();
         let p = &mut self.advanced;
@@ -234,14 +250,14 @@ impl Desk {
         p.pending_delete = None;
         p.tab = false;
         p.icon = QuickIcon::Search;
-        p.set(Field::Name, "", w, cx);
+        p.set_name("", w, cx);
     }
 
-    fn checked_filters(&self, cx: &App) -> Result<Advanced, String> {
+    fn checked_filters(&self) -> Result<Advanced, String> {
         if self.advanced.lookup.is_some() {
             return Err("Wait for the file lookup to finish.".into());
         }
-        let a = self.advanced.read(cx)?;
+        let a = self.advanced.read();
         if self.advanced.filters.scope == SearchScope::Notes
             && a.scope != SearchScope::Notes
             && !self.query.text.is_empty()
@@ -335,23 +351,31 @@ impl Desk {
                 Translations::load(&path)
             }
         });
-        cx.spawn(async move |this,cx|{
-            let result=task.await;
-            let _=this.update(cx,|s,cx|{
-                s.advanced.loading=false;
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |s, cx| {
+                s.advanced.loading = false;
                 match result {
-                    Ok(dict)=>{
-                        s.advanced.translations=Some(dict);
+                    Ok(dict) => {
+                        s.advanced.translations = Some(dict);
                         s.advanced.hints.replace(None);
-                        if update {s.status="Chinese tag translations updated.".into();}
+                        if update {
+                            s.status = "Chinese tag translations updated.".into();
+                        }
                     }
-                    Err(_)=>{
-                        s.advanced.error=if s.advanced.translations.is_some(){"Update failed. Previous translations are still available."}else{"No translation data available. Choose Update translations to download it."}.into();
+                    Err(_) => {
+                        s.advanced.error = if s.advanced.translations.is_some() {
+                            "Update failed. Previous translations are still available."
+                        } else {
+                            "No translation data available. Choose Update translations to download it."
+                        }
+                        .into();
                     }
                 }
                 cx.notify();
             });
-        }).detach();
+        })
+        .detach();
     }
 
     pub(super) fn advanced_suggestions(&self) -> Vec<(Tag, u8)> {
@@ -429,6 +453,7 @@ impl Desk {
             );
         }
     }
+
     fn quick_select(&mut self, name: &str, edit: bool, w: &mut Window, cx: &mut Context<Self>) {
         let Some(item) = self
             .lib
@@ -450,7 +475,7 @@ impl Desk {
         p.edit = edit.then(|| item.name.clone());
         p.tab = item.tab;
         p.icon = item.icon;
-        p.set(Field::Name, if edit { &item.name } else { "" }, w, cx);
+        p.set_name(if edit { &item.name } else { "" }, w, cx);
         p.filters = item.filters.clone();
         p.set_draft(item.filters, w, cx);
         self.feed = quick_feed(item.feed);
@@ -476,7 +501,7 @@ impl Desk {
             self.advanced.error = "Private notes cannot be saved.".into();
             return;
         }
-        let filters = match self.checked_filters(cx) {
+        let filters = match self.checked_filters() {
             Ok(a) => a,
             Err(e) => {
                 self.advanced.error = e;
@@ -493,7 +518,7 @@ impl Desk {
                 return;
             }
         };
-        let name = p.value(Field::Name, cx);
+        let name = p.name_value(cx);
         let item = QuickSearch {
             name: name.clone(),
             query: self.query.clone(),
@@ -516,19 +541,10 @@ impl Desk {
                 p.active = None;
             }
         }
-        p.set(Field::Name, "", w, cx);
+        p.set_name("", w, cx);
         p.error.clear();
         self.status = format!("Saved {name}.");
         self.save();
-    }
-
-    fn advance_field(&self, field: Field) -> Div {
-        let label = FIELDS[field as usize];
-        column()
-            .w(px(156.))
-            .gap(px(4.))
-            .child(meta(label, self.theme()))
-            .child(self.advanced.fields[field as usize].clone())
     }
 
     fn filter_choice(
@@ -545,14 +561,216 @@ impl Desk {
         })
     }
 
+    fn stepper_group(
+        &self,
+        cx: &Context<Self>,
+        spec: StepperSpec,
+        step: impl Fn(&mut Advanced, i32) + Clone + 'static,
+        clear: impl Fn(&mut Advanced) + 'static,
+    ) -> Div {
+        let StepperSpec {
+            prefix,
+            label,
+            display,
+            small,
+            big,
+            has_value,
+        } = spec;
+        let t = self.theme();
+        let s1 = step.clone();
+        let s2 = step.clone();
+        let s3 = step.clone();
+        let s4 = step;
+        let mut bar = row()
+            .gap(px(4.))
+            .child(section_kicker(label, t).w(px(76.)).flex_shrink_0())
+            .child(self.button(
+                cx,
+                format!("{prefix}-dec-big"),
+                ButtonKind::Quiet,
+                format!("−{big}"),
+                move |s, _, _| {
+                    s.advanced.error.clear();
+                    s1(&mut s.advanced.draft, -big);
+                },
+            ))
+            .child(self.button(
+                cx,
+                format!("{prefix}-dec"),
+                ButtonKind::Quiet,
+                format!("−{small}"),
+                move |s, _, _| {
+                    s.advanced.error.clear();
+                    s2(&mut s.advanced.draft, -small);
+                },
+            ))
+            .child(
+                div()
+                    .min_w(px(64.))
+                    .h(px(30.))
+                    .px(px(8.))
+                    .rounded(px(6.))
+                    .bg(rgb(t.surface_2))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(folio_num(display, 12.)),
+            )
+            .child(self.button(
+                cx,
+                format!("{prefix}-inc"),
+                ButtonKind::Quiet,
+                format!("+{small}"),
+                move |s, _, _| {
+                    s.advanced.error.clear();
+                    s3(&mut s.advanced.draft, small);
+                },
+            ))
+            .child(self.button(
+                cx,
+                format!("{prefix}-inc-big"),
+                ButtonKind::Quiet,
+                format!("+{big}"),
+                move |s, _, _| {
+                    s.advanced.error.clear();
+                    s4(&mut s.advanced.draft, big);
+                },
+            ));
+        if has_value {
+            bar = bar.child(self.button(
+                cx,
+                format!("{prefix}-clear"),
+                ButtonKind::Quiet,
+                "Clear",
+                move |s, _, _| {
+                    s.advanced.error.clear();
+                    clear(&mut s.advanced.draft);
+                },
+            ));
+        }
+        bar
+    }
+
+    fn age_stepper(
+        &self,
+        cx: &Context<Self>,
+        prefix: &str,
+        label: &'static str,
+        current: &str,
+        is_newer: bool,
+    ) -> Div {
+        let t = self.theme();
+        let parsed = parse_age(current);
+        let display = parsed
+            .map(|(n, u)| format!("{n}{u}"))
+            .unwrap_or_else(|| "Any".into());
+        let current_unit = parsed.map(|(_, u)| u).unwrap_or('d');
+        let update = move |a: &mut Advanced, delta: i32| {
+            let slot = if is_newer { &mut a.newer } else { &mut a.older };
+            *slot = step_age(slot, delta);
+        };
+        let mut bar = row()
+            .flex_wrap()
+            .gap(px(4.))
+            .child(section_kicker(label, t).w(px(82.)).flex_shrink_0())
+            .child(self.button(
+                cx,
+                format!("{prefix}-dec-10"),
+                ButtonKind::Quiet,
+                "−10",
+                move |s, _, _| {
+                    s.advanced.error.clear();
+                    update(&mut s.advanced.draft, -10);
+                },
+            ))
+            .child(self.button(
+                cx,
+                format!("{prefix}-dec-1"),
+                ButtonKind::Quiet,
+                "−1",
+                move |s, _, _| {
+                    s.advanced.error.clear();
+                    update(&mut s.advanced.draft, -1);
+                },
+            ))
+            .child(
+                div()
+                    .min_w(px(56.))
+                    .h(px(30.))
+                    .px(px(8.))
+                    .rounded(px(6.))
+                    .bg(rgb(t.surface_2))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(folio_num(display, 12.)),
+            )
+            .child(self.button(
+                cx,
+                format!("{prefix}-inc-1"),
+                ButtonKind::Quiet,
+                "+1",
+                move |s, _, _| {
+                    s.advanced.error.clear();
+                    update(&mut s.advanced.draft, 1);
+                },
+            ))
+            .child(self.button(
+                cx,
+                format!("{prefix}-inc-10"),
+                ButtonKind::Quiet,
+                "+10",
+                move |s, _, _| {
+                    s.advanced.error.clear();
+                    update(&mut s.advanced.draft, 10);
+                },
+            ));
+        for (unit, caption) in [('d', "Days"), ('m', "Months")] {
+            bar = bar.child(self.button(
+                cx,
+                format!("{prefix}-unit-{unit}"),
+                selected(parsed.is_some() && current_unit == unit),
+                caption,
+                move |s, _, _| {
+                    s.advanced.error.clear();
+                    let slot = if is_newer {
+                        &mut s.advanced.draft.newer
+                    } else {
+                        &mut s.advanced.draft.older
+                    };
+                    *slot = set_age_unit(slot, unit);
+                },
+            ));
+        }
+        if parsed.is_some() {
+            bar = bar.child(self.button(
+                cx,
+                format!("{prefix}-clear"),
+                ButtonKind::Quiet,
+                "Clear",
+                move |s, _, _| {
+                    s.advanced.error.clear();
+                    if is_newer {
+                        s.advanced.draft.newer.clear();
+                    } else {
+                        s.advanced.draft.older.clear();
+                    }
+                },
+            ));
+        }
+        bar
+    }
+
     fn term_filters(&self, cx: &Context<Self>) -> Div {
+        let t = self.theme();
         let a = &self.advanced.draft;
-        let mut scopes = row().flex_wrap();
+        let nh_only = self.query.source == Some(Site::Nh);
+        let mut scopes = row().flex_wrap().gap(px(6.));
         for (scope, label) in [
             (SearchScope::Anywhere, "Anywhere"),
             (SearchScope::Title, "Title"),
-            (SearchScope::Description, "Description"),
             (SearchScope::Tags, "Tags"),
+            (SearchScope::Description, "Description"),
             (SearchScope::Uploader, "Uploader"),
             (SearchScope::Notes, "Favorite note"),
         ] {
@@ -589,27 +807,61 @@ impl Desk {
             |d| d.exclude = !d.exclude,
         ));
         let mut panel = column()
-            .gap_2()
-            .child(meta(
-                "Match the search bar text as one phrase in a selected field. Chips stay exact.",
-                self.theme(),
-            ))
+            .gap(px(10.))
+            .child(section_kicker("QUERY SCOPE", t))
             .child(scopes);
         if a.scope == SearchScope::Tags {
-            let mut tags = row()
-                .flex_wrap()
-                .child(self.advance_field(Field::Namespace))
-                .child(
-                    self.filter_choice(cx, "scope-exact", "Exact tag", a.exact, |d| {
-                        d.exact = !d.exact
-                    }),
+            let mut ns_row = row().flex_wrap().gap(px(4.)).child(self.filter_choice(
+                cx,
+                "adv-ns-any",
+                "Any namespace",
+                a.namespace.is_empty(),
+                |d| d.namespace.clear(),
+            ));
+            for &(slug, label) in namespaces_for(self.query.source) {
+                let on = a.namespace == slug;
+                let (fg, bg, border) = t.tag_colors(slug);
+                ns_row = ns_row.child(
+                    self.trigger(format!("adv-ns-{slug}"), label, cx, move |s, _, _| {
+                        s.advanced.error.clear();
+                        s.advanced.draft.namespace = if s.advanced.draft.namespace == slug {
+                            String::new()
+                        } else {
+                            slug.to_owned()
+                        };
+                    })
+                    .flex()
+                    .items_center()
+                    .gap(px(5.))
+                    .h(px(28.))
+                    .px(px(8.))
+                    .rounded(px(6.))
+                    .bg(rgb(if on { bg } else { t.surface_2 }))
+                    .border_1()
+                    .border_color(rgb(if on { border } else { t.rule }))
+                    .text_color(rgb(if on { fg } else { t.ink }))
+                    .text_size(px(12.))
+                    .when(on, |d| {
+                        d.aria_selected(true).font_weight(FontWeight::SEMIBOLD)
+                    })
+                    .hover(move |d| d.bg(rgb(bg)).text_color(rgb(fg)))
+                    .child(div().size(px(6.)).rounded_full().bg(rgb(fg)))
+                    .child(label),
                 );
+            }
+            let mut tag_opts = row().flex_wrap().gap(px(6.)).child(self.filter_choice(
+                cx,
+                "scope-exact",
+                "Exact match",
+                a.exact,
+                |d| d.exact = !d.exact,
+            ));
             for (power, label) in [
                 (TagPower::Active, "Active"),
-                (TagPower::Weak, "Low power"),
-                (TagPower::Downvoted, "Include downvoted"),
+                (TagPower::Weak, "Weak"),
+                (TagPower::Downvoted, "Downvoted"),
             ] {
-                tags = tags.child(self.filter_choice(
+                tag_opts = tag_opts.child(self.filter_choice(
                     cx,
                     format!("power-{power:?}"),
                     label,
@@ -617,16 +869,62 @@ impl Desk {
                     move |d| d.power = power,
                 ));
             }
-            panel=panel.child(tags).child(meta("Use artist, group, character or another source namespace. Leave blank for any tag. nhentai needs exact tags.",self.theme()));
+            panel = panel
+                .child(section_kicker("NAMESPACE & TAG POWER", t))
+                .child(ns_row)
+                .child(tag_opts);
         }
-        panel = panel.child(
-            row()
-                .flex_wrap()
-                .child(self.advance_field(Field::Language))
-                .child(self.advance_field(Field::From))
-                .child(self.advance_field(Field::To)),
-        );
-        let mut inherit = row().flex_wrap().child(meta("Follow a tag", self.theme()));
+        let langs = a.effective_languages();
+        let lang_summary = if langs.is_empty() {
+            "Any language".to_owned()
+        } else {
+            langs
+                .iter()
+                .map(|l| language_label(l))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let mut lang_bar = row()
+            .flex_wrap()
+            .gap(px(6.))
+            .child(meta(lang_summary, t).text_color(rgb(t.ink)))
+            .child(self.button(
+                cx,
+                "adv-open-languages",
+                ButtonKind::Secondary,
+                "Choose languages…",
+                |s, _, _| {
+                    s.advanced.section = None;
+                    s.open_languages_tool();
+                },
+            ));
+        for status in LanguageStatus::ALL {
+            if nh_only && status == LanguageStatus::Rewrite {
+                continue;
+            }
+            lang_bar = lang_bar.child(self.filter_choice(
+                cx,
+                format!("adv-lang-status-{status:?}"),
+                status.label(),
+                a.language_status == status,
+                move |d| d.language_status = status,
+            ));
+        }
+        if a.has_language_filter() {
+            lang_bar =
+                lang_bar.child(
+                    self.filter_choice(cx, "adv-lang-clear", "Clear", false, |d| {
+                        d.clear_languages()
+                    }),
+                );
+        }
+        panel = panel
+            .child(section_kicker("LANGUAGE & STATUS", t))
+            .child(lang_bar);
+        let mut inherit = row()
+            .flex_wrap()
+            .gap(px(6.))
+            .child(section_kicker("FOLLOW TAG", t));
         for (mode, label) in [
             (Inherit::None, "Tag only"),
             (Inherit::Filters, "Keep filters"),
@@ -643,106 +941,162 @@ impl Desk {
                 },
             ));
         }
-        panel = panel.child(inherit);
-        let mut order = row().flex_wrap().child(meta("Order", self.theme()));
-        for (sort, label) in [
-            (SearchOrder::Default, "Source default"),
-            (SearchOrder::Published, "Published"),
-            (SearchOrder::Favorited, "Favorited"),
-            (SearchOrder::Popular, "Popular"),
-            (SearchOrder::Today, "Today"),
-            (SearchOrder::Week, "Week"),
-            (SearchOrder::Month, "Month"),
-        ] {
-            order = order.child(self.filter_choice(
-                cx,
-                format!("filter-order-{sort:?}"),
-                label,
-                a.order == sort,
-                move |d| d.order = sort,
-            ));
-        }
-        panel = panel.child(order);
-        if self.feed == net::Feed::Favorites
-            || a.favorite_category.is_some()
-            || a.scope == SearchScope::Notes
-        {
-            let mut categories = row()
-                .flex_wrap()
-                .child(meta("Remote category", self.theme()))
-                .child(self.filter_choice(
-                    cx,
-                    "fav-all",
-                    "All",
-                    a.favorite_category.is_none(),
-                    |d| d.favorite_category = None,
-                ));
-            for i in 0..10 {
-                categories = categories.child(self.filter_choice(
-                    cx,
-                    format!("fav-filter-{i}"),
-                    i.to_string(),
-                    a.favorite_category == Some(i),
-                    move |d| d.favorite_category = Some(i),
-                ));
-            }
-            panel=panel.child(categories).child(meta("Notes require one E-Hentai or ExHentai source. Published and Favorited change the source’s Favorites order.",self.theme()));
-        }
-        panel
+        panel.child(inherit)
     }
 
     fn gallery_filters(&self, cx: &Context<Self>) -> Div {
         let t = self.theme();
         let a = &self.advanced.draft;
-        let mut rating =
-            row()
-                .flex_wrap()
-                .child(meta("Minimum rating", t))
-                .child(
-                    self.filter_choice(cx, "stars-any", "Any", a.rating.is_none(), |d| {
-                        d.rating = None
-                    }),
-                );
+        let mut categories = row().flex_wrap().gap(px(4.)).child(self.filter_choice(
+            cx,
+            "adv-cat-all",
+            "All",
+            a.excluded == 0,
+            |d| d.excluded = 0,
+        ));
+        for &(label, bit) in &CATEGORIES {
+            let on = a.category_selected(bit);
+            let dot = t.category_color(bit);
+            categories = categories.child(
+                self.trigger(format!("adv-cat-{bit}"), label, cx, move |s, _, _| {
+                    s.advanced.error.clear();
+                    s.advanced.draft.toggle_category(bit);
+                })
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .h(px(30.))
+                .px(px(9.))
+                .rounded(px(6.))
+                .bg(rgb(if on { t.selection } else { t.surface_2 }))
+                .border_1()
+                .border_color(rgb(if on { t.focus } else { t.rule }))
+                .text_color(rgb(t.ink))
+                .text_size(px(12.))
+                .when(on, |d| {
+                    d.aria_selected(true).font_weight(FontWeight::SEMIBOLD)
+                })
+                .hover(move |d| d.bg(rgb(t.selection)))
+                .child(div().size(px(8.)).rounded_full().bg(rgb(dot)))
+                .child(label),
+            );
+        }
+        let mut rating = row().flex_wrap().gap(px(6.)).child(self.filter_choice(
+            cx,
+            "stars-any",
+            "Any",
+            a.rating.is_none(),
+            |d| d.rating = None,
+        ));
         for i in 2..=5 {
+            let caption = if i == 5 {
+                "5★".to_owned()
+            } else {
+                format!("{i}★+")
+            };
             rating = rating.child(self.filter_choice(
                 cx,
                 format!("stars-{i}"),
-                format!("{i} stars"),
+                caption,
                 a.rating == Some(i),
                 move |d| d.rating = Some(i),
             ));
         }
+        let mut page_presets = row().flex_wrap().gap(px(4.));
+        for &(label, lo, hi) in PAGE_PRESETS {
+            let on = a.min_pages == lo && a.max_pages == hi;
+            page_presets = page_presets.child(self.filter_choice(
+                cx,
+                format!("adv-pages-{lo:?}-{hi:?}"),
+                label,
+                on,
+                move |d| {
+                    d.min_pages = lo;
+                    d.max_pages = hi;
+                },
+            ));
+        }
+        let page_min = self.stepper_group(
+            cx,
+            StepperSpec {
+                prefix: "adv-pmin",
+                label: "MIN PAGES",
+                display: a
+                    .min_pages
+                    .map(|n| n.to_string())
+                    .unwrap_or_else(|| "Any".into()),
+                small: 10,
+                big: 50,
+                has_value: a.min_pages.is_some(),
+            },
+            |d, delta| {
+                d.min_pages = step_opt(d.min_pages, delta, 1);
+                if let (Some(lo), Some(hi)) = (d.min_pages, d.max_pages)
+                    && lo > hi
+                {
+                    d.max_pages = Some(lo);
+                }
+            },
+            |d| d.min_pages = None,
+        );
+        let page_max = self.stepper_group(
+            cx,
+            StepperSpec {
+                prefix: "adv-pmax",
+                label: "MAX PAGES",
+                display: a
+                    .max_pages
+                    .map(|n| n.to_string())
+                    .unwrap_or_else(|| "Any".into()),
+                small: 10,
+                big: 50,
+                has_value: a.max_pages.is_some(),
+            },
+            |d, delta| {
+                d.max_pages = step_opt(d.max_pages, delta, 1);
+                if let (Some(lo), Some(hi)) = (d.min_pages, d.max_pages)
+                    && hi < lo
+                {
+                    d.min_pages = Some(hi);
+                }
+            },
+            |d| d.max_pages = None,
+        );
         let flags = row()
             .flex_wrap()
+            .gap(px(6.))
             .child(
-                self.filter_choice(cx, "filter-torrent", "Has torrents", a.torrent, |d| {
+                self.filter_choice(cx, "filter-torrent", "Torrents only", a.torrent, |d| {
                     d.torrent = !d.torrent
                 }),
             )
             .child(
-                self.filter_choice(cx, "filter-expunged", "Expunged only", a.expunged, |d| {
+                self.filter_choice(cx, "filter-expunged", "Show expunged", a.expunged, |d| {
                     d.expunged = !d.expunged
                 }),
-            );
-        let overrides = row()
-            .flex_wrap()
-            .child(meta("Ignore provider filters for", t))
-            .child(
-                self.filter_choice(cx, "ignore-language", "Language", a.ignore_language, |d| {
-                    d.ignore_language = !d.ignore_language
-                }),
             )
-            .child(
-                self.filter_choice(cx, "ignore-tags", "Tags", a.ignore_tags, |d| {
-                    d.ignore_tags = !d.ignore_tags
-                }),
-            )
-            .child(
-                self.filter_choice(cx, "ignore-uploader", "Uploader", a.ignore_uploader, |d| {
-                    d.ignore_uploader = !d.ignore_uploader
-                }),
-            );
-        let mut lookup = row().flex_wrap();
+            .child(self.filter_choice(
+                cx,
+                "ignore-language",
+                "Ignore site language filter",
+                a.ignore_language,
+                |d| d.ignore_language = !d.ignore_language,
+            ))
+            .child(self.filter_choice(
+                cx,
+                "ignore-uploader",
+                "Ignore uploader filter",
+                a.ignore_uploader,
+                |d| d.ignore_uploader = !d.ignore_uploader,
+            ))
+            .child(self.filter_choice(
+                cx,
+                "ignore-tags",
+                "Ignore tag filter",
+                a.ignore_tags,
+                |d| d.ignore_tags = !d.ignore_tags,
+            ));
+        let mut lookup = row().flex_wrap().gap(px(6.));
         if self.advanced.lookup.is_some() {
             lookup = lookup.child(meta("Looking up file…", t));
         } else {
@@ -790,24 +1144,205 @@ impl Desk {
                     },
                 ));
         }
-        column()
-            .gap_2()
+        let mut panel = column()
+            .gap(px(10.))
+            .child(section_kicker("CATEGORIES", t))
+            .child(categories)
+            .child(section_kicker("MINIMUM RATING", t))
             .child(rating)
-            .child(flags)
-            .child(overrides)
+            .child(section_kicker("PAGE RANGE", t))
+            .child(page_presets)
+            .child(
+                row()
+                    .flex_wrap()
+                    .gap(px(12.))
+                    .child(page_min)
+                    .child(page_max),
+            );
+        if !valid_eh_page_range(a.min_pages, a.max_pages) {
+            panel = panel.child(
+                row()
+                    .flex_wrap()
+                    .gap(px(8.))
+                    .p(px(8.))
+                    .rounded(px(6.))
+                    .bg(rgb(t.attention_subtle))
+                    .child(
+                        meta(
+                            "E-Hentai requires a wider page span (at least 20 pages or ≤80% ratio).",
+                            t,
+                        )
+                        .text_color(rgb(t.attention)),
+                    )
+                    .child(self.button(
+                        cx,
+                        "adv-widen-pages",
+                        ButtonKind::Secondary,
+                        "Widen range",
+                        |s, _, _| {
+                            if let Some(lo) = s.advanced.draft.min_pages {
+                                let hi = s.advanced.draft.max_pages.unwrap_or(lo);
+                                s.advanced.draft.max_pages = Some((lo + 20).max(hi));
+                            }
+                        },
+                    )),
+            );
+        }
+        panel = panel
+            .child(section_kicker("PROVIDER OPTIONS", t))
+            .child(flags);
+        if self.feed == net::Feed::Favorites
+            || a.favorite_category.is_some()
+            || a.scope == SearchScope::Notes
+        {
+            let mut favs = row().flex_wrap().gap(px(4.)).child(self.filter_choice(
+                cx,
+                "fav-all",
+                "All",
+                a.favorite_category.is_none(),
+                |d| d.favorite_category = None,
+            ));
+            for i in 0..10 {
+                favs = favs.child(self.filter_choice(
+                    cx,
+                    format!("fav-filter-{i}"),
+                    i.to_string(),
+                    a.favorite_category == Some(i),
+                    move |d| d.favorite_category = Some(i),
+                ));
+            }
+            panel = panel
+                .child(section_kicker("FAVORITE CATEGORY", t))
+                .child(favs);
+        }
+        panel
+            .child(section_kicker("FILE & IMAGE LOOKUP", t))
             .child(lookup)
-            .child(meta(
-                "Exact lookup sends only the SHA-1 hash. For similar images, choose Newest and one EH or Ex source. Your selected image will be uploaded.",
-                t,
-            ))
+    }
+
+    fn numeric_filters(&self, cx: &Context<Self>) -> Div {
+        let t = self.theme();
+        let a = &self.advanced.draft;
+        let mut fav_presets = row().flex_wrap().gap(px(4.));
+        for &(label, min_val) in FAVORITE_PRESETS {
+            let on = a.min_favorites == min_val && a.max_favorites.is_none();
+            fav_presets = fav_presets.child(self.filter_choice(
+                cx,
+                format!("adv-fav-preset-{min_val:?}"),
+                label,
+                on,
+                move |d| {
+                    d.min_favorites = min_val;
+                    d.max_favorites = None;
+                },
+            ));
+        }
+        let fav_min = self.stepper_group(
+            cx,
+            StepperSpec {
+                prefix: "adv-fmin",
+                label: "MIN FAVS",
+                display: a
+                    .min_favorites
+                    .map(|n| n.to_string())
+                    .unwrap_or_else(|| "Any".into()),
+                small: 100,
+                big: 500,
+                has_value: a.min_favorites.is_some(),
+            },
+            |d, delta| {
+                d.min_favorites = step_opt(d.min_favorites, delta, 1);
+                if let (Some(lo), Some(hi)) = (d.min_favorites, d.max_favorites)
+                    && lo > hi
+                {
+                    d.max_favorites = Some(lo);
+                }
+            },
+            |d| d.min_favorites = None,
+        );
+        let fav_max = self.stepper_group(
+            cx,
+            StepperSpec {
+                prefix: "adv-fmax",
+                label: "MAX FAVS",
+                display: a
+                    .max_favorites
+                    .map(|n| n.to_string())
+                    .unwrap_or_else(|| "Any".into()),
+                small: 100,
+                big: 500,
+                has_value: a.max_favorites.is_some(),
+            },
+            |d, delta| {
+                d.max_favorites = step_opt(d.max_favorites, delta, 1);
+                if let (Some(lo), Some(hi)) = (d.min_favorites, d.max_favorites)
+                    && hi < lo
+                {
+                    d.min_favorites = Some(hi);
+                }
+            },
+            |d| d.max_favorites = None,
+        );
+        let mut age_presets = row().flex_wrap().gap(px(4.));
+        for &(label, spec) in UPLOAD_AGE_PRESETS {
+            let on = a.newer == spec && a.older.is_empty();
+            age_presets = age_presets.child(self.filter_choice(
+                cx,
+                format!("adv-age-{spec}"),
+                label,
+                on,
+                move |d| {
+                    d.newer = spec.to_owned();
+                    d.older.clear();
+                },
+            ));
+        }
+        let newer = self.age_stepper(cx, "adv-newer", "NEWER THAN", &a.newer, true);
+        let older = self.age_stepper(cx, "adv-older", "OLDER THAN", &a.older, false);
+        let mut order = row().flex_wrap().gap(px(4.));
+        for (sort, label) in [
+            (SearchOrder::Default, "Default"),
+            (SearchOrder::Published, "Published"),
+            (SearchOrder::Favorited, "Favorited"),
+            (SearchOrder::Popular, "Popular"),
+            (SearchOrder::Today, "Today"),
+            (SearchOrder::Week, "Week"),
+            (SearchOrder::Month, "Month"),
+        ] {
+            order = order.child(self.filter_choice(
+                cx,
+                format!("filter-order-{sort:?}"),
+                label,
+                a.order == sort,
+                move |d| d.order = sort,
+            ));
+        }
+        column()
+            .gap(px(10.))
+            .child(section_kicker("FAVORITES", t))
+            .child(fav_presets)
+            .child(row().flex_wrap().gap(px(12.)).child(fav_min).child(fav_max))
+            .child(section_kicker("UPLOAD WINDOW", t))
+            .child(age_presets)
+            .child(newer)
+            .child(older)
+            .child(section_kicker("RESULT ORDER", t))
+            .child(order)
     }
 
     fn named_searches(&self, cx: &Context<Self>) -> Div {
         let t = self.theme();
         let p = &self.advanced;
+        let name_field = column()
+            .w(px(200.))
+            .gap(px(4.))
+            .child(section_kicker("SEARCH NAME", t))
+            .child(p.name_input.clone());
         let mut form = row()
             .flex_wrap()
-            .child(self.advance_field(Field::Name))
+            .items_end()
+            .gap(px(8.))
+            .child(name_field)
             .child(self.button(
                 cx,
                 "pin-search",
@@ -824,7 +1359,7 @@ impl Desk {
             ] {
                 form = form.child(
                     div()
-                        .rounded(px(4.))
+                        .rounded(px(6.))
                         .when(p.icon == icon, |d| d.bg(rgb(t.selection)))
                         .child(self.icon_button(
                             cx,
@@ -855,12 +1390,12 @@ impl Desk {
                 format!("Stop editing {name}"),
                 |s, w, cx| {
                     s.advanced.edit = None;
-                    s.advanced.set(Field::Name, "", w, cx);
+                    s.advanced.set_name("", w, cx);
                 },
             ));
         }
         let mut panel = column()
-            .gap_2()
+            .gap(px(10.))
             .child(meta(
                 "Save the current source, feed, draft filters and signed terms together.",
                 t,
@@ -870,6 +1405,7 @@ impl Desk {
             let name = item.name.clone();
             let mut controls = row()
                 .flex_wrap()
+                .gap(px(6.))
                 .child(self.button(
                     cx,
                     format!("quick-open-{name}"),
@@ -955,14 +1491,26 @@ impl Desk {
             } else {
                 item.query.label()
             };
-            panel = panel.child(controls).child(meta(summary, t).truncate());
+            panel = panel.child(
+                column()
+                    .gap(px(4.))
+                    .p(px(8.))
+                    .rounded(px(6.))
+                    .bg(rgb(t.surface))
+                    .border_1()
+                    .border_color(rgb(t.surface_2))
+                    .child(controls)
+                    .child(meta(summary, t).truncate()),
+            );
         }
         panel
     }
 
     fn translation_tools(&self, cx: &Context<Self>) -> Div {
+        let t = self.theme();
         let mut tools = row()
             .flex_wrap()
+            .gap(px(6.))
             .child(self.button(
                 cx,
                 "chinese-tags",
@@ -987,7 +1535,7 @@ impl Desk {
                 },
             ));
         if self.advanced.loading {
-            tools = tools.child(meta("Loading translations…", self.theme()));
+            tools = tools.child(meta("Loading translations…", t));
         } else {
             tools = tools.child(self.button(
                 cx,
@@ -997,7 +1545,14 @@ impl Desk {
                 |s, _, cx| s.load_translations(true, cx),
             ));
         }
-        column().gap_2().child(tools).child(meta("EhTagTranslation · Search by translated names on E-Hentai and ExHentai. Exact matches always come first.",self.theme()))
+        column()
+            .gap(px(8.))
+            .child(section_kicker("EHTAGTRANSLATION", t))
+            .child(tools)
+            .child(meta(
+                "Search by translated names on E-Hentai and ExHentai. Exact matches always come first.",
+                t,
+            ))
     }
 
     pub(super) fn render_advanced(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -1008,78 +1563,56 @@ impl Desk {
         }
         let p = &self.advanced;
         let t = self.theme();
-        let active = p.filters
-            != Advanced {
-                excluded: p.filters.excluded,
-                ..Default::default()
-            };
-        let mut bar = row().flex_shrink_0().child(self.button(
-            cx,
-            "advanced",
-            selected(p.section.is_some() || active),
-            if active {
-                "Filters applied"
-            } else {
-                "Advanced"
-            },
-            |s, _, _| {
-                let p = &mut s.advanced;
-                p.section = if p.section.is_some() {
-                    None
-                } else {
-                    Some(Section::Terms)
-                };
-            },
-        ));
-        bar = bar.child(self.button(
-            cx,
-            "quick-configs",
-            selected(p.section == Some(Section::Named)),
-            "Quick searches",
-            |s, _, _| s.toggle_quick(),
-        ));
-        for item in self.lib.quick_searches.iter().filter(|q| q.tab) {
-            let key = item.name.clone();
-            let on = p.active.as_ref() == Some(&key);
-            bar = bar.child(
-                self.trigger(
-                    format!("saved-tab-{key}"),
-                    key.clone(),
-                    cx,
-                    move |s, w, cx| s.quick_select(&key, false, w, cx),
-                )
-                .aria_selected(on)
-                .flex()
-                .gap_1()
-                .items_center()
-                .h(px(32.))
-                .max_w(px(180.))
-                .px_2()
-                .rounded(px(4.))
-                .when(on, |d| d.bg(rgb(t.selection)))
-                .hover(move |d| d.bg(rgb(t.surface_2)))
-                .child(quick_icon(item.icon).draw(16., if on { t.info } else { t.ink }))
-                .child(div().truncate().child(item.name.clone())),
+        let mut result = column().w_full().gap(px(6.));
+        let pinned: Vec<_> = self
+            .lib
+            .quick_searches
+            .iter()
+            .filter(|q| q.tab)
+            .cloned()
+            .collect();
+        if !pinned.is_empty() {
+            let mut bar = row().flex_shrink_0().gap(px(6.));
+            for item in pinned {
+                let key = item.name.clone();
+                let on = p.active.as_ref() == Some(&key);
+                bar = bar.child(
+                    self.trigger(
+                        format!("saved-tab-{key}"),
+                        key.clone(),
+                        cx,
+                        move |s, w, cx| s.quick_select(&key, false, w, cx),
+                    )
+                    .aria_selected(on)
+                    .flex()
+                    .gap(px(6.))
+                    .items_center()
+                    .h(px(30.))
+                    .max_w(px(184.))
+                    .px(px(10.))
+                    .rounded(px(6.))
+                    .bg(rgb(if on { t.selection } else { t.surface_1 }))
+                    .border_1()
+                    .border_color(rgb(if on { t.focus } else { t.rule }))
+                    .hover(move |d| d.bg(rgb(t.surface_2)))
+                    .child(quick_icon(item.icon).draw(14., if on { t.primary } else { t.muted }))
+                    .child(div().truncate().text_size(px(12.)).child(item.name)),
+                );
+            }
+            result = result.child(
+                div()
+                    .id("search-tabs")
+                    .w_full()
+                    .overflow_x_scroll()
+                    .child(bar),
             );
         }
-        let mut tabs = row().w_full().gap_1().flex_shrink_0().child(
-            div()
-                .id("search-tabs")
-                .min_w_0()
-                .flex_1()
-                .overflow_x_scroll()
-                .child(bar),
-        );
-        if self.compact_search() {
-            tabs = self.search_icons(tabs, cx);
-        }
-        let mut result = column().w_full().child(tabs);
         if let Some(section) = p.section {
-            let mut nav = row().flex_wrap();
+            let mut nav = row().flex_wrap().gap(px(6.));
             for (tab, label) in [
                 (Section::Terms, "Scope"),
                 (Section::Gallery, "EH / Ex"),
-                (Section::Numeric, "nhentai"),
+                (Section::Numeric, "nHentai"),
                 (Section::Named, "Saved"),
                 (Section::Chinese, "Translations"),
             ] {
@@ -1094,21 +1627,25 @@ impl Desk {
                     },
                 ));
             }
-            let body=match section {
-                Section::Terms=>self.term_filters(cx),
-                Section::Gallery=>self.gallery_filters(cx),
-                Section::Numeric=>column().gap_2().child(meta("Upload age uses days (7d) or months (1m). Set the result order under Scope.",t)).child(row().flex_wrap().child(self.advance_field(Field::MinFavorites)).child(self.advance_field(Field::MaxFavorites)).child(self.advance_field(Field::Newer)).child(self.advance_field(Field::Older))),
-                Section::Named=>self.named_searches(cx),
-                Section::Chinese=>self.translation_tools(cx),
+            let body = match section {
+                Section::Terms => self.term_filters(cx),
+                Section::Gallery => self.gallery_filters(cx),
+                Section::Numeric => self.numeric_filters(cx),
+                Section::Named => self.named_searches(cx),
+                Section::Chinese => self.translation_tools(cx),
             };
             let mut actions = row()
                 .flex_wrap()
+                .gap(px(8.))
+                .pt(px(4.))
+                .border_t_1()
+                .border_color(rgb(t.surface_2))
                 .child(self.button(
                     cx,
                     "apply-filters",
                     ButtonKind::Primary,
                     "Apply and search",
-                    |s, _, cx| match s.checked_filters(cx) {
+                    |s, _, _| match s.checked_filters() {
                         Ok(a) => {
                             s.advanced.filters = a;
                             s.apply_filters();
@@ -1129,6 +1666,13 @@ impl Desk {
                         s.reset_advanced(w, cx);
                         s.query_changed();
                     },
+                ))
+                .child(self.button(
+                    cx,
+                    "close-advanced",
+                    ButtonKind::Quiet,
+                    "Close",
+                    |s, _, _| s.advanced.section = None,
                 ));
             if p.edit.is_some() && section != Section::Named {
                 actions = actions.child(self.button(
@@ -1140,19 +1684,22 @@ impl Desk {
                 ));
             }
             let mut inside = column()
-                .gap_2()
-                .p(px(8.))
+                .gap(px(10.))
+                .p(px(12.))
                 .child(nav)
                 .child(body)
                 .child(actions);
             if !p.error.is_empty() {
                 inside = inside.child(meta(p.error.clone(), t).text_color(rgb(t.danger)));
             }
-            let height = (self.viewport.1 * 0.32).clamp(88., 336.);
+            let height = (self.viewport.1 * 0.42).clamp(120., 420.);
             result = result.child(
                 div()
                     .id(format!("advanced-body-{section:?}"))
                     .bg(rgb(t.surface_1))
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(rgb(t.rule))
                     .max_h(px(height))
                     .overflow_y_scroll()
                     .child(inside),

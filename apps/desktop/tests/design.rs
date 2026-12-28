@@ -88,6 +88,41 @@ fn accent_choice_keeps_controls_and_status_readable_in_each_theme() {
     }
 }
 
+#[test]
+fn tag_namespace_colors_are_legible_in_each_theme() {
+    let namespaces = [
+        "artist",
+        "group",
+        "parody",
+        "character",
+        "female",
+        "male",
+        "mixed",
+        "language",
+        "category",
+        "cosplayer",
+        "location",
+        "reclass",
+        "uploader",
+        "tag",
+        "other",
+        "temp",
+    ];
+    for dark in [false, true] {
+        let t = Theme::for_mode(dark);
+        assert_eq!(t.is_dark(), dark);
+        for kind in namespaces {
+            let (fg, bg, _) = t.tag_colors(kind);
+            let (x, y) = (luminance(fg), luminance(bg));
+            let contrast = (x.max(y) + 0.05) / (x.min(y) + 0.05);
+            assert!(
+                contrast >= 4.5,
+                "dark={dark} {kind}: {fg:06x} over {bg:06x} = {contrast:.2}, need 4.5"
+            );
+        }
+    }
+}
+
 #[cfg(any(windows, target_os = "macos"))]
 #[test]
 fn embedded_reading_faces_shape_headings_digits_and_body_without_system_installs()

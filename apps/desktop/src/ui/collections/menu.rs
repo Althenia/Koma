@@ -221,13 +221,13 @@ impl Desk {
             .overflow_y_scroll()
             .p_3()
             .gap_1()
-            .bg(rgb(t.surface_2))
-            .rounded(px(8.))
+            .bg(rgb(t.surface_1))
+            .rounded(px(10.))
             .border_1()
             .border_color(rgb(t.rule))
             .occlude()
             .on_click(|_, _, cx| cx.stop_propagation())
-            .child(title(caption).line_clamp(2));
+            .child(title(caption).line_clamp(2).pb(px(4.)));
         for (index, &(action, label)) in overlay.actions.iter().enumerate() {
             let selected = index == overlay.selected;
             panel = panel.child(
@@ -239,19 +239,22 @@ impl Desk {
                 )
                 .tab_stop(false)
                 .aria_selected(selected)
-                .px_2()
+                .px(px(10.))
                 .flex()
                 .items_center()
-                .rounded(px(4.))
-                .h(px(32.))
+                .rounded(px(6.))
+                .h(px(34.))
                 .flex_shrink_0()
                 .when(selected, |d| {
-                    d.bg(rgb(t.selection)).border_color(rgb(t.focus))
+                    d.bg(rgb(t.selection))
+                        .border_1()
+                        .border_color(rgb(t.focus))
+                        .font_weight(FontWeight::SEMIBOLD)
                 })
                 .when(action == Action::Clear, |d| {
                     d.text_color(rgb(t.danger)).bg(rgb(t.danger_subtle))
                 })
-                .hover(move |d| d.bg(rgb(t.surface_1)))
+                .hover(move |d| d.bg(rgb(t.surface_2)))
                 .child(self.tr(label)),
             );
         }
@@ -260,6 +263,7 @@ impl Desk {
                 .id("shelf-overlay")
                 .absolute()
                 .inset_0()
+                .bg(rgba(0x110f0d88))
                 .occlude()
                 .flex()
                 .items_center()

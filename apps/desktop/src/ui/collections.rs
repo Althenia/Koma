@@ -166,6 +166,15 @@ impl Shelf {
     }
 }
 
+fn site_short(site: Site) -> &'static str {
+    match site {
+        Site::Eh => "EH",
+        Site::Ex => "ExH",
+        Site::Nh => "NH",
+        Site::Local => "LOC",
+    }
+}
+
 fn sort_items(items: &mut [usize], data: &[Gallery], order: SortOrder) {
     match order {
         SortOrder::Recent => {}
@@ -346,6 +355,13 @@ impl Desk {
                 );
         }
         strip = strip.child(div().flex_1());
+        let mut switcher = row()
+            .gap(px(2.))
+            .p(px(2.))
+            .rounded(px(6.))
+            .bg(rgb(t.surface_1))
+            .border_1()
+            .border_color(rgb(t.rule));
         for mode in [
             Layout::List,
             Layout::Gallery,
@@ -354,25 +370,30 @@ impl Desk {
         ] {
             let selected = self.shelf_layout() == mode;
             let id = format!("view-{mode:?}");
-            strip = strip.child(
+            switcher = switcher.child(
                 self.trigger(id, mode.label(), cx, move |s, _, _| s.set_layout(mode))
-                    .h(px(32.))
-                    .min_w(px(32.))
-                    .px_1()
+                    .h(px(28.))
+                    .min_w(px(28.))
+                    .px(px(6.))
                     .gap_1()
                     .flex()
                     .justify_center()
                     .items_center()
                     .aria_selected(selected)
                     .rounded(px(4.))
-                    .hover(move |h| h.bg(rgb(t.surface_2)))
-                    .when(selected, |d| d.bg(rgb(t.selection)).text_color(rgb(t.info)))
+                    .text_color(rgb(if selected { t.ink } else { t.muted }))
+                    .hover(move |h| h.bg(rgb(t.surface_2)).text_color(rgb(t.ink)))
+                    .when(selected, |d| {
+                        d.bg(rgb(t.selection)).font_weight(FontWeight::SEMIBOLD)
+                    })
                     .child(
-                        shell::layout_icon(mode).draw(16., if selected { t.info } else { t.ink }),
+                        shell::layout_icon(mode)
+                            .draw(15., if selected { t.primary } else { t.muted }),
                     )
                     .when(self.available >= 740., |d| d.child(self.tr(mode.label()))),
             );
         }
+        strip = strip.child(switcher);
         strip.into_any_element()
     }
     fn data(&self) -> &[Gallery] {
@@ -399,14 +420,6 @@ impl Desk {
         } else {
             g.title.clone()
         }
-    }
-    fn book_tags(&self, g: &Gallery) -> String {
-        g.tags
-            .iter()
-            .take(5)
-            .map(|tag| self.tag_label(tag))
-            .collect::<Vec<_>>()
-            .join("  ·  ")
     }
     fn prepare_shelf(&mut self) {
         let mode = self.shelf_layout();
@@ -467,13 +480,21 @@ impl Desk {
             } else if self.tab == 4 {
                 shelf.history = self.lib.history_page(&self.query, shelf.history.page);
                 std::mem::take(&mut shelf.history.items)
+                    .into_iter()
+                    .filter(|i| {
+                        self.lib
+                            .entries
+                            .get(*i)
+                            .is_some_and(|g| self.matches_shelf_language(g))
+                    })
+                    .collect()
             } else if shelf.browsing_groups() {
                 Vec::new()
             } else {
                 let group = shelf
                     .local
                     .as_ref()
-                    .and_then(|browser| browser.selected.as_deref());
+                    .and_then(|browser| browser.selected.clone());
                 let view = match self.tab {
                     0 => LibraryView::Home,
                     5 => LibraryView::Favorites,
@@ -490,7 +511,12 @@ impl Desk {
                 self.lib
                     .filtered(view, &self.query, self.lib.sort)
                     .into_iter()
-                    .filter(|g| group.is_none_or(|name| g.local_group() == Some(name)))
+                    .filter(|g| self.matches_shelf_language(g))
+                    .filter(|g| {
+                        group
+                            .as_deref()
+                            .is_none_or(|name| g.local_group() == Some(name))
+                    })
                     .filter_map(|g| by_url.get(g.url.as_str()).copied())
                     .collect()
             }
@@ -529,7 +555,7 @@ impl Desk {
                     20.
                 };
                 heights[lane] =
-                    top + height + title_height + 64. + if self.lib.show_tags { 18. } else { 0. };
+                    top + height + title_height + 64. + if self.lib.show_tags { 28. } else { 0. };
                 extent = extent.max(heights[lane]);
             }
         }
@@ -812,15 +838,16 @@ impl Desk {
                 .min_w(px(32.))
                 .flex_1()
                 .max_w(px(if show_names { 144. } else { 64. }))
-                .rounded(px(4.))
+                .rounded(px(6.))
                 .text_color(rgb(t.muted))
                 .when(selected, |d| {
                     d.bg(rgb(t.selection))
-                        .text_color(rgb(t.info))
-                        .child(div().w(px(2.)).h(px(20.)).bg(rgb(t.info)))
+                        .text_color(rgb(t.ink))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(div().w(px(3.)).h(px(18.)).rounded_full().bg(rgb(t.primary)))
                 })
-                .hover(move |d| d.bg(rgb(t.surface_2)))
-                .child(icon.draw(16., if selected { t.info } else { t.muted }))
+                .hover(move |d| d.bg(rgb(t.surface_2)).text_color(rgb(t.ink)))
+                .child(icon.draw(16., if selected { t.primary } else { t.muted }))
                 .when(show_names, |d| {
                     d.child(div().min_w_0().truncate().child(name))
                 });
@@ -973,6 +1000,140 @@ impl Desk {
             .on_children_prepainted(move |bounds, _, _| origin.set(bounds.first().copied()))
             .child(self.cover(g, width, height))
     }
+    pub(super) fn cover_frame(
+        &self,
+        g: &Gallery,
+        width: f32,
+        height: f32,
+        origin: Rc<Cell<Option<Bounds<Pixels>>>>,
+    ) -> Div {
+        let t = self.theme();
+        let p = self.position(g);
+        let scrim = 0x110f0d;
+        let ink = 0xf5f0e6;
+        let offline = self.offline(g);
+        let mut frame = div()
+            .relative()
+            .flex_shrink_0()
+            .w(px(width))
+            .h(px(height))
+            .rounded(px(6.))
+            .overflow_hidden()
+            .border_1()
+            .border_color(rgb(t.rule))
+            .bg(rgb(t.surface_1))
+            .child(self.measured_cover(g, width, height, origin));
+        if self.tab == 1 {
+            let mut tl = row()
+                .absolute()
+                .top(px(6.))
+                .left(px(6.))
+                .gap(px(4.))
+                .child(cover_badge(site_short(g.site), scrim, ink));
+            if offline {
+                tl = tl.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .px(px(4.))
+                        .py(px(2.))
+                        .rounded(px(4.))
+                        .bg(rgb(scrim))
+                        .child(Icon::Check.draw(11., 0xe86b56)),
+                );
+            }
+            frame = frame.child(tl);
+        } else if offline {
+            frame = frame.child(
+                div()
+                    .absolute()
+                    .top(px(6.))
+                    .left(px(6.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .px(px(4.))
+                    .py(px(2.))
+                    .rounded(px(4.))
+                    .bg(rgb(scrim))
+                    .child(Icon::Check.draw(11., 0xe86b56)),
+            );
+        }
+        frame = frame.child(
+            div()
+                .absolute()
+                .top(px(6.))
+                .right(px(6.))
+                .child(cover_badge(g.language_code(), scrim, ink)),
+        );
+        if g.pages > 0 {
+            frame = frame.child(
+                div()
+                    .absolute()
+                    .bottom(px(if p > 0 { 7. } else { 6. }))
+                    .right(px(6.))
+                    .child(cover_badge(format!("{}p", g.pages), scrim, ink)),
+            );
+        }
+        if p > 0 && g.pages > 0 {
+            let fraction = p.min(g.pages) as f32 / g.pages as f32;
+            frame = frame.child(
+                div()
+                    .absolute()
+                    .bottom_0()
+                    .left_0()
+                    .right_0()
+                    .h(px(3.))
+                    .bg(rgba(0x110f0dcc))
+                    .child(div().h_full().w(relative(fraction)).bg(rgb(t.primary))),
+            );
+        }
+        frame
+    }
+    pub(super) fn card_tags(
+        &self,
+        g: &Gallery,
+        scope: &str,
+        limit: usize,
+        cx: &Context<Self>,
+    ) -> Div {
+        let t = self.theme();
+        let (tags, rest) = g.curated_tags(limit);
+        let wrap = scope.starts_with("home-") || scope == "feature";
+        let mut strip = row()
+            .gap(px(4.))
+            .w_full()
+            .overflow_hidden()
+            .when(wrap, |d| d.flex_wrap());
+        for tag in tags {
+            let picked = tag.clone();
+            let label = self.tag_label(tag);
+            strip = strip.child(self.tag_chip(
+                cx,
+                format!("{scope}-tag-{}-{}:{}", g.url, tag.kind, tag.name),
+                tag,
+                label,
+                TagTone::Normal,
+                move |s, w, c| s.follow_tag(picked.clone(), w, c),
+            ));
+        }
+        if rest > 0 {
+            strip = strip.child(
+                div()
+                    .px(px(5.))
+                    .py(px(2.))
+                    .rounded(px(5.))
+                    .bg(rgb(t.surface_2))
+                    .text_color(rgb(t.muted))
+                    .text_size(px(10.))
+                    .line_height(px(14.))
+                    .flex_shrink_0()
+                    .child(format!("+{rest}")),
+            );
+        }
+        strip
+    }
     fn remember_card(&mut self, url: &str) {
         if !self.dashboard()
             && let Some(index) = self.shelves[self.tab]
@@ -1052,31 +1213,40 @@ impl Desk {
             .flex_shrink_0()
             .flex()
             .flex_col()
-            .gap(px(4.))
+            .gap(px(5.))
+            .rounded(px(8.))
             .aria_selected(selected)
             .when(selected, |d| d.bg(rgb(t.selection)))
-            .child(self.measured_cover(g, width - 4., height, origin));
+            .child(self.cover_frame(g, width - 4., height, origin));
         let caption = self.book_title(g);
         tile = tile.child(
             title(caption)
                 .line_clamp(2)
                 .when(scope != "flow", |d| d.h(px(40.))),
         );
-        if self.lib.show_tags {
-            tile = tile.child(meta(self.book_tags(g), t).truncate());
-        }
-        let p = self.position(g);
+        let author = g
+            .artist()
+            .or_else(|| {
+                g.tags
+                    .iter()
+                    .find(|tag| tag.kind == "group")
+                    .map(|tag| tag.name.as_str())
+            })
+            .unwrap_or(g.site.name());
         let labels = row()
             .w_full()
             .gap_1()
-            .child(meta(g.site.name(), t).truncate().min_w_0().flex_1())
-            .when(self.offline(g), |d| {
-                d.child(Icon::Check.draw(16., t.primary))
-            })
-            .child(heading(self.folio(g), 14.).flex_shrink_0());
-        tile.child(labels)
-            .when(p > 0, |d| d.child(meter(p, g.pages, t)))
-            .into_any_element()
+            .child(meta(author.to_owned(), t).truncate().min_w_0().flex_1())
+            .child(
+                folio_num(self.folio(g), 12.)
+                    .text_color(rgb(t.muted))
+                    .flex_shrink_0(),
+            );
+        tile = tile.child(labels);
+        if self.lib.show_tags && !g.tags.is_empty() {
+            tile = tile.child(self.card_tags(g, scope, 3, cx));
+        }
+        tile.into_any_element()
     }
     fn shelf_row(&self, row_index: usize, mode: Layout, cx: &Context<Self>) -> AnyElement {
         let shelf = &self.shelves[self.tab];
@@ -1088,7 +1258,7 @@ impl Desk {
                 .items_start()
                 .w_full()
                 .gap(px(theme::GUTTER))
-                .h(px(height + 96. + if self.lib.show_tags { 22. } else { 0. }));
+                .h(px(height + 88. + if self.lib.show_tags { 28. } else { 0. }));
             for i in first..first + shelf.columns {
                 if let Some(g) = self.book_at(i) {
                     tiles = tiles.child(self.grid_tile(
@@ -1110,11 +1280,19 @@ impl Desk {
         let t = self.theme();
         let origin = Rc::new(Cell::new(None));
         let selected = shelf.highlight && shelf.selected == first;
-        let preview = || self.measured_cover(g, 40., 60., origin.clone());
-        let mut content = column().flex_1().child(
+        let preview = || {
+            div()
+                .rounded(px(4.))
+                .overflow_hidden()
+                .border_1()
+                .border_color(rgb(t.rule))
+                .flex_shrink_0()
+                .child(self.measured_cover(g, 40., 60., origin.clone()))
+        };
+        let mut content = column().flex_1().gap(px(2.)).child(
             title(self.book_title(g)).line_clamp(if flat || self.lib.show_tags { 1 } else { 2 }),
         );
-        let detail = [g.artist(), g.language()]
+        let detail = [g.artist(), g.effective_language()]
             .into_iter()
             .flatten()
             .collect::<Vec<_>>()
@@ -1124,8 +1302,8 @@ impl Desk {
         } else if !flat && !detail.is_empty() {
             content = content.child(meta(detail, t).truncate());
         }
-        if self.lib.show_tags {
-            content = content.child(meta(self.book_tags(g), t).truncate());
+        if self.lib.show_tags && !g.tags.is_empty() {
+            content = content.child(self.card_tags(g, "list", 4, cx));
         }
         let mut line = self
             .item_action(g, "list", origin.clone(), cx)
@@ -1135,6 +1313,8 @@ impl Desk {
             .flex_1()
             .min_w_0()
             .h_full()
+            .px(px(6.))
+            .rounded(px(6.))
             .gap_3()
             .when(selected, |d| d.bg(rgb(t.selection)));
         if !flat && !self.lib.right_cover {
@@ -1149,7 +1329,7 @@ impl Desk {
         let progress = column()
             .w(px(if shelf.panel_width < 600. { 72. } else { 114. }))
             .gap_1()
-            .child(heading(self.folio(g), 14.))
+            .child(folio_num(self.folio(g), 13.))
             .child(meter(self.position(g), g.pages, t));
         line = line
             .when(flat || shelf.panel_width >= 480., |d| {
@@ -1174,7 +1354,9 @@ impl Desk {
         let mut full = row()
             .w_full()
             .h(px(if flat {
-                if self.lib.show_tags { 54. } else { 44. }
+                if self.lib.show_tags { 62. } else { 44. }
+            } else if self.lib.show_tags {
+                88.
             } else {
                 76.
             }))
@@ -1213,14 +1395,16 @@ impl Desk {
         let cover = self
             .item_action(g, "feature", origin.clone(), cx)
             .flex_shrink_0()
-            .child(self.measured_cover(g, width, width * 1.5, origin));
+            .rounded(px(6.))
+            .child(self.cover_frame(g, width, width * 1.5, origin));
         let book = g.clone();
         let p = self.position(g);
-        let detail = [Some(g.site.name()), g.artist(), g.language()]
+        let detail = [Some(g.site.name()), g.artist(), g.effective_language()]
             .into_iter()
             .flatten()
             .collect::<Vec<_>>()
             .join("  ·  ");
+        let tags = self.card_tags(g, "feature", 5, cx);
         let info = column()
             .flex_1()
             .max_w(px(492.))
@@ -1228,14 +1412,15 @@ impl Desk {
             .child(
                 heading(
                     self.book_title(g),
-                    if self.available > 800. { 28. } else { 21. },
+                    if self.available > 800. { 26. } else { 20. },
                 )
                 .line_clamp(2),
             )
             .child(meta(detail, t).truncate())
+            .when(!g.tags.is_empty(), |d| d.child(tags))
             .child(
                 row()
-                    .child(heading(self.folio(g), 14.))
+                    .child(folio_num(self.folio(g), 14.))
                     .child(div().flex_1().max_w(px(180.)).child(meter(p, g.pages, t)))
                     .when(self.offline(g), |d| {
                         d.child(meta("Offline", t).text_color(rgb(t.primary)))
@@ -1248,7 +1433,7 @@ impl Desk {
                     .child(self.button(
                         cx,
                         "featured-details",
-                        Quiet,
+                        Secondary,
                         "Details",
                         move |s, w, c| s.details(book.clone(), w, c),
                     )),
@@ -1317,10 +1502,18 @@ impl Desk {
                     .flex_col()
                     .gap_1()
                     .w(px(thumb + 4.))
+                    .rounded(px(6.))
                     .aria_selected(selected == i)
                     .when(selected == i, |d| d.border_color(rgb(t.focus)))
                     .hover(move |h| h.bg(rgb(t.surface_2)))
-                    .child(self.cover(g, thumb, thumb * 1.5))
+                    .child(
+                        div()
+                            .rounded(px(4.))
+                            .overflow_hidden()
+                            .border_1()
+                            .border_color(rgb(t.rule))
+                            .child(self.cover(g, thumb, thumb * 1.5)),
+                    )
                     .when(!compact, |d| {
                         d.child(meta(self.book_title(g), t).truncate())
                     }),

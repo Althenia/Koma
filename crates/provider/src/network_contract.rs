@@ -877,3 +877,162 @@ fn raw_forum_category_parameters_cannot_bypass_source_or_result_validation() -> 
     assert_eq!(sent().len(), 4);
     Ok(())
 }
+
+#[test]
+fn eh_and_nh_language_post_filtering_and_legacy_jp_work_end_to_end() -> Result<()> {
+    let eh_listing = r#"<table><tr><td><a href="/g/1/abc/"><div class="glink">One</div></a></td></tr><tr><td><a href="/g/2/abc/"><div class="glink">Two</div></a></td></tr><tr><td><a href="/g/3/abc/"><div class="glink">Three</div></a></td></tr></table>"#;
+    let eh_book = |gid: u64, tags: &[&str]| json!({"gid":gid,"token":"abc","filecount":"8","thumb":"https://ehgt.org/t/coast.jpg","title":format!("Book {gid}"),"category":"Manga","tags":tags});
+
+    let jp_orig = Advanced {
+        languages: vec!["japanese".into()],
+        language_status: LanguageStatus::Original,
+        ..Default::default()
+    };
+    respond(200, eh_listing);
+    respond(
+        200,
+        json!({"gmetadata":[
+            eh_book(1, &["artist:a"]),
+            eh_book(2, &["language:japanese"]),
+            eh_book(3, &["language:japanese", "language:rewrite"])
+        ]})
+        .to_string(),
+    );
+    let page = discover(Site::Eh, Feed::Newest, &Query::default(), None, &jp_orig)?;
+    assert_eq!(
+        page.rows
+            .iter()
+            .map(|g| g.title.as_str())
+            .collect::<Vec<_>>(),
+        ["One", "Two"]
+    );
+    let reqs = sent();
+    assert_eq!(
+        reqs[0].uri().query(),
+        Some("f_search=language%3Ajapanese%24+-language%3Atranslated%24&f_sfl=on")
+    );
+
+    let pure_orig = Advanced {
+        language_status: LanguageStatus::Original,
+        ..Default::default()
+    };
+    respond(200, eh_listing);
+    respond(
+        200,
+        json!({"gmetadata":[
+            eh_book(1, &["artist:a"]),
+            eh_book(2, &["language:english", "language:translated"]),
+            eh_book(3, &["language:chinese", "language:rewrite"])
+        ]})
+        .to_string(),
+    );
+    let page_orig = discover(Site::Eh, Feed::Newest, &Query::default(), None, &pure_orig)?;
+    assert_eq!(
+        page_orig
+            .rows
+            .iter()
+            .map(|g| g.title.as_str())
+            .collect::<Vec<_>>(),
+        ["One"]
+    );
+    let reqs_orig = sent();
+    assert_eq!(reqs_orig[0].uri().query(), Some("f_sfl=on"));
+
+    let multi_eh = Advanced {
+        languages: vec!["english".into(), "chinese".into()],
+        ..Default::default()
+    };
+    respond(200, eh_listing);
+    respond(
+        200,
+        json!({"gmetadata":[
+            eh_book(1, &["language:english", "language:translated"]),
+            eh_book(2, &["language:chinese"]),
+            eh_book(3, &["language:korean"])
+        ]})
+        .to_string(),
+    );
+    let page_multi = discover(Site::Eh, Feed::Newest, &Query::default(), None, &multi_eh)?;
+    assert_eq!(
+        page_multi
+            .rows
+            .iter()
+            .map(|g| g.title.as_str())
+            .collect::<Vec<_>>(),
+        ["One", "Two"]
+    );
+    let reqs_multi = sent();
+    assert_eq!(
+        reqs_multi[0].uri().query(),
+        Some("f_search=%7Elanguage%3Aenglish%24+%7Elanguage%3Achinese%24&f_sfl=on")
+    );
+
+    let nh_multi = Advanced {
+        languages: vec!["english".into(), "japanese".into()],
+        ..Default::default()
+    };
+    respond(
+        200,
+        r#"{"image_servers":["https://i.nhentai.net"],"thumb_servers":["https://t.nhentai.net"]}"#,
+    );
+    respond(
+        200,
+        json!({
+            "num_pages": 1,
+            "per_page": 25,
+            "total": 3,
+            "result": [
+                nh_category_book(10, &[1]),
+                nh_category_book(11, &[2]),
+                nh_category_book(12, &[3])
+            ]
+        })
+        .to_string(),
+    );
+    respond(
+        200,
+        json!([
+            {"id":1,"type":"language","name":"english"},
+            {"id":2,"type":"language","name":"chinese"},
+            {"id":3,"type":"language","name":"japanese"}
+        ])
+        .to_string(),
+    );
+    let nh_page = discover(Site::Nh, Feed::Newest, &Query::default(), None, &nh_multi)?;
+    assert_eq!(
+        nh_page
+            .rows
+            .iter()
+            .map(|g| g.title.as_str())
+            .collect::<Vec<_>>(),
+        ["Book 10", "Book 12"]
+    );
+    let nh_reqs = sent();
+    assert_eq!(
+        nh_reqs[1].uri(),
+        "https://nhentai.net/api/v2/galleries?page=1"
+    );
+
+    let nh_none = Advanced {
+        languages: vec!["english".into(), "korean".into()],
+        ..Default::default()
+    };
+    respond(
+        200,
+        json!({
+            "num_pages": 1,
+            "per_page": 25,
+            "total": 1,
+            "result": [nh_category_book(15, &[2])]
+        })
+        .to_string(),
+    );
+    respond(
+        200,
+        json!([{"id":2,"type":"language","name":"chinese"}]).to_string(),
+    );
+    let empty_nh = discover(Site::Nh, Feed::Newest, &Query::default(), None, &nh_none)?;
+    assert!(empty_nh.rows.is_empty());
+    let _ = sent();
+    Ok(())
+}

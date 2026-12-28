@@ -13,6 +13,33 @@ fn choice(yes: bool) -> ButtonKind {
     if yes { Selected } else { Secondary }
 }
 
+fn namespace_pill(name: &str, t: Theme) -> Div {
+    let (kind, value) = name.split_once(':').unwrap_or(("other", name));
+    let (fg, bg, border) = t.tag_colors(kind);
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .px(px(8.))
+        .py(px(3.))
+        .rounded(px(5.))
+        .bg(rgb(bg))
+        .border_1()
+        .border_color(rgb(border))
+        .text_size(px(12.))
+        .text_color(rgb(fg))
+        .child(div().size(px(6.)).rounded_full().bg(rgb(fg)))
+        .when(name.contains(':'), |el| {
+            el.child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(rgb(t.muted))
+                    .child(format!("{kind}:")),
+            )
+        })
+        .child(value.to_owned())
+}
+
 #[derive(Default, PartialEq, Eq, Clone, Copy)]
 enum Confirm {
     #[default]
@@ -37,7 +64,6 @@ pub(super) struct DetailsPane {
 
 pub(super) struct Community {
     pub(super) pane: DetailsPane,
-    pub(super) preview: Field,
     colors_started: bool,
     was_open: bool,
     highlights: std::collections::BTreeMap<u32, HashMap<Tag, u32>>,
@@ -82,7 +108,6 @@ impl Community {
     pub(super) fn new(cx: &mut App) -> Self {
         Self {
             pane: DetailsPane::default(),
-            preview: input::create(cx, "Page"),
             colors_started: false,
             was_open: false,
             highlights: Default::default(),
@@ -131,7 +156,6 @@ impl Community {
             *self = Self {
                 url: url.into(),
                 pane: std::mem::take(&mut self.pane),
-                preview: self.preview.clone(),
                 colors_started: self.colors_started,
                 highlights: std::mem::take(&mut self.highlights),
                 ..Self::new(cx)
@@ -372,7 +396,15 @@ impl Desk {
         let t = self.theme();
         let current = state.url == g.url;
         let open = current && state.open;
-        let mut panel = column().w_full().gap(px(8.)).flex_shrink_0();
+        let mut panel = column()
+            .w_full()
+            .gap(px(10.))
+            .p(px(16.))
+            .rounded(px(8.))
+            .bg(rgb(t.surface_1))
+            .border_1()
+            .border_color(rgb(t.rule))
+            .flex_shrink_0();
         if state.pending && !current {
             return panel
                 .child(meta("Another provider request is still running.", t))
@@ -1304,7 +1336,12 @@ impl Desk {
             panel = panel.child(
                 row()
                     .flex_wrap()
-                    .child(tag.name.clone())
+                    .p(px(8.))
+                    .rounded(px(6.))
+                    .bg(rgb(theme.surface_2))
+                    .border_1()
+                    .border_color(rgb(theme.rule))
+                    .child(namespace_pill(&tag.name, theme))
                     .child(meta(
                         format!("{status} · {} · {}", tag.weight, tag.color),
                         theme,
@@ -1497,14 +1534,10 @@ impl Desk {
             return;
         }
         self.community.colors_started = true;
-        let marker = self.community.preview.entity_id();
         let task = cx.background_spawn(async { net::community::watch_colors() });
         cx.spawn(async move |this, c| {
             let result = task.await;
             let _ = this.update(c, |s, c| {
-                if s.community.preview.entity_id() != marker {
-                    return;
-                }
                 if let Ok(colors) = result {
                     for (id, tags) in colors {
                         s.community.highlights.entry(id).or_insert(tags);

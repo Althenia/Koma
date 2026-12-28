@@ -35,7 +35,6 @@ struct Drag {
 
 pub(super) struct Reader {
     sr: enhance::Upscaler,
-    jump: Entity<input::TextInput>,
     panel: Panel,
     controls: bool,
     prior_controls: bool,
@@ -77,7 +76,6 @@ impl Reader {
     pub(super) fn new(cx: &mut App) -> Self {
         Self {
             sr: Default::default(),
-            jump: input::create(cx, "Page number"),
             panel: Panel::Closed,
             controls: true,
             prior_controls: true,
@@ -324,21 +322,7 @@ impl Desk {
         if panel == Panel::Strip {
             self.reader.strip = self.page.saturating_sub(1) / 4 * 4 + 1;
         }
-        if panel == Panel::Jump {
-            self.reader.jump.update(cx, |i, cx| i.set("", w, cx));
-            w.focus(&self.reader.jump.focus_handle(cx), cx);
-        } else {
-            w.focus(&self.focus, cx);
-        }
-    }
-    fn submit_page(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let total = self.active.as_ref().map_or(0, |g| g.pages);
-        if let Some(p) = read_number(&self.reader.jump.read(cx).content, total) {
-            self.close_reader_panel(w, cx);
-            self.goto_page(p);
-        } else {
-            self.reader.notice = format!("Enter a page from 1 to {total}.");
-        }
+        w.focus(&self.focus, cx);
     }
     fn retry_visible(&mut self) {
         if let Some(g) = self.active.clone() {
@@ -367,14 +351,6 @@ impl Desk {
             return false;
         };
         let key = e.keystroke.key.as_str();
-        if self.reader.panel == Panel::Jump && self.reader.jump.focus_handle(cx).is_focused(w) {
-            if key != "enter" || self.reader.jump.read(cx).composing() {
-                return false;
-            }
-            self.submit_page(w, cx);
-            cx.notify();
-            return true;
-        }
         if e.keystroke.modifiers.control
             || e.keystroke.modifiers.platform
             || e.keystroke.modifiers.alt

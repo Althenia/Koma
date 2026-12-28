@@ -11,9 +11,11 @@ impl Desk {
     }
 
     pub(super) fn style_picker(&self, cx: &Context<Self>) -> Div {
+        let t = self.theme();
         let mode = self.shelf_layout();
         let mut previews = row().flex_wrap();
         for layout in Layout::ALL {
+            let active = mode == layout;
             previews = previews.child(
                 self.trigger(
                     format!("preview-{layout:?}"),
@@ -27,12 +29,22 @@ impl Desk {
                 .flex_col()
                 .gap_1()
                 .items_center()
-                .p_1()
-                .rounded(px(4.))
-                .aria_selected(mode == layout)
-                .when(mode == layout, |d| d.bg(rgb(self.theme().selection)))
-                .child(shell::layout_icon(layout).draw(24., self.theme().ink))
-                .child(self.tr(layout.label())),
+                .px(px(10.))
+                .py(px(8.))
+                .rounded(px(6.))
+                .bg(rgb(if active { t.selection } else { t.surface_1 }))
+                .border_1()
+                .border_color(rgb(if active { t.focus } else { t.rule }))
+                .focus_visible(move |s| s.border_2().border_color(rgb(t.focus)))
+                .aria_selected(active)
+                .hover(move |h| h.bg(rgb(t.surface_2)))
+                .child(shell::layout_icon(layout).draw(22., if active { t.primary } else { t.ink }))
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(rgb(t.ink))
+                        .child(self.tr(layout.label())),
+                ),
             );
         }
         let apply = row()
@@ -305,7 +317,7 @@ impl Desk {
                 c.stop_propagation();
                 c.notify();
             }))
-            .child(div().w(px(2.)).h_full().bg(rgb(t.rule)));
+            .child(div().w(px(3.)).h(px(44.)).rounded_full().bg(rgb(t.rule)));
         row()
             .size_full()
             .gap_0()

@@ -16,6 +16,7 @@ impl Desk {
             self.transfers.options = true;
         } else {
             self.transfers.menu = Some(id.into());
+            self.transfers.repair_page = 1;
         }
     }
     pub(super) fn download_context(
@@ -482,32 +483,59 @@ impl Desk {
                     ));
                 }
                 let url = id.clone();
-                let total = g.pages;
-                menu = menu
-                    .child(div().w(px(122.)).child(self.transfers.page.clone()))
-                    .child(self.button(
+                let total = g.pages.max(1);
+                let current = self.transfers.repair_page.clamp(1, total);
+                let t = self.theme();
+                let mut stepper = row().flex_wrap().items_center().gap(px(4.));
+                for (step_id, label, next) in [
+                    ("m10", "−10", current.saturating_sub(10).max(1)),
+                    ("m1", "−1", current.saturating_sub(1).max(1)),
+                ] {
+                    stepper = stepper.child(self.button(
                         cx,
-                        format!("repair-{url}"),
+                        format!("repair-{step_id}-{url}"),
                         ButtonKind::Secondary,
-                        "Re-fetch page",
-                        move |s, _, cx| {
-                            let page = s
-                                .transfers
-                                .page
-                                .read(cx)
-                                .content
-                                .trim()
-                                .parse::<usize>()
-                                .ok()
-                                .filter(|p| (1..=total).contains(p));
-                            if let Some(n) = page {
-                                s.transfers.confirm =
-                                    Some(Confirmation::Redo(vec![url.clone()], Some(n)));
-                            } else {
-                                s.status = format!("Enter a page from 1 to {total}.");
-                            }
-                        },
+                        label,
+                        move |s, _, _| s.transfers.repair_page = next,
                     ));
+                }
+                stepper = stepper.child(
+                    div()
+                        .font_family(theme::PIXEL)
+                        .text_size(px(12.))
+                        .px(px(8.))
+                        .py(px(4.))
+                        .rounded(px(4.))
+                        .bg(rgb(t.surface_2))
+                        .border_1()
+                        .border_color(rgb(t.rule))
+                        .text_color(rgb(t.ink))
+                        .child(format!("Page {current} / {total}")),
+                );
+                for (step_id, label, next) in [
+                    ("p1", "+1", current.saturating_add(1).min(total)),
+                    ("p10", "+10", current.saturating_add(10).min(total)),
+                ] {
+                    stepper = stepper.child(self.button(
+                        cx,
+                        format!("repair-{step_id}-{url}"),
+                        ButtonKind::Secondary,
+                        label,
+                        move |s, _, _| s.transfers.repair_page = next,
+                    ));
+                }
+                stepper = stepper.child(self.button(
+                    cx,
+                    format!("repair-{url}"),
+                    ButtonKind::Secondary,
+                    "Re-fetch page",
+                    move |s, _, _| {
+                        let page = s.transfers.repair_page.clamp(1, total);
+                        s.transfers.confirm =
+                            Some(Confirmation::Redo(vec![url.clone()], Some(page)));
+                    },
+                ));
+                menu = menu.child(stepper);
             }
             if job.state.pending() {
                 return menu;
@@ -557,8 +585,8 @@ impl Desk {
         let mut controls = row().flex_wrap();
         if let Some(j) = job {
             let (label, color) = match j.state {
-                Active if j.done == g.pages => ("Active · Checking ZIP", t.info),
-                Active => ("Active", t.info),
+                Active if j.done == g.pages => ("Active · Checking ZIP", t.primary),
+                Active => ("Active", t.primary),
                 Queued => ("Queued", t.muted),
                 Pausing => ("Pausing at page boundary", t.attention),
                 Paused => ("Paused", t.attention),
@@ -577,6 +605,34 @@ impl Desk {
             } else {
                 "Original formats"
             };
+            let ratio = if g.pages == 0 {
+                0.
+            } else {
+                (j.done.min(g.pages) as f32 / g.pages as f32).clamp(0., 1.)
+            };
+            let status_pill = div()
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .px(px(8.))
+                .py(px(2.))
+                .rounded(px(4.))
+                .bg(rgb(t.surface_2))
+                .border_1()
+                .border_color(rgb(t.rule))
+                .text_size(px(12.))
+                .text_color(rgb(color))
+                .child(div().size(px(6.)).rounded_full().bg(rgb(color)))
+                .child(label);
+            let progress_bar = div()
+                .w_full()
+                .h(px(6.))
+                .rounded(px(3.))
+                .overflow_hidden()
+                .bg(rgb(t.surface_2))
+                .border_1()
+                .border_color(rgb(t.rule))
+                .child(div().h_full().w(relative(ratio)).bg(rgb(color)));
             content = content
                 .child(
                     meta(
@@ -592,10 +648,10 @@ impl Desk {
                 .child(
                     row()
                         .flex_wrap()
-                        .child(div().text_color(rgb(color)).child(label))
+                        .child(status_pill)
                         .child(meta(format!("{} / {} pages", j.done, g.pages), t)),
                 )
-                .child(meter(j.done, g.pages, t));
+                .child(progress_bar);
             if let Some(old) = &j.plan.previous {
                 content = content.child(meta(
                     format!("Updating {} · Previous ZIP protected", old.title),
@@ -650,6 +706,7 @@ impl Desk {
                 "More",
                 move |s, _, _| {
                     s.transfers.menu = (s.transfers.menu.as_ref() != Some(&id)).then(|| id.clone());
+                    s.transfers.repair_page = 1;
                 },
             ));
         content = content.child(controls);
@@ -660,16 +717,16 @@ impl Desk {
             .items_start()
             .flex_none()
             .p_3()
-            .border_b_1()
-            .border_color(rgb(t.rule));
+            .rounded(px(8.))
+            .bg(rgb(t.surface_1))
+            .border_1()
+            .border_color(rgb(if selected { t.primary } else { t.rule }));
         let columns = opts
             .book_columns
             .clamp(1, 6)
             .min(((self.available / 288.) as usize).max(1));
         if grid {
-            item = item
-                .w(px(self.available / columns as f32 - 10.))
-                .bg(rgb(t.surface_1));
+            item = item.w(px(self.available / columns as f32 - 10.));
         } else {
             item = item.w_full();
         }
@@ -677,7 +734,14 @@ impl Desk {
             item = item.bg(rgb(t.selection));
         }
         if self.offline(g) && !self.lib.hide_covers {
-            item = item.child(self.cover(g, 64., 96.));
+            item = item.child(
+                div()
+                    .rounded(px(6.))
+                    .overflow_hidden()
+                    .border_1()
+                    .border_color(rgb(t.rule))
+                    .child(self.cover(g, 64., 96.)),
+            );
         }
         self.download_context(item.child(content), &g.url, false, cx)
     }
@@ -734,26 +798,36 @@ impl Desk {
                 continue;
             }
             if grouped {
+                let t = self.theme();
                 let name = group.to_owned();
                 let label = if group.is_empty() { "Ungrouped" } else { group };
                 let collapsed = opts.collapsed_groups.contains(group);
                 let count = page.counts.get(group).copied().unwrap_or(rows.len());
-                let header = row().child(self.button(
-                    cx,
-                    format!("expand-group-{group}"),
-                    ButtonKind::Secondary,
-                    format!(
-                        "{} {label} ({count})",
-                        if collapsed { "Expand" } else { "Collapse" }
-                    ),
-                    move |s, _, _| {
-                        let groups = &mut s.lib.transfer_options.collapsed_groups;
-                        if !groups.remove(&name) {
-                            groups.insert(name.clone());
-                        }
-                        s.save();
-                    },
-                ));
+                let header = row()
+                    .w_full()
+                    .justify_between()
+                    .px(px(12.))
+                    .py(px(8.))
+                    .rounded(px(6.))
+                    .bg(rgb(t.surface_1))
+                    .border_1()
+                    .border_color(rgb(t.rule))
+                    .child(self.button(
+                        cx,
+                        format!("expand-group-{group}"),
+                        ButtonKind::Secondary,
+                        format!(
+                            "{} {label} ({count})",
+                            if collapsed { "Expand" } else { "Collapse" }
+                        ),
+                        move |s, _, _| {
+                            let groups = &mut s.lib.transfer_options.collapsed_groups;
+                            if !groups.remove(&name) {
+                                groups.insert(name.clone());
+                            }
+                            s.save();
+                        },
+                    ));
                 let name = group.to_owned();
                 let header = header.child(self.button(
                     cx,
@@ -767,9 +841,9 @@ impl Desk {
                     continue;
                 }
             }
-            let mut list = div().flex().w_full().items_start();
+            let mut list = div().flex().w_full().items_start().gap_2();
             if opts.grid_for(state.tab) {
-                list = list.flex_wrap().gap_2();
+                list = list.flex_wrap();
             } else {
                 list = list.flex_col();
             }

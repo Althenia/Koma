@@ -384,11 +384,17 @@ impl Desk {
         shelves
     }
     fn confirm_removal(&self, cx: &Context<Self>) -> Div {
+        let t = self.theme();
         let remove = self.reader.confirm == Some("remove");
         div()
             .flex()
             .flex_col()
             .gap(px(8.))
+            .p(px(12.))
+            .rounded(px(8.))
+            .bg(rgb(t.danger_subtle))
+            .border_1()
+            .border_color(rgb(t.danger))
             .child(if remove {
                 "Remove from your library, shelves and history? Files stay on disk."
             } else {
@@ -452,7 +458,11 @@ impl Desk {
             .flex()
             .items_center()
             .justify_center()
-            .bg(rgb(t.surface_1));
+            .rounded(px(6.))
+            .overflow_hidden()
+            .border_1()
+            .border_color(rgb(if selected { t.primary } else { t.rule }))
+            .bg(rgb(t.surface_2));
         let mut failed = false;
         if !self.lib.hide_covers && self.image_policy(g, p) == ImageAccess::Open {
             if let Some(image) = self.image(g, p) {
@@ -481,6 +491,8 @@ impl Desk {
             .flex()
             .flex_col()
             .gap(px(4.))
+            .p(px(4.))
+            .rounded(px(8.))
             .items_center()
             .aria_selected(selected)
             .when(selected, |el| {
@@ -527,9 +539,27 @@ impl Desk {
         let t = self.theme();
         let mut nav = row().flex_wrap();
         if !reading {
-            nav = nav.child(heading("Previews", 18.));
+            nav = nav.child(
+                div()
+                    .text_size(px(11.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(t.muted))
+                    .child("PREVIEWS"),
+            );
         }
-        nav = nav.child(meta(format!("{start}–{end} of {}", g.pages), t));
+        nav = nav.child(
+            div()
+                .font_family(theme::PIXEL)
+                .text_size(px(12.))
+                .px(px(8.))
+                .py(px(3.))
+                .rounded(px(4.))
+                .bg(rgb(t.surface_2))
+                .border_1()
+                .border_color(rgb(t.rule))
+                .text_color(rgb(t.ink))
+                .child(format!("{start}–{end} / {}", g.pages)),
+        );
         if start > 1 {
             nav = nav.child(self.icon_button(
                 cx,
@@ -564,30 +594,27 @@ impl Desk {
         let width = if reading {
             112.
         } else {
-            nav = nav
-                .child(div().w(px(88.)).child(self.community.preview.clone()))
-                .child(self.button(
-                    cx,
-                    "preview-jump",
-                    ButtonKind::Secondary,
-                    "Go to preview",
-                    |s, w, c| {
-                        if let Some(g) = &s.active {
-                            if let Some(n) = s
-                                .lib
-                                .details
-                                .preview(g.pages, &s.community.preview.read(c).content)
-                            {
-                                s.reader.preview = n;
-                                s.focus.focus(w, c);
-                                s.status.clear();
-                            } else {
-                                s.status = format!("Choose a preview from 1 to {}.", g.pages);
-                            }
-                        }
-                    },
-                ))
-                .child(meta(format!("Columns · {columns}"), t));
+            if g.pages > count {
+                let mut stops = page_stops(start, g.pages);
+                stops.dedup();
+                for n in stops {
+                    let active = n >= start && n <= end;
+                    nav = nav.child(self.button(
+                        cx,
+                        format!("preview-stop-{n}"),
+                        if active {
+                            ButtonKind::Selected
+                        } else {
+                            ButtonKind::Quiet
+                        },
+                        format!("{n}"),
+                        move |s, _, _| {
+                            s.reader.preview = n;
+                        },
+                    ));
+                }
+            }
+            nav = nav.child(meta(format!("Columns · {columns}"), t));
             for (more, icon, label) in [
                 (false, Icon::Minus, "Fewer preview columns"),
                 (true, Icon::Plus, "More preview columns"),
@@ -606,23 +633,200 @@ impl Desk {
                     ));
                 }
             }
-            ((self.available - 20. - 8. * (count - 1) as f32) / count as f32).clamp(64., 200.)
+            ((self.available - 56. - 8. * (count - 1) as f32) / count as f32).clamp(64., 192.)
         };
-        let mut tiles = row().items_start().flex_wrap();
+        let mut tiles = row().items_start().flex_wrap().gap(px(8.));
         for p in start..=end {
             tiles = tiles.child(self.thumbnail(g, p, width, reading, cx));
         }
+        let mut block = div().flex().flex_col().gap(px(12.)).child(nav).child(tiles);
+        if !reading {
+            block = block
+                .p(px(16.))
+                .rounded(px(8.))
+                .bg(rgb(t.surface_1))
+                .border_1()
+                .border_color(rgb(t.rule));
+        }
+        block.into_any_element()
+    }
+    fn metadata_pill(&self, text: impl Into<SharedString>, color: Option<u32>, t: Theme) -> Div {
         div()
             .flex()
+            .items_center()
+            .gap(px(4.))
+            .px(px(8.))
+            .py(px(3.))
+            .rounded(px(4.))
+            .bg(rgb(t.surface_2))
+            .border_1()
+            .border_color(rgb(t.rule))
+            .text_size(px(12.))
+            .text_color(rgb(color.unwrap_or(t.ink)))
+            .child(text.into())
+    }
+    fn grouped_tags(&self, g: &Gallery, cx: &Context<Self>) -> Div {
+        let t = self.theme();
+        let mut seen = HashSet::new();
+        let mut groups: std::collections::BTreeMap<u8, (&'static str, String, Vec<Tag>)> =
+            std::collections::BTreeMap::new();
+        let mut total = 0usize;
+        for tag in g.tags.iter().filter(|tag| seen.insert(*tag)).cloned() {
+            total += 1;
+            let rank = tag.namespace_rank();
+            let label = tag.namespace_label();
+            let kind = tag.kind.clone();
+            groups
+                .entry(rank)
+                .or_insert_with(|| (label, kind, Vec::new()))
+                .2
+                .push(tag);
+        }
+        let mut table = div()
+            .flex()
             .flex_col()
-            .gap(px(8.))
-            .child(nav)
-            .child(tiles)
-            .into_any_element()
+            .gap(px(10.))
+            .p(px(16.))
+            .rounded(px(8.))
+            .bg(rgb(t.surface_1))
+            .border_1()
+            .border_color(rgb(t.rule))
+            .child(
+                row()
+                    .justify_between()
+                    .child(
+                        row().gap(px(6.)).child(Icon::Tag.draw(14., t.muted)).child(
+                            div()
+                                .text_size(px(11.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(t.muted))
+                                .child("TAGS"),
+                        ),
+                    )
+                    .child(meta(
+                        format!("{total} tags · click to include, − to exclude"),
+                        t,
+                    )),
+            );
+        for (_, (ns_label, ns_kind, tags)) in groups {
+            let (dot_fg, _, _) = t.tag_colors(&ns_kind);
+            let mut chips = div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(6.));
+            for tag in tags {
+                let chip_state = self.query.chips.iter().find(|(c, _)| c == &tag);
+                let active = matches!(chip_state, Some((_, false)));
+                let excluded = matches!(chip_state, Some((_, true)));
+                let watch = self.watch_color(g.site, &tag);
+                let localized = self.tag_label(&tag);
+                let display = if matches!(g.site, Site::Eh | Site::Ex) && tag.kind != "local" {
+                    localized.clone()
+                } else {
+                    tag.name.clone()
+                };
+                let tip = match tag.hint_text() {
+                    Some(hint) => format!("{localized} · {hint}"),
+                    None => localized,
+                };
+                let (fg, bg, border) = t.tag_colors(&tag.kind);
+                let (chip_fg, chip_bg, chip_border) = if excluded {
+                    (t.danger, t.danger_subtle, t.danger)
+                } else if active {
+                    (t.ink, t.selection, t.primary)
+                } else {
+                    (fg, bg, border)
+                };
+                let follow_tag = tag.clone();
+                let exclude_tag = tag.clone();
+                let main_btn = self
+                    .trigger(
+                        format!("detail-tag-{}-{}", tag.kind, tag.name),
+                        tip,
+                        cx,
+                        move |s, w, c| s.search_tag(follow_tag.clone(), w, c),
+                    )
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .h(px(26.))
+                    .px(px(8.))
+                    .rounded_l(px(4.))
+                    .text_size(px(12.))
+                    .text_color(rgb(chip_fg))
+                    .when(active, |el| el.font_weight(FontWeight::SEMIBOLD))
+                    .hover(move |el| el.bg(rgb(t.surface_2)))
+                    .child(if excluded {
+                        format!("− {display}")
+                    } else {
+                        display.clone()
+                    });
+                let minus_btn = self
+                    .trigger(
+                        format!("detail-tag-exclude-{}-{}", tag.kind, tag.name),
+                        format!("Exclude {display}"),
+                        cx,
+                        move |s, w, c| s.exclude_tag(exclude_tag.clone(), w, c),
+                    )
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .h(px(26.))
+                    .w(px(22.))
+                    .rounded_r(px(4.))
+                    .border_l_1()
+                    .border_color(rgb(chip_border))
+                    .hover(move |el| el.bg(rgb(t.danger_subtle)))
+                    .child(Icon::Minus.draw(11., if excluded { t.danger } else { t.muted }));
+                chips = chips.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .rounded(px(5.))
+                        .bg(rgb(chip_bg))
+                        .border_1()
+                        .border_color(rgb(chip_border))
+                        .when_some(watch, |el, color| el.border_l_4().border_color(rgb(color)))
+                        .child(main_btn)
+                        .child(minus_btn),
+                );
+            }
+            let left = div()
+                .w(px(88.))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_end()
+                .gap(px(6.))
+                .pt(px(4.))
+                .child(div().size(px(6.)).rounded_full().bg(rgb(dot_fg)))
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(rgb(t.muted))
+                        .child(ns_label),
+                );
+            table = table.child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_start()
+                    .gap(px(12.))
+                    .pt(px(6.))
+                    .border_t_1()
+                    .border_color(rgb(t.surface_2))
+                    .child(left)
+                    .child(chips),
+            );
+        }
+        table
     }
     pub(in crate::ui) fn render_detail(
         &mut self,
-        w: &mut Window,
+        _w: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Some(mut g) = self.active.clone() else {
@@ -647,7 +851,6 @@ impl Desk {
             pane.history = false;
             pane.menu = false;
             pane.following = false;
-            self.community.preview.update(cx, |v, c| v.set("", w, c));
             self.fetch_details(false, cx);
             if matches!(g.site, Site::Eh | Site::Ex) {
                 self.load_watch_colors(cx);
@@ -657,17 +860,38 @@ impl Desk {
             return self.comment_thread(&g, cx);
         }
         let t = self.theme();
-        let width = (self.available * 0.27).clamp(128., 240.);
+        let width = (self.available * 0.25).clamp(140., 240.);
+        let pane = &self.community.pane;
+        let data = pane.data.as_ref();
         let mut nav = row()
             .h(px(48.))
             .flex_none()
-            .child(self.icon_button(cx, "detail-back", Icon::Back, "Back · Esc", Self::back))
-            .child(meta(g.site.host(), t));
+            .pb(px(8.))
+            .mb(px(12.))
+            .border_b_1()
+            .border_color(rgb(t.rule))
+            .justify_between()
+            .child(
+                row()
+                    .child(self.icon_button(
+                        cx,
+                        "detail-back",
+                        Icon::Back,
+                        "Back · Esc",
+                        Self::back,
+                    ))
+                    .child(self.metadata_pill(g.site.name(), None, t))
+                    .when_some(
+                        data.map(|d| d.category.as_str()).filter(|s| !s.is_empty()),
+                        |el, cat| el.child(meta(cat.to_owned(), t)),
+                    ),
+            );
+        let mut nav_actions = row();
         if g.site != Site::Local {
             if self.reader.refreshing {
-                nav = nav.child(meta("Refreshing…", t));
+                nav_actions = nav_actions.child(meta("Refreshing…", t));
             } else {
-                nav = nav.child(self.icon_button(
+                nav_actions = nav_actions.child(self.icon_button(
                     cx,
                     "detail-refresh",
                     Icon::Refresh,
@@ -675,7 +899,7 @@ impl Desk {
                     |s, _, cx| s.fetch_details(true, cx),
                 ));
             }
-            nav = nav.child(self.icon_button(
+            nav_actions = nav_actions.child(self.icon_button(
                 cx,
                 "detail-link",
                 Icon::Link,
@@ -693,7 +917,7 @@ impl Desk {
             ));
         }
         if g.site == Site::Nh {
-            nav = nav.child(self.button(
+            nav_actions = nav_actions.child(self.button(
                 cx,
                 "detail-related",
                 ButtonKind::Quiet,
@@ -705,13 +929,62 @@ impl Desk {
                 },
             ));
         }
+        nav = nav.child(nav_actions);
+        let (lang_fg, lang_bg, lang_border) = t.tag_colors("language");
+        let lang_code = g.language_code();
+        let mut cover_frame = div()
+            .relative()
+            .w(px(width))
+            .h(px(width * 1.5))
+            .rounded(px(8.))
+            .overflow_hidden()
+            .border_1()
+            .border_color(rgb(t.rule))
+            .bg(rgb(t.surface_2))
+            .child(self.cover(&g, width, width * 1.5));
+        if g.effective_language().is_some() {
+            cover_frame = cover_frame.child(
+                div()
+                    .absolute()
+                    .top(px(8.))
+                    .left(px(8.))
+                    .px(px(6.))
+                    .py(px(2.))
+                    .rounded(px(4.))
+                    .bg(rgb(lang_bg))
+                    .border_1()
+                    .border_color(rgb(lang_border))
+                    .font_family(theme::PIXEL)
+                    .text_size(px(11.))
+                    .text_color(rgb(lang_fg))
+                    .child(lang_code),
+            );
+        }
+        if g.pages > 0 {
+            cover_frame = cover_frame.child(
+                div()
+                    .absolute()
+                    .bottom(px(8.))
+                    .right(px(8.))
+                    .px(px(6.))
+                    .py(px(2.))
+                    .rounded(px(4.))
+                    .bg(rgb(t.surface))
+                    .border_1()
+                    .border_color(rgb(t.rule))
+                    .font_family(theme::PIXEL)
+                    .text_size(px(11.))
+                    .text_color(rgb(t.ink))
+                    .child(format!("{}p", g.pages)),
+            );
+        }
         let mut cover = div()
             .flex()
             .flex_col()
             .flex_none()
             .gap(px(8.))
             .w(px(width))
-            .child(self.cover(&g, width, width * 1.5));
+            .child(cover_frame);
         if self.image_policy(&g, 0) == ImageAccess::Warn
             || self.image_policy(&g, 1) == ImageAccess::Warn
         {
@@ -737,22 +1010,20 @@ impl Desk {
                 },
             ));
         }
-        let pane = &self.community.pane;
-        let data = pane.data.as_ref();
         let japanese = data.map(|v| v.japanese.as_str()).unwrap_or_default();
         let original = data
             .map(|v| v.title.as_str())
             .filter(|v| !v.is_empty())
             .unwrap_or(&g.title);
-        let title = if self.lib.details.japanese && !japanese.is_empty() {
+        let title_text = if self.lib.details.japanese && !japanese.is_empty() {
             japanese
         } else {
             original
         };
         let mut info = column().flex_1().gap(px(12.)).child(
             heading(
-                title.to_owned(),
-                if self.available >= 760. { 32. } else { 24. },
+                title_text.to_owned(),
+                if self.available >= 760. { 28. } else { 22. },
             )
             .on_mouse_down(
                 MouseButton::Right,
@@ -763,11 +1034,20 @@ impl Desk {
             ),
         );
         if pane.menu {
-            info = info.child(self.gallery_menu(&g, title, cx));
+            info = info.child(self.gallery_menu(&g, title_text, cx));
         }
         if !pane.error.is_empty() {
             info = info.child(meta(pane.error.clone(), t).text_color(rgb(t.attention)));
         }
+        let uploader = data
+            .map(|d| d.uploader.as_str())
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                g.tags
+                    .iter()
+                    .find(|t| t.kind == "uploader")
+                    .map(|t| t.name.as_str())
+            });
         let mut tools = row().flex_wrap().child(self.icon_button(
             cx,
             "detail-menu",
@@ -793,7 +1073,7 @@ impl Desk {
         }
         if g.site != Site::Local {
             let site = g.site;
-            let query = title.to_owned();
+            let query = title_text.to_owned();
             tools = tools.child(self.button(
                 cx,
                 "detail-similar",
@@ -801,17 +1081,8 @@ impl Desk {
                 "Similar titles",
                 move |s, w, c| s.matching_books(site, &query, false, w, c),
             ));
-            if let Some(uploader) = data
-                .map(|d| d.uploader.as_str())
-                .filter(|s| !s.is_empty())
-                .or_else(|| {
-                    g.tags
-                        .iter()
-                        .find(|t| t.kind == "uploader")
-                        .map(|t| t.name.as_str())
-                })
-            {
-                let name = uploader.to_owned();
+            if let Some(uploader_name) = uploader {
+                let name = uploader_name.to_owned();
                 tools = tools.child(self.button(
                     cx,
                     "detail-uploader",
@@ -822,7 +1093,7 @@ impl Desk {
             }
         }
         if let Some(d) = data {
-            if !d.pretty.is_empty() && d.pretty != title {
+            if !d.pretty.is_empty() && d.pretty != title_text {
                 info = info.child(meta(d.pretty.clone(), t));
             }
             if d.expunged {
@@ -844,77 +1115,96 @@ impl Desk {
                 }
             }
         }
-        let mut summary = Vec::new();
-        if let Some(artist) = g.artist() {
-            summary.push(artist.to_owned());
-        }
-        if let Some(language) = g.language() {
-            summary.push(language.to_owned());
+        let mut pills = row().flex_wrap().gap(px(6.));
+        pills = pills.child(self.metadata_pill(g.site.host(), Some(t.muted), t));
+        if let Some(language) = g.effective_language() {
+            pills = pills.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .px(px(8.))
+                    .py(px(3.))
+                    .rounded(px(4.))
+                    .bg(rgb(lang_bg))
+                    .border_1()
+                    .border_color(rgb(lang_border))
+                    .text_size(px(12.))
+                    .text_color(rgb(lang_fg))
+                    .child(Icon::Globe.draw(12., lang_fg))
+                    .child(language.to_owned()),
+            );
+            if g.is_translated() {
+                pills = pills.child(self.metadata_pill("Translated", Some(t.info), t));
+            }
         }
         if g.pages > 0 {
-            summary.push(format!("{} pages", g.pages));
+            pills = pills.child(self.metadata_pill(format!("{} pages", g.pages), None, t));
+        }
+        if let Some(artist) = g.artist() {
+            pills = pills.child(self.metadata_pill(artist.to_owned(), None, t));
+        }
+        if let Some(uploader_name) = uploader {
+            pills = pills.child(self.metadata_pill(format!("@{uploader_name}"), Some(t.muted), t));
         }
         if let Some(d) = data {
+            if !d.rating.is_empty() {
+                let rating_text = match d.ratings {
+                    Some(n) => format!("{} ({n})", d.rating),
+                    None => d.rating.clone(),
+                };
+                pills = pills.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .px(px(8.))
+                        .py(px(3.))
+                        .rounded(px(4.))
+                        .bg(rgb(t.surface_2))
+                        .border_1()
+                        .border_color(rgb(t.rule))
+                        .text_size(px(12.))
+                        .text_color(rgb(t.attention))
+                        .child(Icon::Star.draw(12., t.attention))
+                        .child(rating_text),
+                );
+            }
             let published = self.lib.maintenance.provider_time(&d.published);
-            for item in [&d.category, &published, &d.rating] {
-                if !item.is_empty() {
-                    summary.push(item.clone());
-                }
+            if !published.is_empty() {
+                pills = pills.child(self.metadata_pill(published, Some(t.muted), t));
             }
             if let Some(n) = d.favorites {
-                summary.push(format!("{n} favorites"));
-            }
-            if let Some(n) = d.ratings {
-                summary.push(format!("{n} ratings"));
+                pills = pills.child(self.metadata_pill(format!("{n} favorites"), Some(t.muted), t));
             }
         }
-        if !summary.is_empty() {
-            info = info.child(div().text_color(rgb(t.muted)).child(summary.join("  ·  ")));
+        if self.offline(&g) {
+            pills = pills.child(self.metadata_pill("Offline", Some(t.primary), t));
         }
         info = info
+            .child(pills)
             .child(self.book_actions(&g, cx))
             .child(self.shelves(&g, cx))
             .child(tools);
         if self.reader.confirm.is_some() {
             info = info.child(self.confirm_removal(cx));
         }
-        let mut body = div()
+        let hero = div()
+            .w_full()
             .flex()
-            .flex_col()
+            .when(self.available < 680., |el| el.flex_col())
+            .items_start()
             .gap(px(24.))
-            .pb(px(24.))
-            .child(row().items_start().gap(px(20.)).child(cover).child(info));
+            .p(px(20.))
+            .rounded(px(8.))
+            .bg(rgb(t.surface_1))
+            .border_1()
+            .border_color(rgb(t.rule))
+            .child(cover)
+            .child(info);
+        let mut body = div().flex().flex_col().gap(px(20.)).pb(px(24.)).child(hero);
         if !g.tags.is_empty() {
-            let mut tags = row().flex_wrap();
-            let mut seen = HashSet::new();
-            for tag in g.tags.iter().filter(|t| seen.insert(*t)).cloned() {
-                let color = self.watch_color(g.site, &tag);
-                let label = if matches!(g.site, Site::Eh | Site::Ex) && tag.kind != "local" {
-                    self.tag_label(&tag)
-                } else {
-                    tag.name.clone()
-                };
-                let button = self.button(
-                    cx,
-                    format!("detail-tag-{}-{}", tag.kind, tag.name),
-                    ButtonKind::Secondary,
-                    format!("{} · {label}", tag.kind),
-                    move |s, w, c| s.search_tag(tag.clone(), w, c),
-                );
-                tags = tags.child(
-                    div()
-                        .when_some(color, |el, color| el.border_l_4().border_color(rgb(color)))
-                        .child(button),
-                );
-            }
-            body = body.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .child(heading("Tags", 18.))
-                    .child(tags),
-            );
+            body = body.child(self.grouped_tags(&g, cx));
         }
         if g.pages > 0 {
             body = body.child(self.filmstrip(&g, cx));

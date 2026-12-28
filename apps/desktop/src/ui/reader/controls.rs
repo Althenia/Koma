@@ -19,7 +19,10 @@ fn bar(t: Theme) -> Div {
         .flex_none()
         .px(px(12.))
         .h(px(48.))
-        .bg(rgb(t.surface_1))
+        .bg(rgb(t.surface))
+        .border_1()
+        .border_color(rgb(t.rule))
+        .rounded(px(8.))
         .text_color(rgb(t.ink))
 }
 
@@ -33,8 +36,20 @@ pub(super) fn chosen(selected: bool) -> ButtonKind {
 
 impl Desk {
     pub(super) fn reader_header(&self, g: &Gallery, cx: &Context<Self>) -> AnyElement {
+        let t = self.theme();
         let playing = self.reader.automatic;
-        bar(self.theme())
+        let p = self.reader.seek.unwrap_or(self.page);
+        let folio = if self
+            .mode()
+            .pages(p, g.pages, self.lib.reader.first_alone)
+            .len()
+            == 2
+        {
+            format!("Page {p}–{} / {}", p + 1, g.pages)
+        } else {
+            format!("Page {p} / {}", g.pages)
+        };
+        bar(t)
             .child(self.icon_button(cx, "reader-back", Icon::Back, "Back · Esc", Self::back))
             .child(
                 div()
@@ -45,7 +60,37 @@ impl Desk {
                     .child(g.title.clone()),
             )
             .when(self.viewport.0 >= 900., |el| {
-                el.child(meta(g.site.host(), self.theme()))
+                let mut badge = g.site.name().to_string();
+                if g.effective_language().is_some() {
+                    badge.push_str(&format!(" · {}", g.language_code()));
+                }
+                el.child(
+                    div()
+                        .px(px(8.))
+                        .py(px(2.))
+                        .rounded(px(4.))
+                        .bg(rgb(t.surface_1))
+                        .border_1()
+                        .border_color(rgb(t.rule))
+                        .text_size(px(12.))
+                        .text_color(rgb(t.muted))
+                        .child(badge),
+                )
+            })
+            .when(self.viewport.0 >= 720., |el| {
+                el.child(
+                    div()
+                        .font_family(theme::PIXEL)
+                        .px(px(8.))
+                        .py(px(2.))
+                        .rounded(px(4.))
+                        .bg(rgb(t.surface_1))
+                        .border_1()
+                        .border_color(rgb(t.rule))
+                        .text_size(px(12.))
+                        .text_color(rgb(t.ink))
+                        .child(folio),
+                )
             })
             .child(self.icon_button(
                 cx,
@@ -117,13 +162,16 @@ impl Desk {
                 div()
                     .relative()
                     .w_full()
-                    .h(px(4.))
-                    .rounded(px(2.))
-                    .bg(rgb(t.rule))
+                    .h(px(5.))
+                    .rounded(px(3.))
+                    .bg(rgb(t.surface_2))
+                    .border_1()
+                    .border_color(rgb(t.rule))
                     .child(
                         div()
                             .absolute()
                             .h_full()
+                            .rounded(px(3.))
                             .w(relative(fraction))
                             .bg(rgb(t.primary))
                             .when(rtl, |el| el.right_0()),
@@ -136,7 +184,9 @@ impl Desk {
                             .ml(px(-7.))
                             .size(px(14.))
                             .rounded_full()
-                            .bg(rgb(t.primary)),
+                            .bg(rgb(t.primary))
+                            .border_2()
+                            .border_color(rgb(t.surface)),
                     ),
             )
             .id("reader-seek")
@@ -307,26 +357,16 @@ impl Desk {
             .into_any_element()
     }
     fn jump_controls(&self, g: &Gallery, cx: &Context<Self>) -> Div {
-        let total = g.pages;
-        let mut area = div().flex().flex_col().gap(px(12.)).child(
-            row()
-                .child(div().flex_1().child(self.reader.jump.clone()))
-                .child(self.button(
-                    cx,
-                    "reader-go",
-                    ButtonKind::Primary,
-                    "Go to page",
-                    Self::submit_page,
-                )),
-        );
-        let mut jumps = row().flex_wrap();
+        let t = self.theme();
+        let total = g.pages.max(1);
+        let current = self.page.clamp(1, total);
+        let mut steppers = row().flex_wrap().items_center().gap(px(6.));
         for (id, label, n) in [
             ("first", "First", 1),
-            ("minus-ten", "−10", self.page.saturating_sub(10).max(1)),
-            ("plus-ten", "+10", self.page.saturating_add(10).min(total)),
-            ("last", "Last", total),
+            ("minus-ten", "−10", current.saturating_sub(10).max(1)),
+            ("minus-one", "−1", current.saturating_sub(1).max(1)),
         ] {
-            jumps = jumps.child(self.button(
+            steppers = steppers.child(self.button(
                 cx,
                 format!("reader-{id}"),
                 ButtonKind::Secondary,
@@ -337,17 +377,59 @@ impl Desk {
                 },
             ));
         }
-        area = area.child(jumps);
-        let mut stops = page_stops(self.page, total);
+        steppers = steppers.child(
+            div()
+                .font_family(theme::PIXEL)
+                .text_size(px(13.))
+                .px(px(10.))
+                .py(px(5.))
+                .rounded(px(6.))
+                .bg(rgb(t.surface_2))
+                .border_1()
+                .border_color(rgb(t.primary))
+                .text_color(rgb(t.ink))
+                .child(format!("Page {current} / {total}")),
+        );
+        for (id, label, n) in [
+            ("plus-one", "+1", current.saturating_add(1).min(total)),
+            ("plus-ten", "+10", current.saturating_add(10).min(total)),
+            ("last", "Last", total),
+        ] {
+            steppers = steppers.child(self.button(
+                cx,
+                format!("reader-{id}"),
+                ButtonKind::Secondary,
+                label,
+                move |s, w, cx| {
+                    s.close_reader_panel(w, cx);
+                    s.goto_page(n);
+                },
+            ));
+        }
+        let mut percents = row().flex_wrap().gap(px(6.)).child(meta("Chapters", t));
+        for pct in [25usize, 50, 75] {
+            let n = ((total * pct) / 100).clamp(1, total);
+            percents = percents.child(self.button(
+                cx,
+                format!("jump-pct-{pct}"),
+                chosen(n == current),
+                format!("{pct}% · p.{n}"),
+                move |s, w, cx| {
+                    s.close_reader_panel(w, cx);
+                    s.goto_page(n);
+                },
+            ));
+        }
+        let mut stops = page_stops(current, total);
         if self.mode().rtl() {
             stops.reverse();
         }
-        let mut numbered = row().flex_wrap();
+        let mut numbered = row().flex_wrap().gap(px(6.));
         for n in stops {
             numbered = numbered.child(self.button(
                 cx,
                 format!("jump-stop-{n}"),
-                chosen(n == self.page),
+                chosen(n == current),
                 n.to_string(),
                 move |s, w, cx| {
                     s.close_reader_panel(w, cx);
@@ -355,7 +437,13 @@ impl Desk {
                 },
             ));
         }
-        area.child(numbered)
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(steppers)
+            .child(percents)
+            .child(numbered)
     }
     pub(super) fn reader_panel(&self, g: &Gallery, cx: &Context<Self>) -> AnyElement {
         let t = self.theme();
@@ -408,7 +496,7 @@ impl Desk {
                 .w(px((self.viewport.0 - 32.).clamp(240., 584.)))
                 .max_h(px((self.viewport.1 - 32.).max(160.)))
                 .overflow_y_scroll()
-                .bg(rgb(t.surface_2))
+                .bg(rgb(t.surface_1))
                 .text_color(rgb(t.ink))
                 .border_1()
                 .border_color(rgb(t.rule))

@@ -389,9 +389,6 @@ impl Desk {
                     }
                     Preference::Clipboard if !s.lib.clipboard => s.clipboard_link = None,
                     Preference::Fullscreen => w.toggle_fullscreen(),
-                    Preference::Dark | Preference::Windows => {
-                        s.color_input.update(c, |f, c| f.set("", w, c));
-                    }
                     _ => {}
                 }
                 s.follow_appearance(w, c);
@@ -400,13 +397,12 @@ impl Desk {
             },
         )
     }
-    fn set_accent(&mut self, accent: Option<u32>, w: &Window, c: &mut Context<Self>) {
+    fn set_accent(&mut self, accent: Option<u32>, _w: &Window, c: &mut Context<Self>) {
         if self.lib.dark {
             self.lib.dark_accent = accent;
         } else {
             self.lib.light_accent = accent;
         }
-        self.color_input.update(c, |f, c| f.set("", w, c));
         self.apply_preferences(c);
         self.save();
     }
@@ -417,70 +413,77 @@ impl Desk {
         } else {
             self.lib.light_accent
         };
-        let mut choices = row().flex_wrap();
+        let mut choices = row().flex_wrap().gap(px(8.));
         for (label, accent) in [
-            ("Studio", None),
-            ("Indigo", Some(0x5553ba)),
-            ("Clay", Some(0xa34627)),
-            ("Plum", Some(0x913d74)),
+            ("Cinnabar", None),
+            ("Bookbinder Gold", Some(0xd8a956)),
+            ("Celadon Sage", Some(0x5fa88e)),
+            ("Archival Indigo", Some(0x4c78c8)),
+            ("Plum Ink", Some(0x9e63b8)),
+            ("Terracotta", Some(0xc85a3a)),
+            ("Moss", Some(0x4e8c64)),
+            ("Slate Cobalt", Some(0x4e7aa8)),
+            ("Rosewood", Some(0xc45c74)),
+            ("Amber Ochre", Some(0xd48b38)),
         ] {
             let colors = Theme::accent(self.lib.dark, accent);
+            let selected = accent == choice;
             choices = choices.child(
                 self.trigger(format!("accent-{label}"), label, cx, move |s, w, c| {
                     s.set_accent(accent, w, c)
                 })
                 .flex()
                 .items_center()
-                .gap_2()
-                .px_2()
-                .h(px(32.))
-                .rounded(px(4.))
-                .aria_selected(accent == choice)
-                .when(accent == choice, |d| d.bg(rgb(t.selection)))
-                .hover(move |d| d.bg(rgb(t.surface_2)))
-                .child(div().rounded_full().size(px(14.)).bg(rgb(colors.primary)))
+                .gap(px(8.))
+                .px(px(10.))
+                .h(px(34.))
+                .rounded(px(6.))
+                .bg(rgb(if selected { t.selection } else { t.surface_2 }))
+                .border_1()
+                .border_color(rgb(if selected { t.primary } else { t.rule }))
+                .text_size(px(13.))
+                .text_color(rgb(t.ink))
+                .aria_selected(selected)
+                .hover(move |d| d.bg(rgb(t.selection)))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(18.))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(rgb(if selected { t.ink } else { t.rule }))
+                        .child(div().rounded_full().size(px(12.)).bg(rgb(colors.primary))),
+                )
                 .child(label),
             );
         }
-        let value = self
-            .color_input
-            .read(cx)
-            .content
-            .trim()
-            .trim_start_matches('#');
-        let color = (value.len() == 6)
-            .then(|| u32::from_str_radix(value, 16).ok())
-            .flatten();
-        let mut custom = row()
-            .flex_wrap()
-            .child(div().w(px(184.)).child(self.color_input.clone()));
-        if let Some(value) = color {
-            let preview = Theme::accent(self.lib.dark, Some(value));
-            custom = custom.child(
-                self.trigger("accent-apply", "Apply preview", cx, move |s, w, c| {
-                    s.set_accent(Some(value), w, c)
-                })
-                .flex()
-                .items_center()
-                .h(px(32.))
-                .px_3()
-                .rounded(px(4.))
-                .bg(rgb(preview.primary))
-                .text_color(rgb(preview.on_primary))
-                .hover(move |h| h.bg(rgb(preview.primary_hover)))
-                .child(format!("Apply #{:06X}", preview.primary)),
-            );
-        } else {
-            custom = custom.child(meta(
-                if value.is_empty() {
-                    "Use six hex digits to preview a color."
-                } else {
-                    "Enter a six-digit color such as #006948."
-                },
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .p(px(14.))
+            .rounded(px(8.))
+            .bg(rgb(t.surface_1))
+            .border_1()
+            .border_color(rgb(t.rule))
+            .child(
+                row()
+                    .justify_between()
+                    .child(title(if self.lib.dark {
+                        "Dark accent"
+                    } else {
+                        "Light accent"
+                    }))
+                    .child(meta(format!("#{:06X}", t.primary), t)),
+            )
+            .child(choices)
+            .child(meta(
+                "Koma adjusts brightness to keep text readable. Each theme keeps its own accent.",
                 t,
-            ));
-        }
-        column().gap_2().child(title(if self.lib.dark{"Dark accent"}else{"Light accent"})).child(choices).child(custom).child(meta(format!("Current #{:06X} · Koma adjusts brightness to keep text readable. Each theme keeps its own accent.",t.primary),t)).into_any_element()
+            ))
+            .into_any_element()
     }
     fn appearance(&self, cx: &Context<Self>) -> AnyElement {
         let t = self.theme();
@@ -679,9 +682,35 @@ impl Desk {
         let t = self.theme();
         let section = self.settings.section;
         let mut tabs = if self.available >= 790. {
-            column().w(px(168.)).flex_shrink_0().gap_1()
+            column()
+                .w(px(184.))
+                .flex_shrink_0()
+                .gap(px(4.))
+                .p(px(10.))
+                .rounded(px(8.))
+                .bg(rgb(t.surface_1))
+                .border_1()
+                .border_color(rgb(t.rule))
+                .child(
+                    div()
+                        .px(px(8.))
+                        .pb(px(6.))
+                        .text_size(px(11.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(t.muted))
+                        .child("SETTINGS"),
+                )
         } else {
-            row().w_full().flex_wrap().gap_1().flex_shrink_0()
+            row()
+                .w_full()
+                .flex_wrap()
+                .gap(px(4.))
+                .p(px(8.))
+                .rounded(px(8.))
+                .bg(rgb(t.surface_1))
+                .border_1()
+                .border_color(rgb(t.rule))
+                .flex_shrink_0()
         };
         for (item, label) in Section::ALL {
             tabs = tabs.child(self.button(
@@ -708,17 +737,33 @@ impl Desk {
             Section::Maintenance => self.maintenance_settings(cx),
             Section::About => self.about(cx),
         };
+        let section_name = Section::ALL.iter().find(|(k, _)| *k == section).unwrap().1;
         let body = column()
-            .gap_4()
+            .gap(px(16.))
             .flex_1()
             .min_h_0()
             .min_w_0()
+            .p(px(20.))
+            .rounded(px(8.))
+            .bg(rgb(t.surface_1))
+            .border_1()
+            .border_color(rgb(t.rule))
             .child(
-                heading(
-                    self.tr(Section::ALL.iter().find(|(k, _)| *k == section).unwrap().1),
-                    18.,
-                )
-                .text_color(rgb(t.info)),
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .pb(px(10.))
+                    .border_b_1()
+                    .border_color(rgb(t.surface_2))
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(t.muted))
+                            .child("PREFERENCES"),
+                    )
+                    .child(heading(self.tr(section_name), 20.).text_color(rgb(t.ink))),
             )
             .child(pane);
         div()

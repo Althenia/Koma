@@ -14,25 +14,25 @@ macro_rules! palette {
 }
 
 palette! {
-    stage: "stage", 0xf8f9ff, 0x141a23;
-    surface: "surface", 0xeff4ff, 0x0b0e13;
-    surface_1: "surface-1", 0xeff4ff, 0x18202b;
-    surface_2: "surface-2", 0xe5eeff, 0x1f2833;
-    ink: "ink", 0x0b1c30, 0xdce6f8;
-    muted: "muted", 0x48586e, 0xa8b4c8;
-    rule: "rule", 0x647387, 0x728198;
-    selection: "selection", 0xd6e5fb, 0x1b2a3d;
-    focus: "focus", 0x2a67b3, 0x62a2e7;
-    info: "info", 0x235797, 0x62a2e7;
-    primary: "primary", 0x006948, 0x6bdba8;
-    primary_hover: "primary-hover", 0x00583c, 0x8cebc1;
-    on_primary: "on-primary", 0xffffff, 0x0b0e13;
-    attention: "attention", 0x6e5225, 0xf0be62;
-    attention_subtle: "attention-subtle", 0xfef3e7, 0x1c0e00;
-    danger: "danger", 0x9c3039, 0xef7d84;
-    danger_subtle: "danger-subtle", 0xfff2f0, 0x280207;
-    field: "field", 0xffffff, 0x0b0e13;
-    reader: "reader", 0x0b0e13, 0x0b0e13;
+    stage: "stage", 0xf7f4ee, 0x110f0d;
+    surface: "surface", 0xefeae0, 0x1a1714;
+    surface_1: "surface-1", 0xfbf9f5, 0x221e1a;
+    surface_2: "surface-2", 0xe6e0d4, 0x2b2621;
+    ink: "ink", 0x1c1815, 0xf5f0e6;
+    muted: "muted", 0x564e44, 0xb5aa9b;
+    rule: "rule", 0x7d7265, 0x6b6054;
+    selection: "selection", 0xf0ddd7, 0x352520;
+    focus: "focus", 0xb23624, 0xf08572;
+    info: "info", 0x1f558a, 0x8ec5f0;
+    primary: "primary", 0xb23624, 0xe86b56;
+    primary_hover: "primary-hover", 0x932a1b, 0xf48c7a;
+    on_primary: "on-primary", 0xffffff, 0x110f0d;
+    attention: "attention", 0x7a510c, 0xe8ba66;
+    attention_subtle: "attention-subtle", 0xfdf3e1, 0x241908;
+    danger: "danger", 0xa3262e, 0xf28585;
+    danger_subtle: "danger-subtle", 0xfdeced, 0x2b1111;
+    field: "field", 0xffffff, 0x151311;
+    reader: "reader", 0x0c0b0a, 0x0c0b0a;
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -40,7 +40,7 @@ pub const PIXEL: &str = "Geist Pixel Square";
 #[cfg(target_os = "macos")]
 pub const PIXEL: &str = "Geist Pixel";
 pub const BODY: &str = "Geist";
-pub const RAIL: f32 = 192.;
+pub const RAIL: f32 = 208.;
 pub const SPINE: f32 = 56.;
 pub const GUTTER: f32 = 20.;
 pub const BREAKPOINT: f32 = 960.;
@@ -108,6 +108,80 @@ pub fn placement(
 }
 
 impl Theme {
+    pub fn is_dark(self) -> bool {
+        self.stage < 0x808080
+    }
+
+    pub fn tag_colors(self, kind: &str) -> (u32, u32, u32) {
+        if self.is_dark() {
+            match kind {
+                "artist" => (0xf29680, 0x2d1d19, 0x5c372d),
+                "group" => (0xebb273, 0x2c2116, 0x59422a),
+                "parody" => (0xd0a3f0, 0x261d2e, 0x4d385e),
+                "character" => (0x7bd1b5, 0x182923, 0x2e5246),
+                "female" => (0xf092a0, 0x2e1b1f, 0x5c343d),
+                "male" => (0x8cb3f0, 0x192230, 0x324561),
+                "mixed" => (0xc5a8eb, 0x241d2e, 0x48385c),
+                "language" => (0x8cc4f0, 0x182530, 0x304a61),
+                "category" => (0xe8bd6b, 0x2b2314, 0x574626),
+                "cosplayer" => (0xf0a3c2, 0x2e1c24, 0x5c3647),
+                "location" => (0x98d188, 0x1c2919, 0x385231),
+                "reclass" => (0xe3c36e, 0x2b2515, 0x544828),
+                "uploader" => (0x78d1cd, 0x172928, 0x2c5250),
+                "temp" => (0xbdb4a8, 0x24211d, 0x47413a),
+                _ => (0xb5bcc7, 0x212326, 0x42464d),
+            }
+        } else {
+            match kind {
+                "artist" => (0x9e321e, 0xfbeae6, 0xe3b8ae),
+                "group" => (0x874e0e, 0xfaf0e1, 0xdec49e),
+                "parody" => (0x6b2f94, 0xf4ebfa, 0xd0b4e3),
+                "character" => (0x176951, 0xe6f5ef, 0xa8d6c5),
+                "female" => (0x9e2840, 0xfcebf0, 0xe3b2be),
+                "male" => (0x1f4f96, 0xe8f0fc, 0xb0c8eb),
+                "mixed" => (0x5c338f, 0xf1ebfa, 0xcab8e3),
+                "language" => (0x195585, 0xe6f2fa, 0xa8cbe3),
+                "category" => (0x7d510c, 0xfaf2e1, 0xdec89c),
+                "cosplayer" => (0x992957, 0xfcebf3, 0xe3b2c8),
+                "location" => (0x2d6921, 0xebf5e9, 0xb6d6ae),
+                "reclass" => (0x75550a, 0xfaf3df, 0xdcca99),
+                "uploader" => (0x146662, 0xe6f5f4, 0xa6d4d1),
+                "temp" => (0x574f45, 0xf2eee9, 0xcfc7bd),
+                _ => (0x454c57, 0xedeff2, 0xc4c9d1),
+            }
+        }
+    }
+
+    pub fn category_color(self, bit: u16) -> u32 {
+        if self.is_dark() {
+            match bit {
+                2 => 0xe86b56,
+                4 => 0xe8a856,
+                8 => 0xe3c36e,
+                16 => 0x6bc5a8,
+                512 => 0x98d188,
+                256 => 0x8cc4f0,
+                32 => 0x8cb3f0,
+                64 => 0xd0a3f0,
+                128 => 0xf092a0,
+                _ => 0xb5aa9b,
+            }
+        } else {
+            match bit {
+                2 => 0xb23624,
+                4 => 0x9c5a12,
+                8 => 0x8c6811,
+                16 => 0x1c7559,
+                512 => 0x2f7024,
+                256 => 0x1f5c8f,
+                32 => 0x275091,
+                64 => 0x6b2f94,
+                128 => 0x9e2840,
+                _ => 0x564e44,
+            }
+        }
+    }
+
     pub fn accent(dark: bool, choice: Option<u32>) -> Self {
         let mut theme = Self::for_mode(dark);
         let Some(color) = choice.filter(|c| *c <= 0xffffff) else {
@@ -129,13 +203,13 @@ impl Theme {
                 }
             };
             let y = 0.2126 * linear(16) + 0.7152 * linear(8) + 0.0722 * linear(0);
-            if dark { y >= 0.30 } else { y <= 0.13 }
+            if dark { y >= 0.34 } else { y <= 0.11 }
         };
         let step = (0..=32).find(|n| distinct(tint(*n))).unwrap_or(32);
         theme.primary = tint(step);
         theme.primary_hover = tint((step + 5).min(32));
         if theme.primary_hover == theme.primary {
-            theme.primary_hover = if dark { 0xd6e5fb } else { 0x233446 };
+            theme.primary_hover = if dark { 0xf5f0e6 } else { 0x1c1815 };
         }
         theme
     }
