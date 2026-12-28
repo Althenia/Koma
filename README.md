@@ -2,7 +2,7 @@
 
 ---
 
-Koma is a native Windows x64 gallery library and reader. Version 0.2.0 is an unsigned candidate. See [verification results](docs/ACCEPTANCE.md), [Open Shelf](docs/design/README.md) and the [design system](DESIGN.md).
+Koma is a native Windows x64 gallery library and reader. Version 0.2.0 is an unsigned candidate. See [verification results](docs/ACCEPTANCE.md) and [Open Shelf](docs/design/README.md).
 
 ## Prerequisites
 

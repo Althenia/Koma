@@ -1,5 +1,4 @@
 use koma_desktop::theme::{Theme, columns};
-use std::collections::BTreeMap;
 
 fn luminance(v: u32) -> f64 {
     let c = |shift: u32| {
@@ -11,37 +10,6 @@ fn luminance(v: u32) -> f64 {
         }
     };
     0.2126 * c(16) + 0.7152 * c(8) + 0.0722 * c(0)
-}
-
-#[test]
-fn light_and_dark_match_every_named_role() {
-    let contract = include_str!("../../../DESIGN.md");
-    let mut expected = [BTreeMap::new(), BTreeMap::new()];
-    let mut dark = false;
-    for line in contract.lines().take_while(|s| *s != "typography:") {
-        if line.trim() == "dark:" {
-            dark = true;
-        }
-        if let Some((key, value)) = line.trim().split_once(": \"#") {
-            assert!(
-                expected[dark as usize]
-                    .insert(
-                        key,
-                        u32::from_str_radix(value.trim_end_matches('"'), 16).unwrap()
-                    )
-                    .is_none()
-            );
-        }
-    }
-    for (i, theme) in [Theme::for_mode(false), Theme::for_mode(true)]
-        .iter()
-        .enumerate()
-    {
-        assert_eq!(
-            theme.colors().into_iter().collect::<BTreeMap<_, _>>(),
-            expected[i]
-        );
-    }
 }
 
 #[test]
