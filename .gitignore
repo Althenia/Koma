@@ -1,0 +1,7 @@
+/target
+.env*
+.user.env
+*.part
+*.zip
+*.bin
+.DS_Store
