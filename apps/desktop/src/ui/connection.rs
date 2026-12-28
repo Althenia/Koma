@@ -247,7 +247,13 @@ impl Desk {
                 }
                 Action::Forget => {
                     p.authenticate = false;
-                    network::forget(&p).map(|()| "Proxy sign-in removed from Windows.")
+                    network::forget(&p).map(|()| {
+                        if cfg!(target_os = "macos") {
+                            "Proxy sign-in removed from macOS Keychain."
+                        } else {
+                            "Proxy sign-in removed from Windows."
+                        }
+                    })
                 }
             };
             (p, message)

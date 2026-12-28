@@ -13,22 +13,32 @@ regex = "1"
 anyhow.workspace = true
 koma-domain.workspace = true
 
-[target.'cfg(windows)'.dependencies]
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 koma-provider.workspace = true
 gpui = "=0.3.0"
 image = { version = "0.25", default-features = false, features = ["png", "webp", "jpeg", "gif"] }
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_LibraryLoader", "Win32_UI_HiDpi", "Win32_System_Pipes", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_UI_Controls", "Win32_UI_Shell", "Win32_System_RemoteDesktop"] }
 ureq = { version = "3", default-features = false, features = ["native-tls", "json", "socks-proxy"] }
-gpui_platform = "=0.3.0"
-gpui_platform_windows = "=0.3.0"
 unicode-segmentation = "1"
 async-channel = "2"
 argon2 = { version = "0.6", features = ["zeroize"] }
 zeroize = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_LibraryLoader", "Win32_UI_HiDpi", "Win32_System_Pipes", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_UI_Controls", "Win32_UI_Shell", "Win32_System_RemoteDesktop"] }
+gpui_platform = "=0.3.0"
+gpui_platform_windows = "=0.3.0"
 keyring = { version = "3.6", features = ["windows-native"] }
 windows = { version = "0.62", features = ["Security_Credentials_UI", "Win32_System_WinRT", "AI_MachineLearning", "Foundation_Collections", "Storage_Streams", "ApplicationModel_DataTransfer", "Win32_UI_Shell"] }
 windows-future = "0.3"
 raw-window-handle = "0.6"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui_platform = { version = "=0.3.0", features = ["font-kit", "runtime_shaders"] }
+keyring = { version = "3.6", features = ["apple-native"] }
+libc = "0.2"
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+gpui_platform_apple = { version = "=0.3.0", features = ["font-kit", "runtime_shaders"] }
 
 [build-dependencies]
 embed-resource = "3.0.12"

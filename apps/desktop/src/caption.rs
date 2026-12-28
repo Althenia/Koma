@@ -28,7 +28,7 @@ impl Caption for &String {
         Cow::Owned(self.clone())
     }
 }
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 impl Caption for gpui::SharedString {
     fn caption(self) -> Cow<'static, str> {
         Cow::Owned(self.to_string())

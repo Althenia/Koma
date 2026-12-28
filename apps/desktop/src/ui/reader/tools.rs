@@ -1,6 +1,6 @@
 use super::export::save_page;
 use super::*;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 use std::path::Path;
 
 #[cfg(windows)]
@@ -27,6 +27,18 @@ fn choose_viewer(path: &Path) -> bool {
         flags: 4,
     };
     unsafe { SHOpenWithDialog(std::ptr::null_mut(), &info) >= 0 }
+}
+
+#[cfg(target_os = "macos")]
+fn choose_viewer(path: &Path) -> bool {
+    std::process::Command::new("/usr/bin/open")
+        .arg("-R")
+        .arg(path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -143,7 +155,7 @@ impl Desk {
                     return;
                 }
                 s.reader.notice = match result {
-                    #[cfg(windows)]
+                    #[cfg(any(windows, target_os = "macos"))]
                     Ok(path) if kind == SaveKind::Viewer && !choose_viewer(&path) => {
                         "Image saved. No viewer selected or available.".into()
                     }

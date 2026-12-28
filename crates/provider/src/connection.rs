@@ -20,6 +20,8 @@ use ureq::{
 };
 
 mod interrupt;
+#[cfg(target_os = "macos")]
+mod macos;
 #[cfg(windows)]
 mod windows;
 
@@ -223,8 +225,10 @@ fn proxy(p: &ConnectionOptions) -> Result<Option<Proxy>> {
         ProxyMode::System => {
             #[cfg(windows)]
             return windows::system();
-            #[cfg(not(windows))]
-            bail!("Windows proxy settings are unavailable on this device.");
+            #[cfg(target_os = "macos")]
+            return macos::system();
+            #[cfg(not(any(windows, target_os = "macos")))]
+            bail!("System proxy settings are unavailable on this device.");
         }
         ProxyMode::Http => ProxyProtocol::Http,
         ProxyMode::Https => ProxyProtocol::Https,
@@ -236,8 +240,10 @@ fn proxy(p: &ConnectionOptions) -> Result<Option<Proxy>> {
     if p.authenticate {
         #[cfg(windows)]
         return windows::authenticated(&p.endpoint, host, port).map(Some);
-        #[cfg(not(windows))]
-        bail!("Proxy sign-in needs Windows Credential Manager.");
+        #[cfg(target_os = "macos")]
+        return macos::authenticated(&p.endpoint, host, port).map(Some);
+        #[cfg(not(any(windows, target_os = "macos")))]
+        bail!("Proxy sign-in needs Windows Credential Manager or macOS Keychain.");
     }
     Ok(Some(
         builder
@@ -374,11 +380,24 @@ impl Active {
             .timeout_resolve(Some(connect))
             .timeout_recv_response(Some(receive))
             .timeout_per_read(Some(receive))
-            .user_agent(concat!(
-                "Koma/",
-                env!("CARGO_PKG_VERSION"),
-                " (Windows desktop reader)"
-            ))
+            .user_agent({
+                #[cfg(target_os = "macos")]
+                {
+                    concat!(
+                        "Koma/",
+                        env!("CARGO_PKG_VERSION"),
+                        " (macOS desktop reader)"
+                    )
+                }
+                #[cfg(not(target_os = "macos"))]
+                {
+                    concat!(
+                        "Koma/",
+                        env!("CARGO_PKG_VERSION"),
+                        " (Windows desktop reader)"
+                    )
+                }
+            })
             .tls_config(
                 TlsConfig::builder()
                     .provider(TlsProvider::NativeTls)
@@ -487,25 +506,31 @@ pub fn check(cancel: &std::sync::atomic::AtomicBool) -> Result<()> {
     transport::probe(cancel)
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub fn sign_in(p: &ConnectionOptions) -> Result<()> {
     validate(p)?;
     ensure!(
         p.proxy == ProxyMode::Https && p.authenticate,
         "Choose HTTPS for proxy sign-in."
     );
+    #[cfg(windows)]
     windows::prompt(&p.endpoint)?;
+    #[cfg(target_os = "macos")]
+    macos::prompt(&p.endpoint)?;
     apply(p)
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub fn forget(p: &ConnectionOptions) -> Result<()> {
     ensure!(
         p.proxy == ProxyMode::Https && proxy_address(&p.endpoint).is_some(),
         "Select an HTTPS proxy."
     );
     validate(p)?;
+    #[cfg(windows)]
     windows::forget(&p.endpoint)?;
+    #[cfg(target_os = "macos")]
+    macos::forget(&p.endpoint)?;
     apply(&ConnectionOptions {
         authenticate: false,
         ..p.clone()

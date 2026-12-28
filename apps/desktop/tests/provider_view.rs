@@ -65,6 +65,13 @@ fn unapproved_routes_and_credentials_never_start_a_view() {
 fn canceled_views_return_without_changing_account_state_and_missing_runtime_is_distinct() {
     assert!(destination::outcome(Some(0)).is_ok());
     assert!(destination::outcome(Some(1)).is_ok());
+    #[cfg(target_os = "macos")]
+    assert!(
+        destination::outcome(Some(2))
+            .unwrap_err()
+            .contains("WebKit")
+    );
+    #[cfg(not(target_os = "macos"))]
     assert!(
         destination::outcome(Some(2))
             .unwrap_err()

@@ -1,4 +1,4 @@
-use super::{Gate, Operation, Outcome, UserConsentVerificationResult};
+use super::{BiometricResult, Gate, Operation, Outcome};
 
 #[test]
 fn app_password_survives_restart_relocks_on_blur_and_only_changes_after_verification() -> Outcome<()>
@@ -36,7 +36,7 @@ fn app_password_survives_restart_relocks_on_blur_and_only_changes_after_verifica
     assert!(!gate.locked());
     let mut gate = Gate::restore(Ok(saved));
     assert!(gate.locked());
-    assert!(gate.hello(UserConsentVerificationResult::Verified).is_err());
+    assert!(gate.hello(BiometricResult::Verified).is_err());
     assert!(gate.password(Operation::Remove, password, "", "").is_err());
     assert!(
         gate.password(Operation::Unlock, replacement, "", "")
@@ -62,19 +62,15 @@ fn app_password_survives_restart_relocks_on_blur_and_only_changes_after_verifica
     gate = gate.password(Operation::Unlock, replacement, "", "")?;
     gate = gate.password(Operation::EnableHello, replacement, "", "")?;
     gate.background();
-    for failure in [
-        UserConsentVerificationResult::Canceled,
-        UserConsentVerificationResult::DeviceNotPresent,
-        UserConsentVerificationResult::RetriesExhausted,
-    ] {
+    for failure in [BiometricResult::Canceled, BiometricResult::Unavailable] {
         assert!(gate.hello(failure).is_err());
         assert!(gate.locked());
     }
-    gate = gate.hello(UserConsentVerificationResult::Verified)?;
+    gate = gate.hello(BiometricResult::Verified)?;
     assert!(!gate.locked());
     gate = gate.password(Operation::DisableHello, replacement, "", "")?;
     gate.background();
-    assert!(gate.hello(UserConsentVerificationResult::Verified).is_err());
+    assert!(gate.hello(BiometricResult::Verified).is_err());
     gate = gate.password(Operation::Unlock, replacement, "", "")?;
     let disabled = gate.password(Operation::Remove, replacement, "", "")?;
     gate.apply(disabled, |bytes| {
@@ -101,6 +97,6 @@ fn unreadable_lock_never_becomes_an_unprotected_profile() {
             gate.password(Operation::Set, "", "new passphrase", "new passphrase")
                 .is_err()
         );
-        assert!(gate.hello(UserConsentVerificationResult::Verified).is_err());
+        assert!(gate.hello(BiometricResult::Verified).is_err());
     }
 }

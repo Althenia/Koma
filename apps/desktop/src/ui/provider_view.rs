@@ -32,7 +32,17 @@ impl Desk {
                 let Ok(path) = std::env::current_exe() else {
                     return;
                 };
+                #[cfg(windows)]
                 let helper = path.with_file_name("login").join("SignIn.exe");
+                #[cfg(target_os = "macos")]
+                let helper = {
+                    let bundled = path.with_file_name("KomaSignIn");
+                    if bundled.is_file() {
+                        bundled
+                    } else {
+                        path.with_file_name("login").join("SignIn")
+                    }
+                };
                 let Ok(mut child) = page.command(helper, dark).spawn() else {
                     return;
                 };

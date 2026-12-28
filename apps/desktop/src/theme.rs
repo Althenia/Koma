@@ -35,7 +35,10 @@ palette! {
     reader: "reader", 0x0b0e13, 0x0b0e13;
 }
 
+#[cfg(not(target_os = "macos"))]
 pub const PIXEL: &str = "Geist Pixel Square";
+#[cfg(target_os = "macos")]
+pub const PIXEL: &str = "Geist Pixel";
 pub const BODY: &str = "Geist";
 pub const RAIL: f32 = 192.;
 pub const SPINE: f32 = 56.;
@@ -48,7 +51,7 @@ pub const ENTER_MS: u64 = 140;
 pub const EXIT_MS: u64 = 100;
 pub const COVER_MS: u64 = 220;
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub fn bundled_fonts() -> Vec<std::borrow::Cow<'static, [u8]>> {
     use std::borrow::Cow;
     vec![
@@ -59,20 +62,29 @@ pub fn bundled_fonts() -> Vec<std::borrow::Cow<'static, [u8]>> {
     ]
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub fn reading_font(family: &'static str) -> gpui::Font {
     let mut font = gpui::font(family);
+    #[cfg(windows)]
+    let fallbacks = [
+        "Yu Gothic UI",
+        "Microsoft YaHei UI",
+        "Malgun Gothic",
+        "Noto Sans CJK SC",
+        "Segoe UI Emoji",
+        "Segoe UI",
+    ];
+    #[cfg(target_os = "macos")]
+    let fallbacks = [
+        "Hiragino Sans",
+        "PingFang SC",
+        "Apple SD Gothic Neo",
+        "Noto Sans CJK SC",
+        "Apple Color Emoji",
+        ".AppleSystemUIFont",
+    ];
     font.fallbacks = Some(gpui::FontFallbacks::from_fonts(
-        [
-            "Yu Gothic UI",
-            "Microsoft YaHei UI",
-            "Malgun Gothic",
-            "Noto Sans CJK SC",
-            "Segoe UI Emoji",
-            "Segoe UI",
-        ]
-        .map(str::to_owned)
-        .to_vec(),
+        fallbacks.map(str::to_owned).to_vec(),
     ));
     font
 }

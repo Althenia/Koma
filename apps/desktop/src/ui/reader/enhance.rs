@@ -27,7 +27,11 @@ fn download_model(
         .max_redirects(0)
         .https_only(true)
         .proxy(None)
-        .user_agent("Koma-Windows")
+        .user_agent(if cfg!(target_os = "macos") {
+            "Koma-macOS"
+        } else {
+            "Koma-Windows"
+        })
         .timeout_global(Some(Duration::from_secs(120)))
         .timeout_per_read(Some(Duration::from_secs(15)))
         .tls_config(

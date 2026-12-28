@@ -132,10 +132,14 @@ impl Work {
             Self::Bot(bot, action) => Ok(Answer::Message(match action {
                 BotAction::Key => {
                     bot.prompt()?;
-                    format!(
-                        "Key saved for {} in Windows Credential Manager.",
-                        bot.label()
-                    )
+                    if cfg!(target_os = "macos") {
+                        format!("Key saved for {} in macOS Keychain.", bot.label())
+                    } else {
+                        format!(
+                            "Key saved for {} in Windows Credential Manager.",
+                            bot.label()
+                        )
+                    }
                 }
                 BotAction::Forget => {
                     bot.forget()?;

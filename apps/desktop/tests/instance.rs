@@ -1,4 +1,4 @@
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
 
 use koma_desktop::instance::launch;
 use std::{

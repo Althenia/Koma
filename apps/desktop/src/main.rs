@@ -1,5 +1,5 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod ui;
 
 fn version_line() -> String {
@@ -13,7 +13,13 @@ fn version_line() -> String {
 
 fn handle_cli() -> bool {
     use std::io::Write;
-    let mut args = std::env::args_os().skip(1);
+    let args: Vec<_> = std::env::args_os()
+        .skip(1)
+        .filter(|arg| {
+            !(cfg!(target_os = "macos") && arg.to_str().is_some_and(|s| s.starts_with("-psn_")))
+        })
+        .collect();
+    let mut args = args.into_iter();
     let Some(first) = args.next() else {
         return false;
     };
@@ -36,7 +42,7 @@ fn handle_cli() -> bool {
     true
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn main() {
     if handle_cli() {
         return;
@@ -44,11 +50,11 @@ fn main() {
     ui::run()
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn main() {
     if handle_cli() {
         return;
     }
-    eprintln!("Koma requires Windows x64.");
+    eprintln!("Koma requires Windows x64 or macOS.");
     std::process::exit(1)
 }

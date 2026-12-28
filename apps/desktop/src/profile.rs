@@ -4,9 +4,29 @@ use serde_json::Value;
 use std::{
     fs,
     io::{BufWriter, ErrorKind, Write},
-    path::Path,
+    path::{Path, PathBuf},
 };
 use tempfile::NamedTempFile;
+
+#[cfg(target_os = "macos")]
+pub fn data_dir_for(home: &Path) -> PathBuf {
+    home.join("Library")
+        .join("Application Support")
+        .join("Koma")
+}
+
+#[cfg(target_os = "macos")]
+pub fn data_dir() -> PathBuf {
+    data_dir_for(&PathBuf::from(
+        std::env::var_os("HOME").expect("Koma requires a macOS user profile"),
+    ))
+}
+
+#[cfg(windows)]
+pub fn data_dir() -> PathBuf {
+    PathBuf::from(std::env::var_os("LOCALAPPDATA").expect("Koma requires a Windows user profile"))
+        .join("Koma")
+}
 
 pub struct Profile;
 

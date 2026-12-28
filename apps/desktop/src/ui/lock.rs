@@ -1,6 +1,8 @@
 use super::*;
 use argon2::{Argon2, Params, PasswordHash, PasswordHasher, PasswordVerifier};
+#[cfg(windows)]
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+#[cfg(windows)]
 use windows::{
     Security::Credentials::UI::{
         UserConsentVerificationResult, UserConsentVerifier, UserConsentVerifierAvailability,
@@ -8,14 +10,44 @@ use windows::{
     Win32::{Foundation::HWND, System::WinRT::IUserConsentVerifierInterop},
     core::{HSTRING, factory},
 };
+#[cfg(windows)]
 use windows_future::IAsyncOperation;
 use zeroize::Zeroizing;
 
 type Outcome<T> = Result<T, &'static str>;
+#[cfg(windows)]
 const VAULT: &str = "Cannot read the app lock. Check Windows Credential Manager and retry.";
+#[cfg(target_os = "macos")]
+const VAULT: &str = "Cannot read the app lock. Check macOS Keychain and retry.";
+#[cfg(windows)]
 const SAVE: &str = "Windows could not save this change. The previous lock still applies.";
+#[cfg(target_os = "macos")]
+const SAVE: &str = "macOS could not save this change. The previous lock still applies.";
+#[cfg(windows)]
 const NO_HELLO: &str = "Windows Hello is unavailable. Use the app password.";
+#[cfg(target_os = "macos")]
+const NO_HELLO: &str = "Biometric unlock is unavailable. Use the app password.";
 const WRONG: &str = "Incorrect app password. Try again.";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BiometricResult {
+    #[cfg(any(windows, test))]
+    Verified,
+    #[cfg(any(windows, test))]
+    Canceled,
+    Unavailable,
+}
+
+#[cfg(windows)]
+impl From<UserConsentVerificationResult> for BiometricResult {
+    fn from(value: UserConsentVerificationResult) -> Self {
+        match value {
+            UserConsentVerificationResult::Verified => Self::Verified,
+            UserConsentVerificationResult::Canceled => Self::Canceled,
+            _ => Self::Unavailable,
+        }
+    }
+}
 
 #[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 struct Record {
@@ -127,19 +159,28 @@ impl Gate {
         Ok(next)
     }
 
-    fn hello(&self, result: UserConsentVerificationResult) -> Outcome<Self> {
+    fn hello(&self, result: BiometricResult) -> Outcome<Self> {
         if !self.locked || !self.uses_hello() {
             return Err(NO_HELLO);
         }
         match result {
-            UserConsentVerificationResult::Verified => Ok(Self {
+            #[cfg(any(windows, test))]
+            BiometricResult::Verified => Ok(Self {
                 locked: false,
                 record: self.record.clone(),
             }),
-            UserConsentVerificationResult::Canceled => {
-                Err("Windows Hello canceled. Koma is still locked.")
+            #[cfg(any(windows, test))]
+            BiometricResult::Canceled => {
+                #[cfg(windows)]
+                {
+                    Err("Windows Hello canceled. Koma is still locked.")
+                }
+                #[cfg(target_os = "macos")]
+                {
+                    Err("Biometric unlock canceled. Koma is still locked.")
+                }
             }
-            _ => Err(NO_HELLO),
+            BiometricResult::Unavailable => Err(NO_HELLO),
         }
     }
 
@@ -183,6 +224,7 @@ fn persist(bytes: Option<&[u8]>) -> Outcome<()> {
     .map_err(|_| SAVE)
 }
 
+#[cfg(windows)]
 fn hello_prompt(w: &Window) -> Outcome<IAsyncOperation<UserConsentVerificationResult>> {
     let RawWindowHandle::Win32(handle) = HasWindowHandle::window_handle(w)
         .map_err(|_| NO_HELLO)?
@@ -201,6 +243,7 @@ fn hello_prompt(w: &Window) -> Outcome<IAsyncOperation<UserConsentVerificationRe
     .map_err(|_| NO_HELLO)
 }
 
+#[cfg(windows)]
 async fn hello_available() -> Outcome<()> {
     factory::<UserConsentVerifier, IUserConsentVerifierInterop>().map_err(|_| NO_HELLO)?;
     let status = UserConsentVerifier::CheckAvailabilityAsync()
@@ -212,6 +255,11 @@ async fn hello_available() -> Outcome<()> {
     } else {
         Err(NO_HELLO)
     }
+}
+
+#[cfg(target_os = "macos")]
+async fn hello_available() -> Outcome<()> {
+    Err(NO_HELLO)
 }
 
 pub(super) struct Lock {
@@ -294,18 +342,26 @@ impl Desk {
         let gate = self.lock.gate.clone();
         if action == Operation::Hello {
             self.lock.clear(w, cx);
-            let prompt = hello_prompt(w);
-            cx.spawn_in(w, async move |this, c| {
-                let result = match prompt {
-                    Ok(prompt) => prompt
-                        .await
-                        .map_err(|_| NO_HELLO)
-                        .and_then(|result| gate.hello(result)),
-                    Err(error) => Err(error),
-                };
-                let _ = this.update_in(c, |s, w, c| s.finish_lock(generation, result, w, c));
-            })
-            .detach();
+            #[cfg(windows)]
+            {
+                let prompt = hello_prompt(w);
+                cx.spawn_in(w, async move |this, c| {
+                    let result = match prompt {
+                        Ok(prompt) => prompt
+                            .await
+                            .map_err(|_| NO_HELLO)
+                            .and_then(|result| gate.hello(result.into())),
+                        Err(error) => Err(error),
+                    };
+                    let _ = this.update_in(c, |s, w, c| s.finish_lock(generation, result, w, c));
+                })
+                .detach();
+            }
+            #[cfg(target_os = "macos")]
+            {
+                let result = gate.hello(BiometricResult::Unavailable);
+                self.finish_lock(generation, result, w, cx);
+            }
         } else {
             let read = |field: &Entity<input::TextInput>| {
                 Zeroizing::new(field.read(cx).content.to_string())

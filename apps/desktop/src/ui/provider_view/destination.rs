@@ -32,6 +32,9 @@ impl Destination {
 pub fn outcome(code: Option<i32>) -> Result<(), &'static str> {
     match code {
         Some(0 | 1) => Ok(()),
+        #[cfg(target_os = "macos")]
+        Some(2) => Err("Private WebKit provider view is unavailable. Reopen Koma and try again."),
+        #[cfg(not(target_os = "macos"))]
         Some(2) => Err("Install or update Microsoft Edge WebView2 Runtime to open provider pages."),
         _ => Err("Cannot open the private provider window. Repair Koma and try again."),
     }

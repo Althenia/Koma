@@ -83,7 +83,7 @@ impl Bot {
         format!("{} · {}", self.protocol.name(), self.endpoint)
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     fn store(&self) -> Result<keyring::Entry> {
         let label = self.label();
         use std::fmt::Write;
@@ -91,15 +91,55 @@ impl Bot {
         for byte in label.bytes() {
             write!(&mut target, "{byte:02x}")?;
         }
-        keyring::Entry::new_with_target(&target, "Koma.ArchiveBot", self.protocol.name())
-            .map_err(|_| anyhow::anyhow!("Windows Credential Manager is unavailable."))
+        #[cfg(windows)]
+        {
+            keyring::Entry::new_with_target(&target, "Koma.ArchiveBot", self.protocol.name())
+                .map_err(|_| anyhow::anyhow!("Windows Credential Manager is unavailable."))
+        }
+        #[cfg(target_os = "macos")]
+        {
+            keyring::Entry::new("Koma.ArchiveBot", &target)
+                .map_err(|_| anyhow::anyhow!("macOS Keychain is unavailable."))
+        }
     }
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     pub fn forget(&self) -> Result<()> {
         match self.store()?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(_) => bail!("Could not remove this bot key from Windows Credential Manager."),
+            Err(_) => {
+                #[cfg(windows)]
+                bail!("Could not remove this bot key from Windows Credential Manager.");
+                #[cfg(target_os = "macos")]
+                bail!("Could not remove this bot key from macOS Keychain.");
+            }
         }
+    }
+    #[cfg(target_os = "macos")]
+    pub fn prompt(&self) -> Result<()> {
+        use std::process::{Command, Stdio};
+        use zeroize::Zeroizing;
+        let label = self.label();
+        let message = format!(
+            "{label}\nEnter your authorized API key. macOS Keychain saves it for this endpoint only. Do not enter a gallery password."
+        );
+        let script = "on run argv\n\
+            text returned of (display dialog (item 1 of argv) default answer \"\" with title \"Koma archive bot key\" with hidden answer)\n\
+            end run";
+        let output = Command::new("/usr/bin/osascript")
+            .args(["-e", script, "--", &message])
+            .stdin(Stdio::null())
+            .output()
+            .context("macOS could not open the bot key prompt.")?;
+        ensure!(output.status.success(), "Bot key entry canceled.");
+        let raw = Zeroizing::new(String::from_utf8(output.stdout).context("Invalid bot key.")?);
+        let value = Zeroizing::new(raw.trim_end_matches(['\r', '\n']).to_owned());
+        ensure!(
+            !value.is_empty() && value.bytes().all(|b| b.is_ascii_graphic()),
+            "Enter a bot key without spaces."
+        );
+        self.store()?
+            .set_password(&value)
+            .map_err(|_| anyhow::anyhow!("macOS could not save the bot key."))
     }
     #[cfg(windows)]
     pub fn prompt(&self) -> Result<()> {
@@ -157,16 +197,25 @@ impl Bot {
             .set_password(&value)
             .map_err(|_| anyhow::anyhow!("Windows could not save the bot key."))
     }
-    #[cfg(all(windows, not(test)))]
+    #[cfg(all(any(windows, target_os = "macos"), not(test)))]
     fn key(&self) -> Result<zeroize::Zeroizing<String>> {
         self.store()?
             .get_password()
             .map(zeroize::Zeroizing::new)
-            .map_err(|_| anyhow::anyhow!("Save the bot key in Windows Credential Manager first."))
+            .map_err(|_| {
+                #[cfg(windows)]
+                {
+                    anyhow::anyhow!("Save the bot key in Windows Credential Manager first.")
+                }
+                #[cfg(target_os = "macos")]
+                {
+                    anyhow::anyhow!("Save the bot key in macOS Keychain first.")
+                }
+            })
     }
-    #[cfg(all(not(windows), not(test)))]
+    #[cfg(all(not(any(windows, target_os = "macos")), not(test)))]
     fn key(&self) -> Result<String> {
-        bail!("Bot credentials require Windows Credential Manager.")
+        bail!("Bot credentials require Windows Credential Manager or macOS Keychain.")
     }
     #[cfg(test)]
     fn key(&self) -> Result<String> {

@@ -1,5 +1,6 @@
 use super::*;
 use koma_domain::maintenance::{FrameLimit, Journal, Level, Notice, Release};
+#[cfg(windows)]
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::{
     cell::Cell,
@@ -9,6 +10,7 @@ use ureq::{
     Agent,
     tls::{RootCerts, TlsConfig, TlsProvider},
 };
+#[cfg(windows)]
 use windows_sys::Win32::Graphics::Gdi::{
     DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW, GetMonitorInfoW,
     MONITOR_DEFAULTTONEAREST, MONITORINFOEXW, MonitorFromWindow,
@@ -30,7 +32,11 @@ fn latest() -> Result<Release, &'static str> {
         .https_only(true)
         .http_status_as_error(false)
         .proxy(None)
-        .user_agent("Koma-Windows")
+        .user_agent(if cfg!(target_os = "macos") {
+            "Koma-macOS"
+        } else {
+            "Koma-Windows"
+        })
         .timeout_global(Some(Duration::from_secs(15)))
         .tls_config(
             TlsConfig::builder()
@@ -59,6 +65,7 @@ fn latest() -> Result<Release, &'static str> {
     Release::compare(VERSION, &data).ok_or("GitHub returned an unrecognized release version.")
 }
 
+#[cfg(windows)]
 fn monitor_id(w: &Window) -> Option<usize> {
     let RawWindowHandle::Win32(handle) = HasWindowHandle::window_handle(w).ok()?.as_raw() else {
         return None;
@@ -67,6 +74,7 @@ fn monitor_id(w: &Window) -> Option<usize> {
     (!id.is_null()).then_some(id as usize)
 }
 
+#[cfg(windows)]
 fn refresh_rate(id: usize) -> Option<u32> {
     let mut monitor = MONITORINFOEXW::default();
     monitor.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
@@ -83,6 +91,32 @@ fn refresh_rate(id: usize) -> Option<u32> {
         }
     }
     (mode.dmDisplayFrequency > 1).then_some(mode.dmDisplayFrequency)
+}
+
+#[cfg(target_os = "macos")]
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGMainDisplayID() -> u32;
+    fn CGDisplayCopyDisplayMode(display: u32) -> *const core::ffi::c_void;
+    fn CGDisplayModeGetRefreshRate(mode: *const core::ffi::c_void) -> f64;
+    fn CGDisplayModeRelease(mode: *const core::ffi::c_void);
+}
+
+#[cfg(target_os = "macos")]
+fn monitor_id(_w: &Window) -> Option<usize> {
+    let id = unsafe { CGMainDisplayID() };
+    (id != 0).then_some(id as usize)
+}
+
+#[cfg(target_os = "macos")]
+fn refresh_rate(id: usize) -> Option<u32> {
+    let mode = unsafe { CGDisplayCopyDisplayMode(id as u32) };
+    if mode.is_null() {
+        return None;
+    }
+    let hz = unsafe { CGDisplayModeGetRefreshRate(mode) };
+    unsafe { CGDisplayModeRelease(mode) };
+    (hz > 1.0).then_some(hz.round() as u32)
 }
 
 enum LogAction {

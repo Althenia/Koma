@@ -703,6 +703,12 @@ impl Desk {
     pub(super) fn handle_key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         let key = e.keystroke.key.as_str();
         let mods = e.keystroke.modifiers;
+        let primary = mods.control || (cfg!(target_os = "macos") && mods.platform);
+        if cfg!(target_os = "macos") && mods.platform && key == "q" && !e.is_held {
+            self.close(w, cx);
+            cx.stop_propagation();
+            return;
+        }
         if self.lock.locked() {
             if key == "tab" {
                 if mods.shift {
@@ -723,7 +729,7 @@ impl Desk {
             cx.stop_propagation();
             return;
         }
-        if key == "k" && mods.control {
+        if key == "k" && primary {
             if self.palette {
                 self.close_palette(w, cx);
             } else {
@@ -746,21 +752,25 @@ impl Desk {
                 }
                 _ => return,
             }
-        } else if key == "l" && mods == Modifiers::control() && !e.is_held {
+        } else if key == "l"
+            && (mods == Modifiers::control()
+                || (cfg!(target_os = "macos") && mods == Modifiers::command()))
+            && !e.is_held
+        {
             self.paste_link(cx);
         } else if self.maintenance_key(e, cx) {
             return;
         } else if key == "left" && mods.alt && !e.is_held {
             self.go_back(w, cx);
         } else if key == "r"
-            && mods.control
+            && primary
             && mods.shift
             && self.tab == 7
             && self.active.is_none()
             && self.settings.section == settings::Section::Storage
         {
             self.reset_downloads(cx);
-        } else if key == "f" && mods.control && mods.shift {
+        } else if key == "f" && primary && mods.shift {
             self.quick_searches(w, cx);
         } else if key == "tab" {
             if mods.shift {
@@ -768,11 +778,11 @@ impl Desk {
             } else {
                 w.focus_next(cx)
             }
-        } else if mods.control && ("1"..="8").contains(&key) && key.len() == 1 {
+        } else if primary && ("1"..="8").contains(&key) && key.len() == 1 {
             self.go((key.as_bytes()[0] - b'1') as usize, w, cx);
-        } else if mods.control && key == "f" {
+        } else if primary && key == "f" {
             self.focus_search(w, cx);
-        } else if mods.control && key == "b" {
+        } else if primary && key == "b" {
             self.toggle_rail();
         } else if key == "f11" {
             w.toggle_fullscreen();

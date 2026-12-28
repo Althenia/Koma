@@ -60,7 +60,18 @@ impl Global for AppTheme {}
 const CLIPBOARD_BUSY: &str = "Couldn't copy to the clipboard. Try again.";
 
 fn copy_item(item: ClipboardItem, cx: &App) -> bool {
-    cx.active_window().is_some() && gpui_platform_windows::try_write_to_clipboard(item).is_ok()
+    #[cfg(windows)]
+    {
+        cx.active_window().is_some() && gpui_platform_windows::try_write_to_clipboard(item).is_ok()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if cx.active_window().is_none() {
+            return false;
+        }
+        cx.write_to_clipboard(item);
+        true
+    }
 }
 fn copy_text(text: &str, cx: &App) -> bool {
     !text.is_empty()
@@ -69,8 +80,7 @@ fn copy_text(text: &str, cx: &App) -> bool {
 }
 
 fn root() -> PathBuf {
-    PathBuf::from(std::env::var_os("LOCALAPPDATA").expect("Koma requires a Windows user profile"))
-        .join("Koma")
+    koma_desktop::profile::data_dir()
 }
 fn state() -> PathBuf {
     root().join("library.json")
@@ -140,6 +150,7 @@ struct Desk {
     layer_start: Instant,
     colors: Theme,
     chrome: Option<platform::Frame>,
+    #[cfg(windows)]
     window_icons: [Option<platform::WindowIcon>; 2],
     revealed: Option<String>,
     color_input: Entity<input::TextInput>,
@@ -217,6 +228,7 @@ impl Desk {
         let mut desk = Self {
             colors: platform::colors(&lib),
             chrome: None,
+            #[cfg(windows)]
             window_icons: [None, None],
             revealed: None,
             history_tabs: vec![],
@@ -683,6 +695,7 @@ impl Render for Desk {
     }
 }
 
+#[cfg(windows)]
 fn startup_error(text: &str) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MessageBoxW};
     let message: Vec<_> = text.encode_utf16().chain([0]).collect();
@@ -697,8 +710,25 @@ fn startup_error(text: &str) {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn startup_error(text: &str) {
+    eprintln!("{text}");
+    let _ = std::process::Command::new("/usr/bin/osascript")
+        .args([
+            "-e",
+            "on run argv\ndisplay alert \"Koma\" message (item 1 of argv) as critical\nend run",
+            "--",
+            text,
+        ])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+}
+
 pub fn run() {
-    let primary = match koma_desktop::instance::launch(&root(), std::env::args_os().skip(1)) {
+    let args = koma_desktop::instance::filter_platform_args(std::env::args_os().skip(1));
+    let primary = match koma_desktop::instance::launch(&root(), args) {
         Ok(Some(primary)) => primary,
         Ok(None) => return,
         Err(_) => {
@@ -747,7 +777,10 @@ pub fn run() {
         );
         cx.spawn(async move |c| {
             if window.await.is_err() {
+                #[cfg(windows)]
                 startup_error("Koma could not open a window. Start it in an interactive Windows desktop with Direct3D 11 available.");
+                #[cfg(target_os = "macos")]
+                startup_error("Koma could not open a window. Start it in an interactive macOS desktop session with Metal available.");
                 c.update(|cx|cx.quit());
             }
         }).detach();

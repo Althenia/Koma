@@ -193,14 +193,29 @@ pub enum SessionState {
 }
 impl SessionState {
     pub fn label(self) -> &'static str {
-        match self {
-            Self::SignedOut => "Signed out",
-            Self::Temporary => "Session only · until Koma closes",
-            Self::Remembered => "Remembered · Windows Credential Manager",
-            Self::ExpiredTemporary => "Expired · Session only",
-            Self::ExpiredRemembered => "Expired · Windows Credential Manager",
-            Self::Invalid => "Invalid session · sign in again",
-            Self::Unavailable => "Cannot read Windows credentials",
+        #[cfg(target_os = "macos")]
+        {
+            match self {
+                Self::SignedOut => "Signed out",
+                Self::Temporary => "Session only · until Koma closes",
+                Self::Remembered => "Remembered · macOS Keychain",
+                Self::ExpiredTemporary => "Expired · Session only",
+                Self::ExpiredRemembered => "Expired · macOS Keychain",
+                Self::Invalid => "Invalid session · sign in again",
+                Self::Unavailable => "Cannot read macOS Keychain",
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            match self {
+                Self::SignedOut => "Signed out",
+                Self::Temporary => "Session only · until Koma closes",
+                Self::Remembered => "Remembered · Windows Credential Manager",
+                Self::ExpiredTemporary => "Expired · Session only",
+                Self::ExpiredRemembered => "Expired · Windows Credential Manager",
+                Self::Invalid => "Invalid session · sign in again",
+                Self::Unavailable => "Cannot read Windows credentials",
+            }
         }
     }
     pub fn valid(self) -> bool {
@@ -416,6 +431,9 @@ pub fn sign_in(site: Site, remember: bool, dark: bool, cancel: &AtomicBool) -> R
     match code {
         0 if !bytes.is_empty() => (),
         0 | 1 => bail!("Sign-in canceled"),
+        #[cfg(target_os = "macos")]
+        2 => bail!("Private WebKit sign-in is unavailable. Reopen Koma and try again."),
+        #[cfg(not(target_os = "macos"))]
         2 => bail!("Install or update Microsoft Edge WebView2 Runtime, then try again."),
         3 => bail!("Sign-in timed out. Try again."),
         _ => bail!("Sign-in failed. Reopen the private window and try again."),
@@ -460,29 +478,52 @@ pub fn forget(site: Site) -> Result<()> {
     Ok(())
 }
 
-#[cfg(all(not(test), not(windows)))]
+#[cfg(all(not(test), not(any(windows, target_os = "macos"))))]
 mod desktop {
     use super::*;
     pub(super) fn read(_: Site) -> Result<Option<Vec<u8>>> {
         Ok(None)
     }
     pub(super) fn write(_: Site, _: Option<&[u8]>) -> Result<()> {
-        bail!("Accounts require Windows")
+        bail!("Accounts require Windows or macOS")
     }
     pub(super) fn prompt(_: Site, _: bool, _: bool, _: &AtomicBool) -> Result<(i32, Vec<u8>)> {
-        bail!("Sign-in requires Windows")
+        bail!("Sign-in requires Windows or macOS")
     }
 }
 
-#[cfg(all(not(test), windows))]
+#[cfg(all(not(test), any(windows, target_os = "macos")))]
 mod desktop {
     use super::*;
     use std::io::Read;
+    use std::path::PathBuf;
     use std::process::{Command, Stdio};
     use std::time::Instant;
 
+    #[cfg(windows)]
     const VAULT: &str = "Cannot access Windows Credential Manager";
+    #[cfg(target_os = "macos")]
+    const VAULT: &str = "Cannot access macOS Keychain";
+    #[cfg(windows)]
     const HELPER: &str = "Cannot open the sign-in window. Repair Koma and check WebView2 Runtime.";
+    #[cfg(target_os = "macos")]
+    const HELPER: &str = "Cannot open the sign-in window. Reinstall Koma and try again.";
+
+    fn helper_path() -> Result<PathBuf> {
+        let exe = std::env::current_exe().map_err(|_| anyhow!(HELPER))?;
+        #[cfg(windows)]
+        {
+            Ok(exe.with_file_name("login").join("SignIn.exe"))
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let bundled = exe.with_file_name("KomaSignIn");
+            if bundled.is_file() {
+                return Ok(bundled);
+            }
+            Ok(exe.with_file_name("login").join("SignIn"))
+        }
+    }
 
     fn store(site: Site) -> Result<keyring::Entry> {
         keyring::Entry::new("Koma", site.host()).map_err(|_| anyhow!(VAULT))
@@ -497,13 +538,25 @@ mod desktop {
     pub(super) fn write(site: Site, value: Option<&[u8]>) -> Result<()> {
         let store = store(site)?;
         if let Some(bytes) = value {
-            return store
-                .set_secret(bytes)
-                .map_err(|_| anyhow!("Could not save the session in Windows Credential Manager"));
+            return store.set_secret(bytes).map_err(|_| {
+                #[cfg(windows)]
+                {
+                    anyhow!("Could not save the session in Windows Credential Manager")
+                }
+                #[cfg(target_os = "macos")]
+                {
+                    anyhow!("Could not save the session in macOS Keychain")
+                }
+            });
         }
         match store.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(_) => bail!("Could not remove the session from Windows Credential Manager"),
+            Err(_) => {
+                #[cfg(windows)]
+                bail!("Could not remove the session from Windows Credential Manager");
+                #[cfg(target_os = "macos")]
+                bail!("Could not remove the session from macOS Keychain");
+            }
         }
     }
     pub(super) fn prompt(
@@ -512,10 +565,7 @@ mod desktop {
         dark: bool,
         cancel: &AtomicBool,
     ) -> Result<(i32, Vec<u8>)> {
-        let exe = std::env::current_exe()
-            .map_err(|_| anyhow!(HELPER))?
-            .with_file_name("login")
-            .join("SignIn.exe");
+        let exe = helper_path()?;
         let mut child = Command::new(exe)
             .arg(if site == Site::Nh { "nhentai" } else { "forum" })
             .arg(if remember { "remember" } else { "once" })

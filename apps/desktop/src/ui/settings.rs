@@ -98,7 +98,7 @@ macro_rules! preferences {
         enum Preference {$($key,)* Windows}
         impl Preference {
             fn value(self,lib:&Library)->bool {match self {$(Self::$key=>lib.$($field).+,)*Self::Windows=>!lib.manual_theme}}
-            fn label(self)->&'static str {match self {$(Self::$key=>$label,)*Self::Windows=>"Follow Windows"}}
+            fn label(self)->&'static str {match self {$(Self::$key=>$label,)*Self::Windows=>if cfg!(target_os = "macos") { "Follow macOS" } else { "Follow Windows" }}}
             fn toggle(self,lib:&mut Library){
                 if matches!(self,Self::Dark){lib.manual_theme=true;}
                 match self {$(Self::$key=>lib.$($field).+ = !lib.$($field).+,)*Self::Windows=>lib.manual_theme=!lib.manual_theme}
@@ -249,7 +249,7 @@ impl Desk {
             && family(source) == family(site)
         {
             group=group.child(meta(match action {
-                Action::Status=>"Checking Windows Credential Manager…",Action::Check=>"Checking source access…",Action::SignOut=>"Signing out…",_=>"Finish in the private window or close it to cancel. Sign-in ends after 10 minutes.",
+                Action::Status=>if cfg!(target_os = "macos") { "Checking macOS Keychain…" } else { "Checking Windows Credential Manager…" },Action::Check=>"Checking source access…",Action::SignOut=>"Signing out…",_=>"Finish in the private window or close it to cancel. Sign-in ends after 10 minutes.",
             },t).text_color(rgb(t.attention)));
             if matches!(action, Action::Once | Action::Remember) {
                 if a.cancel.load(Ordering::Acquire) {
@@ -363,7 +363,11 @@ impl Desk {
                 },
             ));
         }
-        column().gap(px(24.)).child(meta("Provider pages open in an isolated WebView2 window. Session-only access ends when Koma closes. Remembered sessions use Windows Credential Manager.",self.theme())).child(self.account_group(Site::Eh,cx)).child(self.account_group(Site::Nh,cx)).child(column().gap_2().child(title("Open forum gallery links")).child(routes).child(meta("Applies to clipboard and command-line links from those two sites only. Search and saved books keep their original source. Koma never switches sites after an access error.",self.theme()))).when(self.settings.pending.is_none(),|d|d.child(self.usage_settings(cx))).into_any_element()
+        column().gap(px(24.)).child(meta(if cfg!(target_os = "macos") {
+            "Provider pages open in an isolated WebKit window. Session-only access ends when Koma closes. Remembered sessions use macOS Keychain."
+        } else {
+            "Provider pages open in an isolated WebView2 window. Session-only access ends when Koma closes. Remembered sessions use Windows Credential Manager."
+        },self.theme())).child(self.account_group(Site::Eh,cx)).child(self.account_group(Site::Nh,cx)).child(column().gap_2().child(title("Open forum gallery links")).child(routes).child(meta("Applies to clipboard and command-line links from those two sites only. Search and saved books keep their original source. Koma never switches sites after an access error.",self.theme()))).when(self.settings.pending.is_none(),|d|d.child(self.usage_settings(cx))).into_any_element()
     }
     fn preference(&self, cx: &Context<Self>, setting: Preference) -> AnyElement {
         let active = setting.value(&self.lib);
@@ -611,8 +615,14 @@ impl Desk {
                         Quiet,
                         "Open data folder",
                         |s, _, c| {
-                            if std::fs::create_dir_all(root()).is_ok() {
-                                c.reveal_path(&super::state())
+                            let dir = root();
+                            if std::fs::create_dir_all(&dir).is_ok() {
+                                let target = super::state();
+                                if target.exists() {
+                                    c.reveal_path(&target);
+                                } else {
+                                    c.reveal_path(&dir);
+                                }
                             } else {
                                 s.status = "Cannot open the data folder.".into();
                             }
@@ -642,9 +652,27 @@ impl Desk {
             self.viewport.1,
             if self.motion { "on" } else { "off" }
         );
-        column().gap_3().child(mark(self.lib.dark,152.,false)).child(heading(format!("Version {}",env!("CARGO_PKG_VERSION")),18.)).child(meta(format!("Windows x64  ·  {}  ·  {}",env!("KOMA_GIT_SHA"),env!("KOMA_TARGET")),t)).child(meta(format!("Data folder · {}",root().display()),t)).child(title("Reading shortcuts")).child(meta("Ctrl+K  Commands     Ctrl+F  Search     Ctrl+B  Navigation     F11  Full screen",t)).child(meta("← →  Turn pages     Home / End  First / last     S  Spread     R  Direction     F  Fit     Esc  Back",t))
+        let platform_label = if cfg!(target_os = "macos") {
+            if cfg!(target_arch = "aarch64") {
+                "macOS ARM64"
+            } else {
+                "macOS"
+            }
+        } else {
+            "Windows x64"
+        };
+        column().gap_3().child(mark(self.lib.dark,152.,false)).child(heading(format!("Version {}",env!("CARGO_PKG_VERSION")),18.)).child(meta(format!("{platform_label}  ·  {}  ·  {}",env!("KOMA_GIT_SHA"),env!("KOMA_TARGET")),t)).child(meta(format!("Data folder · {}",root().display()),t)).child(title("Reading shortcuts")).child(meta("Ctrl+K  Commands     Ctrl+F  Search     Ctrl+B  Navigation     F11  Full screen",t)).child(meta("← →  Turn pages     Home / End  First / last     S  Spread     R  Direction     F  Fit     Esc  Back",t))
             .child(title("Credits")).child(meta("Koma by Althenia. Native interface built with GPUI. Geist and Geist Pixel by Vercel. See the included license notices for credits and terms.",t)).child(row().flex_wrap().child(self.button(cx,"copy-version",Secondary,"Copy diagnostics",move|s,_,c|{s.status=if copy_text(&summary,c){"Copied version, counts and window settings only."}else{CLIPBOARD_BUSY}.into();})).child(self.button(cx,"credits",Quiet,"Licenses",|s,_,c|{
-                if let Some(path)=std::env::current_exe().ok().and_then(|p|p.parent().map(|d|d.join("docs").join("LICENSES.md"))).filter(|p|p.is_file()){c.open_with_system(&path);}else{s.status="License notices are in docs in the Koma package.".into();}
+                let found = std::env::current_exe().ok().and_then(|p| {
+                    let dir = p.parent()?;
+                    let direct = dir.join("docs").join("LICENSES.md");
+                    if direct.is_file() {
+                        return Some(direct);
+                    }
+                    let bundled = dir.parent()?.join("Resources").join("docs").join("LICENSES.md");
+                    bundled.is_file().then_some(bundled)
+                });
+                if let Some(path) = found { c.open_with_system(&path); } else { s.status="License notices are in docs in the Koma package.".into(); }
             }))).into_any_element()
     }
     pub(super) fn render_settings(&mut self, cx: &mut Context<Self>) -> AnyElement {

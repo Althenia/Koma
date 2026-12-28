@@ -1,6 +1,6 @@
 pub mod caption;
 pub mod catalog;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub mod instance;
 pub mod locale;
 pub mod profile;

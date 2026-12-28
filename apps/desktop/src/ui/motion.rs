@@ -1,10 +1,12 @@
 use super::*;
 use koma_desktop::theme::{COVER_MS, ENTER_MS, EXIT_MS};
 use std::time::{Duration, Instant};
+#[cfg(windows)]
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
 };
 
+#[cfg(windows)]
 pub(super) fn enabled() -> bool {
     let mut active = 0i32;
     unsafe {
@@ -16,6 +18,19 @@ pub(super) fn enabled() -> bool {
         ) != 0
             && active != 0
     }
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn enabled() -> bool {
+    let reduced = std::process::Command::new("/usr/bin/defaults")
+        .args(["read", "com.apple.universalaccess", "reduceMotion"])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .is_some_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "1");
+    !reduced
 }
 
 pub(super) struct Lift {

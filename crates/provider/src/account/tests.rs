@@ -151,6 +151,9 @@ fn shared_account_replacement_and_independent_session_lifetimes() -> Result<()> 
     check(Site::Eh)?;
     for (code, outcome) in [
         (1, "canceled"),
+        #[cfg(target_os = "macos")]
+        (2, "WebKit"),
+        #[cfg(not(target_os = "macos"))]
         (2, "WebView2"),
         (3, "timed out"),
         (0, "invalid"),

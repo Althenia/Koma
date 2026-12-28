@@ -1,5 +1,7 @@
 use super::*;
+#[cfg(windows)]
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+#[cfg(windows)]
 use windows_sys::Win32::{
     Foundation::HWND,
     Graphics::Dwm::*,
@@ -14,6 +16,7 @@ use windows_sys::Win32::{
     },
 };
 
+#[cfg(windows)]
 fn hwnd(w: &Window) -> Option<HWND> {
     match HasWindowHandle::window_handle(w).ok()?.as_raw() {
         RawWindowHandle::Win32(h) => Some(h.hwnd.get() as HWND),
@@ -21,6 +24,7 @@ fn hwnd(w: &Window) -> Option<HWND> {
     }
 }
 
+#[cfg(windows)]
 pub(super) fn discard_changes(w: &Window) -> bool {
     let warning: Vec<_> =
         "Koma could not save your library. Close anyway and lose unsaved changes?\0"
@@ -35,6 +39,18 @@ pub(super) fn discard_changes(w: &Window) -> bool {
             MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
         ) == IDYES
     }
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn discard_changes(_w: &Window) -> bool {
+    let script = "display dialog \"Koma could not save your library. Close anyway and lose unsaved changes?\" with title \"Koma\" buttons {\"Cancel\", \"Close anyway\"} default button \"Cancel\" cancel button \"Cancel\" with icon caution";
+    std::process::Command::new("/usr/bin/osascript")
+        .args(["-e", script])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
 }
 
 pub(super) fn dark(mode: WindowAppearance) -> bool {
@@ -112,15 +128,18 @@ pub(super) fn remember(lib: &mut Library, w: &Window, cx: &App) {
     }
 }
 
+#[cfg(windows)]
 fn native_color(rgb: u32) -> u32 {
     rgb.swap_bytes() >> 8
 }
 
+#[cfg(windows)]
 pub(super) struct WindowIcon {
     handle: HICON,
     dpi: u32,
 }
 
+#[cfg(windows)]
 impl Drop for WindowIcon {
     fn drop(&mut self) {
         unsafe { DestroyIcon(self.handle) };
@@ -136,6 +155,7 @@ pub(super) struct Frame {
 }
 
 impl Desk {
+    #[cfg(windows)]
     fn set_window_icons(&mut self, window: HWND, dpi: u32) {
         let module = unsafe { GetModuleHandleW(std::ptr::null()) };
         if module.is_null() {
@@ -165,6 +185,7 @@ impl Desk {
             }
         }
     }
+
     pub(super) fn frame_style(&mut self, w: &Window) {
         let frame = Frame {
             dpi: (96. * w.scale_factor()).round() as u32,
@@ -175,43 +196,47 @@ impl Desk {
         if self.chrome == Some(frame) {
             return;
         }
-        let Some(window) = hwnd(w) else {
-            return;
-        };
-        if self.chrome.is_none_or(|old| old.dpi != frame.dpi) {
-            self.set_window_icons(window, frame.dpi);
-        }
-        let t = self.theme();
-        let stage = if frame.reader { t.reader } else { t.stage };
-        let text = if frame.reader {
-            Theme::for_mode(true).ink
-        } else {
-            t.ink
-        };
-        for (name, value) in [
-            (
-                DWMWA_USE_IMMERSIVE_DARK_MODE,
-                u32::from(frame.dark || frame.reader),
-            ),
-            (DWMWA_CAPTION_COLOR, native_color(stage)),
-            (DWMWA_TEXT_COLOR, native_color(text)),
-            (DWMWA_BORDER_COLOR, native_color(stage)),
-            (DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND as u32),
-            (DWMWA_DISALLOW_PEEK, u32::from(frame.hidden)),
-            (DWMWA_EXCLUDED_FROM_PEEK, u32::from(frame.hidden)),
-            (DWMWA_FORCE_ICONIC_REPRESENTATION, u32::from(frame.hidden)),
-        ] {
-            unsafe {
-                DwmSetWindowAttribute(
-                    window,
-                    name as u32,
-                    (&value as *const u32).cast(),
-                    size_of::<u32>() as u32,
-                );
+        #[cfg(windows)]
+        {
+            let Some(window) = hwnd(w) else {
+                return;
+            };
+            if self.chrome.is_none_or(|old| old.dpi != frame.dpi) {
+                self.set_window_icons(window, frame.dpi);
+            }
+            let t = self.theme();
+            let stage = if frame.reader { t.reader } else { t.stage };
+            let text = if frame.reader {
+                Theme::for_mode(true).ink
+            } else {
+                t.ink
+            };
+            for (name, value) in [
+                (
+                    DWMWA_USE_IMMERSIVE_DARK_MODE,
+                    u32::from(frame.dark || frame.reader),
+                ),
+                (DWMWA_CAPTION_COLOR, native_color(stage)),
+                (DWMWA_TEXT_COLOR, native_color(text)),
+                (DWMWA_BORDER_COLOR, native_color(stage)),
+                (DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND as u32),
+                (DWMWA_DISALLOW_PEEK, u32::from(frame.hidden)),
+                (DWMWA_EXCLUDED_FROM_PEEK, u32::from(frame.hidden)),
+                (DWMWA_FORCE_ICONIC_REPRESENTATION, u32::from(frame.hidden)),
+            ] {
+                unsafe {
+                    DwmSetWindowAttribute(
+                        window,
+                        name as u32,
+                        (&value as *const u32).cast(),
+                        size_of::<u32>() as u32,
+                    );
+                }
             }
         }
         self.chrome = Some(frame);
     }
+
     pub(super) fn follow_appearance(&mut self, w: &Window, cx: &mut App) {
         if !self.lib.manual_theme {
             self.lib.dark = dark(w.appearance());
@@ -220,6 +245,8 @@ impl Desk {
         self.apply_preferences(cx);
         self.frame_style(w);
     }
+
+    #[cfg(windows)]
     pub(super) fn guard_session(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let Some(window) = hwnd(w) else {
             return;
@@ -229,7 +256,7 @@ impl Desk {
         unsafe {
             if SetWindowSubclass(window, Some(power_event), 1, data as usize) == 0 {
                 drop(Box::from_raw(data));
-                self.status="Windows session notifications are unavailable. Locking still applies when Koma loses focus.".into();
+                self.status = "Windows session notifications are unavailable. Locking still applies when Koma loses focus.".into();
                 return;
             }
             WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION);
@@ -252,8 +279,12 @@ impl Desk {
         })
         .detach();
     }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn guard_session(&mut self, _w: &mut Window, _cx: &mut Context<Self>) {}
 }
 
+#[cfg(windows)]
 unsafe extern "system" fn power_event(
     window: HWND,
     message: u32,

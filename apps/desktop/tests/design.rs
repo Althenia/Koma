@@ -120,14 +120,20 @@ fn accent_choice_keeps_controls_and_status_readable_in_each_theme() {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 #[test]
 fn embedded_reading_faces_shape_headings_digits_and_body_without_system_installs()
 -> anyhow::Result<()> {
-    use gpui::{FontRun, FontWeight, Platform, font, px};
+    use gpui::{FontRun, FontWeight, PlatformTextSystem, font, px};
     use koma_desktop::theme::{BODY, PIXEL, bundled_fonts, reading_font};
-    let platform = gpui_platform_windows::WindowsPlatform::new(false)?;
-    let text = platform.text_system();
+    #[cfg(windows)]
+    let text = {
+        use gpui::Platform;
+        gpui_platform_windows::WindowsPlatform::new(false)?.text_system()
+    };
+    #[cfg(target_os = "macos")]
+    let text: std::sync::Arc<dyn PlatformTextSystem> =
+        std::sync::Arc::new(gpui_platform_apple::AppleTextSystem::new());
     text.add_fonts(bundled_fonts())?;
     let names = text.all_font_names();
     for family in [BODY, PIXEL] {
