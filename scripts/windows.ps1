@@ -3,13 +3,14 @@ $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
 $target = 'x86_64-pc-windows-msvc'
 function Invoke-Cargo {
-    & cargo @args
-    if ($LASTEXITCODE -ne 0) { throw "cargo $args failed" }
+    param([string[]]$CargoArgs)
+    & cargo @CargoArgs
+    if ($LASTEXITCODE -ne 0) { throw "cargo $CargoArgs failed" }
 }
-Invoke-Cargo fmt --all -- --check
-Invoke-Cargo clippy --workspace --all-targets --target $target --locked -- -D warnings
-Invoke-Cargo test --workspace --target $target --locked
-Invoke-Cargo build --release --target $target --locked -p koma-desktop
+Invoke-Cargo @('fmt', '--all', '--', '--check')
+Invoke-Cargo @('clippy', '--workspace', '--all-targets', '--target', $target, '--locked', '--', '-D', 'warnings')
+Invoke-Cargo @('test', '--workspace', '--target', $target, '--locked')
+Invoke-Cargo @('build', '--release', '--target', $target, '--locked', '-p', 'koma-desktop')
 $dir = Join-Path (Get-Location) "target/$target/release"
 $login = Join-Path $dir 'login'
 New-Item $login -ItemType Directory -Force | Out-Null
