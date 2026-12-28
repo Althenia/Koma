@@ -36,42 +36,22 @@ function Invoke-Cargo {
     if ($LASTEXITCODE -ne 0) { throw "cargo $CargoArgs failed" }
 }
 
-function Find-SignTool {
-    $cmd = Get-Command signtool.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
-    if ($cmd) { return $cmd }
-    $kitsRoot = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
-    if (Test-Path $kitsRoot) {
-        $found = Get-ChildItem $kitsRoot -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue |
-            Where-Object { $_.FullName -match '\\x64\\' } |
-            Sort-Object FullName -Descending |
-            Select-Object -First 1 -ExpandProperty FullName
-        if ($found) { return $found }
-    }
-    return $null
-}
-
-$script:SignToolPath = $null
-$script:SignPassPlain = $null
+$script:SignCert = $null
 
 function Sign-Binary {
     param([string]$Path)
-    if (-not $script:SignToolPath) {
-        $script:SignToolPath = Find-SignTool
-        if (-not $script:SignToolPath) { throw 'signtool.exe not found in PATH or Windows Kits' }
-    }
-    & $script:SignToolPath sign /fd SHA256 /f $SignPfx /p $script:SignPassPlain /tr 'http://timestamp.digicert.com' /td SHA256 $Path
-    if ($LASTEXITCODE -ne 0) {
-        & $script:SignToolPath sign /fd SHA256 /f $SignPfx /p $script:SignPassPlain $Path
-        if ($LASTEXITCODE -ne 0) { throw "signtool failed for $Path (exit $LASTEXITCODE)" }
+    $sig = Set-AuthenticodeSignature -FilePath $Path -Certificate $script:SignCert -HashAlgorithm SHA256 -TimestampServer 'http://timestamp.digicert.com'
+    if ($sig.Status -eq 'HashMismatch' -or -not $sig.SignerCertificate) {
+        $sig = Set-AuthenticodeSignature -FilePath $Path -Certificate $script:SignCert -HashAlgorithm SHA256
     }
     $check = Get-AuthenticodeSignature -FilePath $Path
     if (-not $check.SignerCertificate) {
-        throw "Authenticode signing failed for $Path"
+        throw "Authenticode signing failed for $Path (Status=$($check.Status): $($check.StatusMessage))"
     }
     if ($ExpectedThumbprint -and $check.SignerCertificate.Thumbprint -ne $ExpectedThumbprint) {
         throw "Unexpected signer thumbprint $($check.SignerCertificate.Thumbprint) on $Path"
     }
-    Write-Host "Signed $Path => Status=$($check.Status) Thumbprint=$($check.SignerCertificate.Thumbprint)"
+    Write-Host "Signed $Path => Status=$($check.Status) Thumbprint=$($check.SignerCertificate.Thumbprint) Timestamp=$($check.TimeStamperCertificate.Subject)"
 }
 
 Invoke-Cargo @('fmt', '--all', '--', '--check')
@@ -106,7 +86,15 @@ if ($SignPfx) {
     if (-not $SignPasswordFile -or -not (Test-Path $SignPasswordFile)) {
         throw 'SignPasswordFile is required when SignPfx is provided'
     }
-    $script:SignPassPlain = (Get-Content $SignPasswordFile -Raw).Trim()
+    $pass = (Get-Content $SignPasswordFile -Raw).Trim()
+    $secPass = ConvertTo-SecureString $pass -AsPlainText -Force
+    $script:SignCert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2
+    try {
+        $flags = [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::MachineKeySet -bor [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::PersistKeySet
+        $script:SignCert.Import($SignPfx, $secPass, $flags)
+    } catch {
+        $script:SignCert.Import($SignPfx, $secPass, [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::DefaultKeySet)
+    }
     $doSign = $true
     Sign-Binary -Path (Join-Path $dir 'koma-desktop.exe')
     Sign-Binary -Path (Join-Path $login 'SignIn.exe')
