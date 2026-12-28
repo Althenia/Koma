@@ -1,0 +1,25 @@
+Account,Lifetime,Theme,DPI,Client pixels,Action,Exit code,Output bytes,PNG SHA-256
+forum,once,dark,96,922×746,close,2,0,24aacbbc4ceb58c1d494589492cd122c9d39a74c3feeae0c6be0c7ab7ccefea1
+forum,once,light,96,922×746,stdin,1,0,a0a333d651ee8f434430d90a98ac914c69b61c5013e60aefcc43203a3ec031f3
+forum,remember,dark,96,922×746,stdin,1,0,4bbfb32831abf3e0ec4c17ddfdc56fe2689e39b345e5ce57bef47b0a6aab78af
+forum,remember,light,96,922×746,close,2,0,fe55a558c3bf45e8d3a7908f2b62f1b28da3447821ea71cff00ee2ca2b74b1d7
+nhentai,once,dark,96,922×746,stdin,1,0,24aacbbc4ceb58c1d494589492cd122c9d39a74c3feeae0c6be0c7ab7ccefea1
+nhentai,once,light,96,922×746,close,2,0,a0a333d651ee8f434430d90a98ac914c69b61c5013e60aefcc43203a3ec031f3
+nhentai,remember,dark,96,922×746,close,2,0,4bbfb32831abf3e0ec4c17ddfdc56fe2689e39b345e5ce57bef47b0a6aab78af
+nhentai,remember,light,96,922×746,stdin,1,0,fe55a558c3bf45e8d3a7908f2b62f1b28da3447821ea71cff00ee2ca2b74b1d7
+forum,once,dark,96,640×360,close,2,0,aded67050054b26429eacef9e022d5bec68b591b0ff4424205fef1aae966abac
+forum,remember,light,96,640×360,stdin,1,0,63f7e405e09cf4ad829528f9bdeb12397f313da5f3918e32916af2cf3cd8d59b
+nhentai,once,light,96,640×360,stdin,1,0,881c53ffb070a5907a304493650352ca9e5463b0ff8934eb17c79f725e1979c9
+nhentai,remember,dark,96,640×360,close,2,0,03c8ed2e0252bc8c00ac7feac5612d478f3805d69df34f659bbcb44f5f706e0a
+forum,once,dark,120,800×450,close,2,0,7aead9f10debf6c5b42f53cb871899bdeb80a6e49979d6095d1e01f412e1fb77
+forum,remember,light,120,800×450,stdin,1,0,7c7e2c7c27e75cecb4b339b722fd2bdff8a2c2f96d1c2f8b9da4ed01455bfab7
+nhentai,once,light,120,800×450,stdin,1,0,5868c8a5c1a7736d7410f46964258093af39d19ffd9c68d25b15eac11cf99a8b
+nhentai,remember,dark,120,800×450,close,2,0,e871b04049e98e4713368ed6f5d03acc37c3384250486756f5d8eb98a14dcdc2
+forum,once,dark,144,960×540,close,2,0,7651a45e9fa5b32916dca10007da3e2d521032ebaae4a76d3615c3a8ca0628da
+forum,remember,light,144,960×540,stdin,1,0,ab734f8faeb76ddc2089626c71acf2add541de78531ffbb096be5e6ff49573c2
+nhentai,once,light,144,960×540,stdin,1,0,9b0072217216a4df9bd1e26d6a82a0773acacf72dae1c248312ad9f222a64fc1
+nhentai,remember,dark,144,960×540,close,2,0,ad48665e699bbb03f99ea56bfa9b667adc84ba6723727b92c07b8b047623fb59
+forum,once,dark,192,1280×720,close,2,0,0d835537e8c2cd838aa428bd86d5261a51ce90ecf02daff37d1d50fc4b4e811f
+forum,remember,light,192,1280×720,stdin,1,0,e0a6d5a010e154e82e9e7b2eeb8fdb6108f48a48352b9fb4edb625f144f41c10
+nhentai,once,light,192,1280×720,stdin,1,0,4fc9e5109891b7faa2423349968c4e5984400c563c1731920ac1d75e2170ce18
+nhentai,remember,dark,192,1280×720,close,2,0,885959858ccd6dcb3fa716b9a06a6c0f2d91a54663a9e8a36bfd9320c8eaa1e5

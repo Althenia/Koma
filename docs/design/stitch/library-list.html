@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+
+<html lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Koma — Library</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          colors: {
+            "primary": "#006948",
+            "background-light": "#f5f8f7",
+            "background-dark": "#0f231d",
+          },
+          fontFamily: {
+            "display": ["Public Sans"]
+          },
+          borderRadius: {"DEFAULT": "0.125rem", "lg": "0.25rem", "xl": "0.5rem", "full": "0.75rem"},
+        },
+      },
+    }
+  </script>
+<link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700&amp;family=Space+Mono:wght@400;700&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<style>
+    :root {
+      --studio-stage: #f8f9ff;
+      --studio-rail: #eff4ff;
+      --studio-tools: #e5eeff;
+      --studio-text: #0b1c30;
+      --studio-secondary: #48586e;
+      --studio-selected: #d6e5fb;
+      --studio-focus: #2a67b3;
+    }
+
+    body {
+      background-color: var(--studio-stage);
+      color: var(--studio-text);
+      font-family: "Public Sans", sans-serif;
+    }
+
+    .bg-studio-stage { background-color: var(--studio-stage); }
+    .bg-studio-rail { background-color: var(--studio-rail); }
+    .bg-studio-tools { background-color: var(--studio-tools); }
+    .bg-studio-selected { background-color: var(--studio-selected); }
+    .text-studio-primary { color: var(--studio-text); }
+    .text-studio-secondary { color: var(--studio-secondary); }
+    .border-studio-tools { border-color: var(--studio-tools); }
+
+    .font-pixel-square {
+      font-family: "Space Mono", monospace;
+      letter-spacing: -0.03em;
+    }
+
+    .material-symbols-outlined {
+      font-variation-settings: 'FILL' 0, 'wght' 350, 'GRAD' 0, 'opsz' 24;
+    }
+
+    .studio-row:hover {
+      background-color: var(--studio-rail);
+    }
+
+    .studio-row-selected {
+      background-color: var(--studio-selected);
+    }
+
+    .studio-row-selected:hover {
+      background-color: var(--studio-selected);
+    }
+  </style>
+</head>
+<body class="font-display antialiased overflow-hidden select-none">
+<div class="flex h-screen w-screen bg-studio-stage text-studio-primary">
+<!-- Left Navigation Rail (192px / w-48) -->
+<aside class="bg-studio-rail flex flex-col justify-between h-screen w-48 px-4 py-6 shrink-0">
+<div class="flex flex-col gap-6">
+<!-- Brand Header -->
+<div class="flex items-center gap-3 px-2">
+<div aria-label="Koma K mark" class="w-8 h-8 bg-studio-selected flex items-center justify-center shrink-0">
+<svg aria-label="Koma K mark" fill="none" height="20" role="img" viewbox="0 0 24 24" width="20" xmlns="http://www.w3.org/2000/svg">
+<rect fill="#0b1c30" height="18" width="5" x="3" y="3"></rect>
+<polygon fill="#0b1c30" points="10,12 19,3 21,5 13,12 21,19 19,21"></polygon>
+</svg>
+</div>
+<div class="flex flex-col leading-tight">
+<span class="text-base font-bold tracking-tight text-studio-primary">Koma</span>
+<span class="text-xs text-studio-secondary">Reading Room</span>
+</div>
+</div>
+<!-- Primary Navigation -->
+<nav aria-label="Primary Navigation" class="flex flex-col gap-1">
+<a class="flex items-center gap-3 px-2 py-2 text-sm text-studio-secondary hover:text-studio-primary transition-colors duration-150" href="#">
+<span class="material-symbols-outlined text-[20px]">home</span>
+<span>Home</span>
+</a>
+<a class="flex items-center gap-3 px-2 py-2 text-sm text-studio-secondary hover:text-studio-primary transition-colors duration-150" href="#">
+<span class="material-symbols-outlined text-[20px]">explore</span>
+<span>Discover</span>
+</a>
+<a aria-current="page" class="flex items-center gap-3 px-2 py-2 text-sm text-primary font-bold bg-studio-selected transition-colors duration-150" href="#">
+<span class="material-symbols-outlined text-[20px]" style="font-variation-settings: 'FILL' 1, 'wght' 400;">local_library</span>
+<span>Library</span>
+</a>
+<a class="flex items-center gap-3 px-2 py-2 text-sm text-studio-secondary hover:text-studio-primary transition-colors duration-150" href="#">
+<span class="material-symbols-outlined text-[20px]">download</span>
+<span>Downloads</span>
+</a>
+<a class="flex items-center gap-3 px-2 py-2 text-sm text-studio-secondary hover:text-studio-primary transition-colors duration-150" href="#">
+<span class="material-symbols-outlined text-[20px]">history</span>
+<span>History</span>
+</a>
+<a class="flex items-center gap-3 px-2 py-2 text-sm text-studio-secondary hover:text-studio-primary transition-colors duration-150" href="#">
+<span class="material-symbols-outlined text-[20px]">favorite</span>
+<span>Favorites</span>
+</a>
+<a class="flex items-center gap-3 px-2 py-2 text-sm text-studio-secondary hover:text-studio-primary transition-colors duration-150" href="#">
+<span class="material-symbols-outlined text-[20px]">bookmark</span>
+<span>Read later</span>
+</a>
+</nav>
+</div>
+<!-- Rail Footer -->
+<div class="flex flex-col gap-2">
+<button class="flex items-center justify-between px-2 py-2 text-xs text-studio-secondary bg-studio-tools hover:text-studio-primary transition-colors duration-150 w-full text-left" type="button">
+<span>Commands</span>
+<span class="font-pixel-square text-[11px] text-studio-primary">Ctrl+K</span>
+</button>
+<a class="flex items-center gap-3 px-2 py-2 text-sm text-studio-secondary hover:text-studio-primary transition-colors duration-150" href="#">
+<span class="material-symbols-outlined text-[20px]">settings</span>
+<span>Settings</span>
+</a>
+</div>
+</aside>
+<!-- Main Content Area -->
+<main class="flex-1 flex flex-col h-screen overflow-hidden bg-studio-stage">
+<!-- Header & Compact Toolbar -->
+<header class="px-8 pt-7 pb-4 shrink-0">
+<div class="flex items-baseline justify-between mb-5">
+<div class="flex items-baseline gap-3">
+<h1 class="font-pixel-square text-2xl font-bold text-studio-primary">Library</h1>
+<span class="text-xs text-studio-secondary">8 volumes</span>
+</div>
+</div>
+<!-- Compact Toolbar -->
+<div class="flex flex-wrap items-center justify-between gap-4">
+<div class="flex items-center gap-3">
+<!-- Search Input -->
+<div class="relative flex items-center">
+<span class="material-symbols-outlined text-[18px] text-studio-secondary absolute left-2.5 pointer-events-none">search</span>
+<input aria-label="Search library" class="bg-studio-tools text-studio-primary placeholder:text-studio-secondary text-xs pl-8 pr-3 py-1.5 w-64 border-0 focus:ring-1 focus:ring-[#2a67b3] rounded-none" placeholder="Search library..." type="text"/>
+</div>
+<!-- Sort Dropdown -->
+<button class="flex items-center gap-2 bg-studio-tools text-studio-primary text-xs px-3 py-1.5 hover:bg-studio-selected transition-colors duration-150" type="button">
+<span>Sort: Recent</span>
+<span class="material-symbols-outlined text-[16px] text-studio-secondary">expand_more</span>
+</button>
+</div>
+<!-- View Switcher -->
+<div aria-label="View switcher" class="flex items-center bg-studio-tools p-0.5 text-xs" role="group">
+<button aria-pressed="true" class="px-2.5 py-1 bg-studio-selected text-studio-primary font-semibold" type="button">List</button>
+<button aria-pressed="false" class="px-2.5 py-1 text-studio-secondary hover:text-studio-primary transition-colors duration-150" type="button">Gallery</button>
+<button aria-pressed="false" class="px-2.5 py-1 text-studio-secondary hover:text-studio-primary transition-colors duration-150" type="button">Grid</button>
+<button aria-pressed="false" class="px-2.5 py-1 text-studio-secondary hover:text-studio-primary transition-colors duration-150" type="button">Waterfall</button>
+</div>
+</div>
+</header>
+<!-- List Column Headers -->
+<div class="px-8 pb-2 border-b border-studio-tools shrink-0">
+<div class="grid grid-cols-[40px_2fr_1.2fr_1.4fr_40px_110px] items-center gap-4 text-[12px] text-studio-secondary">
+<span></span>
+<span>Title</span>
+<span>Source</span>
+<span>Progress</span>
+<span class="text-center">Offline</span>
+<span class="text-right">Action</span>
+</div>
+</div>
+<!-- Eight Tightly Aligned Horizontal Rows -->
+<div class="flex-1 overflow-y-auto px-8 py-2">
+<div class="flex flex-col divide-y divide-[#e5eeff]" role="list">
+<!-- Row 1: Night Train (Selected) -->
+<div class="studio-row-selected grid grid-cols-[40px_2fr_1.2fr_1.4fr_40px_110px] items-center gap-4 py-2.5 px-2 -mx-2 transition-colors duration-150" role="listitem">
+<img class="w-10 h-[60px] object-cover shrink-0" data-alt="An illustrated landscape book cover in a clean flat Studio Core aesthetic showing a quiet passenger train crossing a steel trestle bridge at twilight. Deep slate blue mountains rise behind a pale periwinkle sky with soft studio lighting. Minimalist Japanese woodblock-inspired architectural linework, crisp square edges, no text, serene nocturnal journey mood." src="https://lh3.googleusercontent.com/aida-public/AB6AXuDfJICe0512QH-H3jV5Qvthwb-5dOvr6bSRcBrwMkV3vCgtf03_axXQudWKFbjb-9UNiLuZpYq9WVk8TeiC8bZI3HwX44-vSQILYrCqX63wNCyVV24nQueKfDAl7rY_UHeaYFm3BDmTLbXawok2ZwltSFgtABNLFjengOiZb4czBQM7oQCTfdGtgfQFYgMFiA67ZL0C9Clw1XU5urJ35vA6l_sLM8P2t3-Or0qKUMBRUYbwiw3SMwspq1KNu-Q1HQ"/>
+<div class="min-w-0">
+<div class="text-sm font-semibold text-studio-primary truncate">Night Train</div>
+<div class="text-xs text-studio-secondary truncate">Kenji Takahashi</div>
+</div>
+<div class="text-xs text-studio-secondary truncate">Koma Press</div>
+<div class="flex flex-col gap-1 pr-4">
+<div class="flex items-center justify-between text-xs text-studio-primary">
+<span>p. 17 of 39</span>
+<span class="text-studio-secondary">44%</span>
+</div>
+<div class="w-full h-1 bg-studio-tools">
+<div class="h-1 bg-primary" style="width: 44%;"></div>
+</div>
+</div>
+<div class="flex justify-center text-primary" title="Available offline">
+<span class="material-symbols-outlined text-[18px]">check_circle</span>
+</div>
+<div class="flex justify-end">
+<button class="bg-primary text-white text-xs font-medium px-3 py-1.5 hover:opacity-90 transition-opacity duration-150" type="button">
+                Resume
+              </button>
+</div>
+</div>
+<!-- Row 2: Blue Hours -->
+<div class="studio-row grid grid-cols-[40px_2fr_1.2fr_1.4fr_40px_110px] items-center gap-4 py-2.5 px-2 -mx-2 transition-colors duration-150" role="listitem">
+<img class="w-10 h-[60px] object-cover shrink-0" data-alt="An illustrated book cover in a flat Studio Core palette depicting a calm coastal town at dawn with tiled rooftops overlooking a still bay. Soft cool blue and slate tones dominate the composition with clean architectural lines and gentle morning light. Minimalist illustrated print aesthetic, crisp square edges, peaceful atmosphere." src="https://lh3.googleusercontent.com/aida-public/AB6AXuDuFB9pun0V0qrRV_LbLePkOB8nTc4k_0yGt5MKy_faJKF9RxfPBgbdE-KoW-jl6Sp_lG7G-lZBL_7fdqetxgLSk3D6Q8vWxYiOAmZAvVBpf6OLClOPcBaR-uPJwwmoCxo0r7a33AAWYr2T0BCZmG1ww97xfzWipATITmIkbTtGb5TJnF9o1x9B1GFw12L3eWnvWbZZeieB3lfOEAEswN9OvHVUv54mtNRiso9AcBO4nDHGaKv5jbjqm9gtVaEJng"/>
+<div class="min-w-0">
+<div class="text-sm font-medium text-studio-primary truncate">Blue Hours</div>
+<div class="text-xs text-studio-secondary truncate">Mina Sato</div>
+</div>
+<div class="text-xs text-studio-secondary truncate">Northline</div>
+<div class="flex flex-col gap-1 pr-4">
+<div class="flex items-center justify-between text-xs text-studio-secondary">
+<span>p. 8 of 28</span>
+<span>29%</span>
+</div>
+<div class="w-full h-1 bg-studio-tools">
+<div class="h-1 bg-[#48586e]" style="width: 29%;"></div>
+</div>
+</div>
+<div class="flex justify-center text-studio-secondary" title="Available offline">
+<span class="material-symbols-outlined text-[18px]">check_circle</span>
+</div>
+<div class="flex justify-end">
+<button class="text-xs text-studio-primary bg-studio-tools px-3 py-1.5 hover:bg-studio-selected transition-colors duration-150" type="button">
+                Open
+              </button>
+</div>
+</div>
+<!-- Row 3: Orchard -->
+<div class="studio-row grid grid-cols-[40px_2fr_1.2fr_1.4fr_40px_110px] items-center gap-4 py-2.5 px-2 -mx-2 transition-colors duration-150" role="listitem">
+<img class="w-10 h-[60px] object-cover shrink-0" data-alt="An illustrated landscape cover in a restrained light Studio Core style showing rows of apple trees along a gentle hillside in late autumn. Muted sage greens, pale sky blues, and warm slate earth tones create a balanced flat composition. Clean linework, architectural stone wall in the foreground, serene rural mood." src="https://lh3.googleusercontent.com/aida-public/AB6AXuBBa74nQ83efWGcchqxN_17DQB-3JsRwibYwIs0Uan9dFVtL9eMlYm9fMWoa9Si_DyQyn1WJ7YuERKK44NH57Q2PBduIRxO-ww9PJsHiTY-shIlnO7NmrKwWYo-mXPv7NE7bRMscyqLSNwYqLJ6H5AKMRPLo1RM_M5Fy719chaSfbiCesCaXSAGbvSzdtemkG3keacDgXm8xuGYhp_TuIxuh5G-FaH2kVskHZAUZomT0QAUIomocLuuhfrKdhwm2A"/>
+<div class="min-w-0">
+<div class="text-sm font-medium text-studio-primary truncate">Orchard</div>
+<div class="text-xs text-studio-secondary truncate">Haruto Mori</div>
+</div>
+<div class="text-xs text-studio-secondary truncate">Aomori Print</div>
+<div class="flex flex-col gap-1 pr-4">
+<div class="flex items-center justify-between text-xs text-studio-secondary">
+<span>p. 42 of 42</span>
+<span>100%</span>
+</div>
+<div class="w-full h-1 bg-studio-tools">
+<div class="h-1 bg-[#48586e]" style="width: 100%;"></div>
+</div>
+</div>
+<div class="flex justify-center text-studio-secondary" title="Available offline">
+<span class="material-symbols-outlined text-[18px]">check_circle</span>
+</div>
+<div class="flex justify-end">
+<button class="text-xs text-studio-primary bg-studio-tools px-3 py-1.5 hover:bg-studio-selected transition-colors duration-150" type="button">
+                Open
+              </button>
+</div>
+</div>
+<!-- Row 4: Paper Cranes -->
+<div class="studio-row grid grid-cols-[40px_2fr_1.2fr_1.4fr_40px_110px] items-center gap-4 py-2.5 px-2 -mx-2 transition-colors duration-150" role="listitem">
+<img class="w-10 h-[60px] object-cover shrink-0" data-alt="An illustrated book cover in a flat Studio Core aesthetic featuring a sunlit wooden veranda overlooking a quiet courtyard garden with stepping stones. Crisp geometric shadows, pale periwinkle sky, and delicate architectural details. Minimalist Japanese printmaking style, calm and contemplative mood, square edges." src="https://lh3.googleusercontent.com/aida-public/AB6AXuCO_KlpZxabSo5Oju30IW_PopwKBqIpaCkFsLDE3ghJ_EYkzl_noAIZFMGOFDNekNdCqsSl5-MZChDVTdeE2gS7sMQuiuTyIzS-4yCujGKQ0Sl48q0oFkFfnFNWwz2ZNAtS54sEX3JiyD6G-ArTM_dzCtf391e46OsEo7fBzOm9sCbKTJ666nV4p9zxLEBdHfJap9TTtVho-imJnarWN70rH2fOg6lQeokYLNy44I7FnsOepZavbhH9EmaEFBv_Uw"/>
+<div class="min-w-0">
+<div class="text-sm font-medium text-studio-primary truncate">Paper Cranes</div>
+<div class="text-xs text-studio-secondary truncate">Yui Nakamura</div>
+</div>
+<div class="text-xs text-studio-secondary truncate">Kyoto Field</div>
+<div class="flex flex-col gap-1 pr-4">
+<div class="flex items-center justify-between text-xs text-studio-secondary">
+<span>p. 11 of 34</span>
+<span>32%</span>
+</div>
+<div class="w-full h-1 bg-studio-tools">
+<div class="h-1 bg-[#48586e]" style="width: 32%;"></div>
+</div>
+</div>
+<div class="flex justify-center text-studio-secondary" title="Available offline">
+<span class="material-symbols-outlined text-[18px]">check_circle</span>
+</div>
+<div class="flex justify-end">
+<button class="text-xs text-studio-primary bg-studio-tools px-3 py-1.5 hover:bg-studio-selected transition-colors duration-150" type="button">
+                Open
+              </button>
+</div>
+</div>
+<!-- Row 5: After Rain -->
+<div class="studio-row grid grid-cols-[40px_2fr_1.2fr_1.4fr_40px_110px] items-center gap-4 py-2.5 px-2 -mx-2 transition-colors duration-150" role="listitem">
+<img class="w-10 h-[60px] object-cover shrink-0" data-alt="An illustrated landscape cover in a clean flat Studio Core palette showing a narrow stone alleyway glistening after a passing rain shower. Soft reflections on wet flagstones, slate blue eaves, and distant misty hills. Minimalist architectural illustration with crisp linework and tranquil atmosphere." src="https://lh3.googleusercontent.com/aida-public/AB6AXuB4Hpzhf9GW_cRWa5foqfSZhS_JyL6t0cE5pZCUN9myR2cbsWqQJU_EvGkd3-I-_74O5HnPqtciCIgsCb0DKuWVNcVCpUhzuHqOxC0ci5kawerwcYVQu2AtERP1LN0J3-Ol7xyQXnm1wcDI40itxsiDAPPsDa83xd8buCAJS9ZQ6JYRhyGoR6q_MbSLaTPNabVOCiKSlsY9IeiOG2KyDf0P3HahRB5AJs9eMzT4GzmQkYcQhjGM42fohd_nhGptAg"/>
+<div class="min-w-0">
+<div class="text-sm font-medium text-studio-primary truncate">After Rain</div>
+<div class="text-xs text-studio-secondary truncate">Renji Kobayashi</div>
+</div>
+<div class="text-xs text-studio-secondary truncate">Studio Folio</div>
+<div class="flex flex-col gap-1 pr-4">
+<div class="flex items-center justify-between text-xs text-studio-secondary">
+<span>p. 3 of 24</span>
+<span>13%</span>
+</div>
+<div class="w-full h-1 bg-studio-tools">
+<div class="h-1 bg-[#48586e]" style="width: 13%;"></div>
+</div>
+</div>
+<div class="flex justify-center text-studio-secondary" title="Cloud only">
+<span class="material-symbols-outlined text-[18px] opacity-40">cloud_download</span>
+</div>
+<div class="flex justify-end">
+<button class="text-xs text-studio-primary bg-studio-tools px-3 py-1.5 hover:bg-studio-selected transition-colors duration-150" type="button">
+                Open
+              </button>
+</div>
+</div>
+<!-- Row 6: Stone Bridge -->
+<div class="studio-row grid grid-cols-[40px_2fr_1.2fr_1.4fr_40px_110px] items-center gap-4 py-2.5 px-2 -mx-2 transition-colors duration-150" role="listitem">
+<img class="w-10 h-[60px] object-cover shrink-0" data-alt="An illustrated cover in a flat Studio Core aesthetic depicting an arched stone bridge spanning a clear mountain river framed by pine trees. Cool slate blues, soft off-whites, and deep forest greens create a balanced composition. Clean architectural linework, quiet alpine journey mood." src="https://lh3.googleusercontent.com/aida-public/AB6AXuDSMqvEsKFZXOalALV-RYeIp1szQUTqQ343hMKb73xF0K2KeV6EjJIcmW92wOIFCVYhyyzeT40Mv7bzmXYD9bGm5LIjRne3Wg6nqSGPDJREthlvRlkceJBEyZrf49IvihhIrqcQ0CcPmP-KmSg4YMc4_7x6awz9P53a-JgDfGrREv6mHx1g_lY4bN28GMPCgsKnraYNaLMVp8tNGPjf_NLc1cvD8lYXypKV6OG5Qa-4Bv_2TZKhVzGOx58Og7Lktw"/>
+<div class="min-w-0">
+<div class="text-sm font-medium text-studio-primary truncate">Stone Bridge</div>
+<div class="text-xs text-studio-secondary truncate">Aoi Watanabe</div>
+</div>
+<div class="text-xs text-studio-secondary truncate">Koma Press</div>
+<div class="flex flex-col gap-1 pr-4">
+<div class="flex items-center justify-between text-xs text-studio-secondary">
+<span>p. 25 of 30</span>
+<span>83%</span>
+</div>
+<div class="w-full h-1 bg-studio-tools">
+<div class="h-1 bg-[#48586e]" style="width: 83%;"></div>
+</div>
+</div>
+<div class="flex justify-center text-studio-secondary" title="Available offline">
+<span class="material-symbols-outlined text-[18px]">check_circle</span>
+</div>
+<div class="flex justify-end">
+<button class="text-xs text-studio-primary bg-studio-tools px-3 py-1.5 hover:bg-studio-selected transition-colors duration-150" type="button">
+                Open
+              </button>
+</div>
+</div>
+<!-- Row 7: Winter Greenhouse -->
+<div class="studio-row grid grid-cols-[40px_2fr_1.2fr_1.4fr_40px_110px] items-center gap-4 py-2.5 px-2 -mx-2 transition-colors duration-150" role="listitem">
+<img class="w-10 h-[60px] object-cover shrink-0" data-alt="An illustrated architectural cover in a restrained light Studio Core palette showing a glass-and-iron conservatory nestled in a snow-dusted botanical garden. Crisp geometric panes, pale winter sky, and muted evergreen silhouettes inside. Clean flat illustration style, serene and quiet atmosphere." src="https://lh3.googleusercontent.com/aida-public/AB6AXuBxdmXAnidaq07VVzxHzpovJeNUyFhYLVPfcgN7k3s-N7W453dzLmIZuQtfVFF5bcGWWOU13oTv7zf_yhT_0M8fqkTdxDb7NMY38zMFRQ3Zu0mogxCunlAI6LO3asstrLTDWi_YdQ63zKkUXxUeDh9x7GMPNloy583GKbcOXYzmLXaD9duMuLWXUiTwCSN-BIX3AkXrgbzHuGeH_kTbsJsU5bqZ_0Jum5oCH0hP4t2OLhFjSn-DeDgcV84W9iru0Q"/>
+<div class="min-w-0">
+<div class="text-sm font-medium text-studio-primary truncate">Winter Greenhouse</div>
+<div class="text-xs text-studio-secondary truncate">Sora Ito</div>
+</div>
+<div class="text-xs text-studio-secondary truncate">Northline</div>
+<div class="flex flex-col gap-1 pr-4">
+<div class="flex items-center justify-between text-xs text-studio-secondary">
+<span>p. 0 of 36</span>
+<span>0%</span>
+</div>
+<div class="w-full h-1 bg-studio-tools">
+<div class="h-1 bg-[#48586e]" style="width: 0%;"></div>
+</div>
+</div>
+<div class="flex justify-center text-studio-secondary" title="Available offline">
+<span class="material-symbols-outlined text-[18px]">check_circle</span>
+</div>
+<div class="flex justify-end">
+<button class="text-xs text-studio-primary bg-studio-tools px-3 py-1.5 hover:bg-studio-selected transition-colors duration-150" type="button">
+                Open
+              </button>
+</div>
+</div>
+<!-- Row 8: Harbor Fog -->
+<div class="studio-row grid grid-cols-[40px_2fr_1.2fr_1.4fr_40px_110px] items-center gap-4 py-2.5 px-2 -mx-2 transition-colors duration-150" role="listitem">
+<img class="w-10 h-[60px] object-cover shrink-0" data-alt="An illustrated landscape cover in a flat Studio Core aesthetic showing a quiet wooden pier extending into a misty harbor with a distant lighthouse silhouette. Pale periwinkle fog, slate blue water, and crisp minimalist linework. Calm maritime journey mood, square edges." src="https://lh3.googleusercontent.com/aida-public/AB6AXuD2Nl6hnVMe4d4MXQL9V8-ctKULrGLzg2sz7SmzxJrggLGBe0G6LkOB-v1OF2qFliN4zlbYeou4JDQIwLSiXcTOPqG2RtwkvJSOf-9t_ktc5hkj-7PUSyZdvHuE2inuISh5zeJSHzpDdh1FqqwHf_y-0E7o8QKbSGRdSPdSithb0uXbxQZQ6FU0eEjIkxazwbwQJD-dywJ8d_ZYxCSd9Ldd_m0PgeRLgX1g8s-fZ1lPXgh0UUCBI1iduRMnxYz4nw"/>
+<div class="min-w-0">
+<div class="text-sm font-medium text-studio-primary truncate">Harbor Fog</div>
+<div class="text-xs text-studio-secondary truncate">Daichi Fujimoto</div>
+</div>
+<div class="text-xs text-studio-secondary truncate">Studio Folio</div>
+<div class="flex flex-col gap-1 pr-4">
+<div class="flex items-center justify-between text-xs text-studio-secondary">
+<span>p. 19 of 26</span>
+<span>73%</span>
+</div>
+<div class="w-full h-1 bg-studio-tools">
+<div class="h-1 bg-[#48586e]" style="width: 73%;"></div>
+</div>
+</div>
+<div class="flex justify-center text-studio-secondary" title="Available offline">
+<span class="material-symbols-outlined text-[18px]">check_circle</span>
+</div>
+<div class="flex justify-end">
+<button class="text-xs text-studio-primary bg-studio-tools px-3 py-1.5 hover:bg-studio-selected transition-colors duration-150" type="button">
+                Open
+              </button>
+</div>
+</div>
+</div>
+</div>
+</main>
+</div>
+</body></html>

@@ -1,0 +1,513 @@
+use super::*;
+use anyhow::{anyhow, bail};
+use std::{
+    collections::BTreeMap,
+    io::Read,
+    net::{IpAddr, SocketAddr},
+    sync::{
+        Arc, LazyLock, Mutex, RwLock, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+use ureq::{
+    Proxy, ProxyProtocol,
+    config::Config,
+    http::Uri,
+    unversioned::{
+        resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver},
+        transport::{DefaultConnector, NextTimeout},
+    },
+};
+
+mod interrupt;
+#[cfg(windows)]
+mod windows;
+
+pub const PROVIDERS: [&str; 4] = [
+    "e-hentai.org",
+    "api.e-hentai.org",
+    "exhentai.org",
+    "nhentai.net",
+];
+
+fn routable(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v) => {
+            let [a, b, c, _] = v.octets();
+            !(v.is_private()
+                || v.is_loopback()
+                || v.is_link_local()
+                || v.is_documentation()
+                || a == 0
+                || a >= 224
+                || (a == 100 && (64..=127).contains(&b))
+                || (a == 198 && matches!(b, 18 | 19))
+                || (a == 192 && b == 0 && c == 0)
+                || (a == 192 && b == 88 && c == 99))
+        }
+        IpAddr::V6(v) => {
+            v.segments()[0] & 0xe000 == 0x2000
+                && !matches!(
+                    v.segments(),
+                    [0x2001, 0xdb8, ..]
+                        | [0x2002, ..]
+                        | [0x2001, 0..=0x1ff, ..]
+                        | [0x3fff, 0..=0xfff, ..]
+                )
+        }
+    }
+}
+
+#[cfg(windows)]
+fn local_file(path: &Path) -> bool {
+    use std::{
+        os::windows::fs::MetadataExt,
+        path::{Component, Prefix},
+    };
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetDriveTypeW(root: *const u16) -> u32;
+    }
+    let Some(Component::Prefix(prefix)) = path.components().next() else {
+        return false;
+    };
+    let (Prefix::Disk(letter) | Prefix::VerbatimDisk(letter)) = prefix.kind() else {
+        return false;
+    };
+    let root = [letter as u16, 58, 92, 0];
+    if !matches!(unsafe { GetDriveTypeW(root.as_ptr()) }, 2 | 3 | 5 | 6) {
+        return false;
+    }
+    let mut current = std::path::PathBuf::new();
+    for component in path.components() {
+        if matches!(component, Component::ParentDir) {
+            return false;
+        }
+        current.push(component);
+        if let Component::Normal(name) = component
+            && (name.to_string_lossy().contains(':')
+                || !std::fs::symlink_metadata(&current)
+                    .is_ok_and(|m| m.file_attributes() & 0x400 == 0))
+        {
+            return false;
+        }
+    }
+    true
+}
+#[cfg(not(windows))]
+fn local_file(path: &Path) -> bool {
+    !path.to_string_lossy().starts_with("//")
+}
+
+pub fn read_hosts(path: &Path) -> Result<BTreeMap<String, IpAddr>> {
+    const LIMIT: u64 = 65536;
+    ensure!(
+        path.is_absolute() && local_file(path),
+        "Choose a local file on this device."
+    );
+    let meta = std::fs::symlink_metadata(path).context("Cannot access the host file.")?;
+    ensure!(
+        meta.is_file() && meta.len() <= LIMIT,
+        "Choose a regular text file up to 64 KiB."
+    );
+    let mut text = String::new();
+    std::fs::File::open(path)
+        .context("Cannot open the host file.")?
+        .take(LIMIT + 1)
+        .read_to_string(&mut text)
+        .context("Use a UTF-8 host file.")?;
+    ensure!(
+        text.len() as u64 == meta.len(),
+        "The file changed. Choose it again."
+    );
+    let mut hosts = BTreeMap::new();
+    for (i, line) in text.trim_start_matches('\u{feff}').lines().enumerate() {
+        let line = line.split('#').next().unwrap_or_default().trim();
+        if line.is_empty() {
+            continue;
+        }
+        let n = i + 1;
+        let mut parts = line.split_ascii_whitespace();
+        let ip = parts
+            .next()
+            .and_then(|s| s.parse::<IpAddr>().ok())
+            .filter(|ip| routable(*ip))
+            .with_context(|| format!("Line {n} needs a public IP address."))?;
+        let host = parts.next().unwrap_or_default().to_ascii_lowercase();
+        ensure!(
+            PROVIDERS.contains(&host.as_str()) && parts.next().is_none(),
+            "Line {n} must contain one address and one listed provider."
+        );
+        ensure!(
+            hosts.insert(host, ip).is_none(),
+            "Repeated provider on line {n}."
+        );
+    }
+    ensure!(!hosts.is_empty(), "No provider addresses in this file.");
+    Ok(hosts)
+}
+
+pub fn validate(p: &ConnectionOptions) -> Result<()> {
+    ensure!(
+        (1..=60).contains(&p.connect_seconds),
+        "Connect time must be 1–60 seconds."
+    );
+    ensure!(
+        (1..=120).contains(&p.receive_seconds),
+        "Receive time must be 1–120 seconds."
+    );
+    ensure!(p.retries <= 2, "Choose 0–2 retries.");
+    ensure!(
+        p.page_minutes <= 1440 && (1..=1440).contains(&p.image_minutes),
+        "Use up to 1,440 minutes. Images need at least one minute."
+    );
+    if p.proxy.manual() {
+        ensure!(
+            proxy_address(&p.endpoint).is_some(),
+            "Enter a proxy server name and port without a scheme or credentials."
+        );
+        ensure!(
+            !p.authenticate || p.proxy == ProxyMode::Https,
+            "Proxy sign-in needs a verified HTTPS proxy."
+        );
+    }
+    ensure!(
+        p.host_source != HostSource::LocalFile || !p.hosts.is_empty(),
+        "Choose a host file before applying."
+    );
+    ensure!(
+        p.host_source != HostSource::Dns || p.hosts.is_empty(),
+        "Clear host overrides to use DNS."
+    );
+    ensure!(
+        p.hosts.is_empty() || p.proxy == ProxyMode::Direct,
+        "Manual host addresses require Direct."
+    );
+    ensure!(
+        p.hosts
+            .iter()
+            .all(|(host, ip)| PROVIDERS.contains(&host.as_str()) && routable(*ip)),
+        "Use a public address for a listed provider."
+    );
+    Ok(())
+}
+
+#[derive(Debug)]
+struct Routes {
+    hosts: BTreeMap<String, IpAddr>,
+    blocked: bool,
+}
+
+impl Resolver for Routes {
+    fn resolve(
+        &self,
+        uri: &Uri,
+        config: &Config,
+        timeout: NextTimeout,
+    ) -> Result<ResolvedSocketAddrs, ureq::Error> {
+        if self.blocked {
+            return Err(ureq::Error::InvalidProxyUrl);
+        }
+        if let Some(ip) = uri.host().and_then(|name| self.hosts.get(name)) {
+            let mut out = self.empty();
+            out.push(SocketAddr::new(*ip, uri.port_u16().unwrap_or(443)));
+            return Ok(out);
+        }
+        DefaultResolver::default().resolve(uri, config, timeout)
+    }
+}
+
+fn proxy(p: &ConnectionOptions) -> Result<Option<Proxy>> {
+    let kind = match p.proxy {
+        ProxyMode::Direct => return Ok(None),
+        ProxyMode::System => {
+            #[cfg(windows)]
+            return windows::system();
+            #[cfg(not(windows))]
+            bail!("Windows proxy settings are unavailable on this device.");
+        }
+        ProxyMode::Http => ProxyProtocol::Http,
+        ProxyMode::Https => ProxyProtocol::Https,
+        ProxyMode::Socks4 => ProxyProtocol::Socks4,
+        ProxyMode::Socks5 => ProxyProtocol::Socks5,
+    };
+    let (host, port) = proxy_address(&p.endpoint).context("Invalid proxy address")?;
+    let builder = Proxy::builder(kind).host(host).port(port);
+    if p.authenticate {
+        #[cfg(windows)]
+        return windows::authenticated(&p.endpoint, host, port).map(Some);
+        #[cfg(not(windows))]
+        bail!("Proxy sign-in needs Windows Credential Manager.");
+    }
+    Ok(Some(
+        builder
+            .build()
+            .map_err(|_| anyhow!("Invalid proxy address"))?,
+    ))
+}
+
+struct ReadState {
+    canceled: AtomicBool,
+    generation: u64,
+    client: Mutex<Option<Agent>>,
+}
+
+#[derive(Clone)]
+pub struct ReadControl(Arc<ReadState>);
+impl Default for ReadControl {
+    fn default() -> Self {
+        let generation = ACTIVE.read().unwrap_or_else(|e| e.into_inner()).generation;
+        Self(Arc::new(ReadState {
+            canceled: AtomicBool::new(false),
+            generation,
+            client: Mutex::new(None),
+        }))
+    }
+}
+
+thread_local! {
+    static CURRENT: std::cell::RefCell<Option<ReadControl>> = const { std::cell::RefCell::new(None) };
+}
+struct ReadScope;
+impl Drop for ReadScope {
+    fn drop(&mut self) {
+        if let Some(control) = CURRENT.take() {
+            control
+                .0
+                .client
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take();
+        }
+    }
+}
+
+impl ReadControl {
+    pub fn cancel(&self) {
+        self.0.canceled.store(true, Ordering::Release);
+        let client = self
+            .0
+            .client
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if let Some(client) = client {
+            client.shutdown();
+        }
+    }
+    pub fn canceled(&self) -> bool {
+        self.0.canceled.load(Ordering::Acquire)
+    }
+    pub fn same_read(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+    pub fn probe(&self) -> Result<()> {
+        self.run(|| check(&self.0.canceled))
+    }
+    pub fn run<T>(&self, read: impl FnOnce() -> Result<T>) -> Result<T> {
+        ensure!(!self.canceled(), "Read canceled.");
+        ensure!(
+            CURRENT.with_borrow(Option::is_none),
+            "Another read is active."
+        );
+        {
+            let state = ACTIVE.read().unwrap_or_else(|e| e.into_inner());
+            ensure!(
+                !state.blocked && state.generation == self.0.generation,
+                "Connection settings changed or blocked. Retry."
+            );
+            let client = Agent::with_parts(
+                state.agent.config().clone(),
+                interrupt::connector(),
+                Routes {
+                    hosts: state.options.hosts.clone(),
+                    blocked: false,
+                },
+            );
+            let mut slot = self.0.client.lock().unwrap_or_else(|e| e.into_inner());
+            ensure!(
+                slot.is_none() && !self.canceled(),
+                "Read canceled or already active."
+            );
+            *slot = Some(client);
+            drop(slot);
+            let mut active = state.reads.lock().unwrap_or_else(|e| e.into_inner());
+            let current = Arc::downgrade(&self.0);
+            active.retain(|control| control.strong_count() > 0 && !control.ptr_eq(&current));
+            active.push(current);
+        }
+        CURRENT.set(Some(self.clone()));
+        let _scope = ReadScope;
+        check_read()?;
+        let result = read();
+        check_read()?;
+        result
+    }
+}
+
+pub(super) fn check_read() -> Result<()> {
+    ensure!(
+        !CURRENT.with_borrow(|r| r.as_ref().is_some_and(ReadControl::canceled)),
+        "Read canceled."
+    );
+    Ok(())
+}
+
+struct Active {
+    agent: Agent,
+    options: ConnectionOptions,
+    blocked: bool,
+    generation: u64,
+    reads: Mutex<Vec<Weak<ReadState>>>,
+}
+
+impl Active {
+    fn new(p: &ConnectionOptions, proxy: Option<Proxy>, blocked: bool) -> Self {
+        let connect = Duration::from_secs(p.connect_seconds.into());
+        let receive = Duration::from_secs(p.receive_seconds.into());
+        let config = Agent::config_builder()
+            .max_redirects(0)
+            .https_only(true)
+            .proxy(proxy)
+            .timeout_global(Some(connect + receive))
+            .timeout_connect(Some(connect))
+            .timeout_resolve(Some(connect))
+            .timeout_recv_response(Some(receive))
+            .timeout_per_read(Some(receive))
+            .user_agent(concat!(
+                "Koma/",
+                env!("CARGO_PKG_VERSION"),
+                " (Windows desktop reader)"
+            ))
+            .tls_config(
+                TlsConfig::builder()
+                    .provider(TlsProvider::NativeTls)
+                    .root_certs(RootCerts::PlatformVerifier)
+                    .build(),
+            )
+            .build();
+        let agent = Agent::with_parts(
+            config,
+            DefaultConnector::new(),
+            Routes {
+                hosts: p.hosts.clone(),
+                blocked,
+            },
+        );
+        Self {
+            agent,
+            options: p.clone(),
+            blocked,
+            generation: 0,
+            reads: Mutex::default(),
+        }
+    }
+}
+
+static ACTIVE: LazyLock<RwLock<Active>> =
+    LazyLock::new(|| RwLock::new(Active::new(&ConnectionOptions::default(), None, false)));
+
+pub(super) fn agent() -> Agent {
+    ACTIVE
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .agent
+        .clone()
+}
+
+pub(super) fn snapshot() -> Result<(Agent, u8, u64)> {
+    let state = ACTIVE.read().unwrap_or_else(|e| e.into_inner());
+    ensure!(
+        !state.blocked,
+        "Connection blocked. Review the proxy in Settings."
+    );
+    let client = CURRENT.with_borrow(|read| -> Result<Agent> {
+        let Some(control) = read else {
+            return Ok(state.agent.clone());
+        };
+        ensure!(
+            control.0.generation == state.generation && !control.canceled(),
+            "Read canceled."
+        );
+        control
+            .0
+            .client
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .context("Read canceled.")
+    })?;
+    Ok((client, state.options.retries, state.generation))
+}
+
+pub(super) fn page_seconds() -> u64 {
+    u64::from(
+        ACTIVE
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .options
+            .page_minutes,
+    ) * 60
+}
+
+pub fn clear_pages(expired_only: bool) -> usize {
+    discovery::clear_suggestions(expired_only)
+        + gallery::clear_links(expired_only)
+        + nhentai::clear_pages(expired_only)
+}
+
+fn install(mut next: Active) {
+    let mut current = ACTIVE.write().unwrap_or_else(|e| e.into_inner());
+    next.generation = current.generation.wrapping_add(1);
+    let old = std::mem::replace(&mut *current, next);
+    drop(current);
+    for control in old
+        .reads
+        .into_inner()
+        .unwrap_or_else(|e| e.into_inner())
+        .into_iter()
+        .filter_map(|r| r.upgrade())
+    {
+        ReadControl(control).cancel();
+    }
+    clear_pages(false);
+}
+
+pub fn apply(p: &ConnectionOptions) -> Result<()> {
+    validate(p)?;
+    install(Active::new(p, proxy(p)?, false));
+    Ok(())
+}
+
+pub fn restore(p: &ConnectionOptions) -> Result<()> {
+    apply(p).inspect_err(|_| install(Active::new(&ConnectionOptions::default(), None, true)))
+}
+
+pub fn check(cancel: &std::sync::atomic::AtomicBool) -> Result<()> {
+    transport::probe(cancel)
+}
+
+#[cfg(windows)]
+pub fn sign_in(p: &ConnectionOptions) -> Result<()> {
+    validate(p)?;
+    ensure!(
+        p.proxy == ProxyMode::Https && p.authenticate,
+        "Choose HTTPS for proxy sign-in."
+    );
+    windows::prompt(&p.endpoint)?;
+    apply(p)
+}
+
+#[cfg(windows)]
+pub fn forget(p: &ConnectionOptions) -> Result<()> {
+    ensure!(
+        p.proxy == ProxyMode::Https && proxy_address(&p.endpoint).is_some(),
+        "Select an HTTPS proxy."
+    );
+    validate(p)?;
+    windows::forget(&p.endpoint)?;
+    apply(&ConnectionOptions {
+        authenticate: false,
+        ..p.clone()
+    })
+}

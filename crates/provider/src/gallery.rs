@@ -1,0 +1,248 @@
+use super::*;
+use anyhow::bail;
+use std::{collections::BTreeMap, sync::Arc};
+use transport::{Cache, Unavailable, https, scope};
+
+pub(super) fn same_site(site: Site, href: &str) -> Result<Url> {
+    let url = if href.starts_with('/') && !href.starts_with("//") {
+        https(&format!("https://{}{href}", site.host()))?
+    } else {
+        https(href)?
+    };
+    ensure!(
+        site != Site::Local && url.host_str() == Some(site.host()),
+        "Unexpected provider link"
+    );
+    Ok(url)
+}
+
+fn number(raw: &str) -> Result<u64> {
+    ensure!(
+        raw.bytes().all(|c| c.is_ascii_digit()),
+        "Invalid gallery or page number"
+    );
+    raw.parse::<u64>()
+        .ok()
+        .filter(|n| *n > 0)
+        .context("Invalid gallery or page number")
+}
+
+fn key(raw: &str) -> bool {
+    !raw.is_empty()
+        && raw.len() <= 64
+        && raw
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+}
+
+fn gallery_id(site: Site, path: &str) -> Result<(u64, String)> {
+    let parts = path.trim_end_matches('/').split('/').collect::<Vec<_>>();
+    match parts.as_slice() {
+        ["", "g", id] if site == Site::Nh => Ok((number(id)?, String::new())),
+        ["", "g", id, token] if matches!(site, Site::Eh | Site::Ex) && key(token) => {
+            Ok((number(id)?, token.to_string()))
+        }
+        _ => bail!("Invalid gallery link"),
+    }
+}
+
+pub(super) fn identity(g: &Gallery) -> Result<(u64, String)> {
+    let url = https(&g.url)?;
+    ensure!(
+        url.host_str() == Some(g.site.host()),
+        "Invalid gallery source"
+    );
+    gallery_id(g.site, url.path())
+}
+
+fn image_id(path: &str) -> Result<(u64, usize)> {
+    let Some((key_part, pair)) = path
+        .trim_end_matches('/')
+        .strip_prefix("/s/")
+        .and_then(|s| s.split_once('/'))
+    else {
+        bail!("Invalid page link")
+    };
+    ensure!(key(key_part), "Invalid page key");
+    let (id, n) = pair.split_once('-').context("Invalid page number")?;
+    Ok((number(id)?, usize::try_from(number(n)?)?))
+}
+
+pub fn gallery_link(raw: &str, choice: Option<Site>) -> Result<String> {
+    ensure!(raw.len() <= 2048, "Invalid gallery link");
+    let mut url = https(raw.trim())?;
+    let site = Site::ALL
+        .into_iter()
+        .find(|s| Some(s.host()) == url.host_str())
+        .context("Unsupported gallery source")?;
+    let path = url.path().trim_end_matches('/');
+    if site == Site::Nh && path.split('/').count() == 4 {
+        let (base, n) = path.rsplit_once('/').context("Invalid gallery link")?;
+        number(n)?;
+        gallery_id(site, base)?;
+    } else if site != Site::Nh && path.starts_with("/s/") {
+        image_id(path)?;
+    } else {
+        gallery_id(site, path)?;
+    }
+    if site != Site::Nh
+        && let Some(dest @ (Site::Eh | Site::Ex)) = choice
+    {
+        url.set_host(Some(dest.host()))?;
+    }
+    url.set_fragment(None);
+    url.set_query(None);
+    Ok(url.to_string())
+}
+
+pub fn open_link(raw: &str) -> Result<(Gallery, usize)> {
+    let url = https(raw.trim())?;
+    let site = Site::ALL
+        .into_iter()
+        .find(|s| Some(s.host()) == url.host_str())
+        .context("Unsupported gallery source")?;
+    let path = url.path().trim_end_matches('/');
+    let (id, n) = if site == Site::Nh && path.split('/').count() == 4 {
+        let (base, n) = path.rsplit_once('/').context("Invalid gallery link")?;
+        (gallery_id(site, base)?, usize::try_from(number(n)?)?)
+    } else if site != Site::Nh && path.starts_with("/s/") {
+        let (gid, n) = image_id(path)?;
+        let html = Html::parse_document(&request(site, path)?);
+        let id = html
+            .select(&css("#i5 a[href], #i6 a[href]"))
+            .filter_map(|a| same_site(site, a.attr("href")?).ok())
+            .filter_map(|u| gallery_id(site, u.path()).ok())
+            .find(|(id, _)| *id == gid)
+            .context("No matching gallery for this page")?;
+        (id, n)
+    } else {
+        (gallery_id(site, path)?, 0)
+    };
+    let book = load(site, id)?;
+    ensure!(n <= book.pages, "Page outside gallery");
+    Ok((book, n))
+}
+
+fn load(site: Site, id: (u64, String)) -> Result<Gallery> {
+    if site == Site::Nh {
+        return Ok(nhentai::details(id.0, true)?.book.clone());
+    }
+    discovery::forum_metadata(site, std::slice::from_ref(&id))?
+        .remove(&id)
+        .context("Gallery unavailable. Check access.")
+}
+
+pub fn metadata(g: &Gallery) -> Result<Gallery> {
+    let id = identity(g)?;
+    let book = load(g.site, id)?;
+    if g.site != Site::Nh {
+        let session = scope(g.site)?;
+        LINKS.remove_if(|(s, u, _)| *s == session && u == &book.url);
+    }
+    Ok(book)
+}
+
+type Index = BTreeMap<usize, String>;
+static LINKS: Cache<(u64, String, usize), Arc<Index>> = Cache::new();
+
+pub(super) fn clear_links(expired_only: bool) -> usize {
+    LINKS.clear(expired_only)
+}
+
+fn page_links(g: &Gallery, id: u64, token: &str, p: usize) -> Result<Arc<Index>> {
+    let base = format!("/g/{id}/{token}/");
+    let url = format!("https://{}{base}", g.site.host());
+    LINKS.get(
+        (scope(g.site)?, url, p),
+        64,
+        connection::page_seconds(),
+        || {
+            let path = if p == 0 {
+                base
+            } else {
+                format!("{base}?p={p}")
+            };
+            let doc = Html::parse_document(&request(g.site, &path)?);
+            let mut links = Index::new();
+            for a in doc.select(&css("#gdt a[href]")) {
+                if let Some(href) = a.attr("href")
+                    && let Ok(u) = same_site(g.site, href)
+                    && let Ok((gid, n)) = image_id(u.path())
+                    && gid == id
+                {
+                    links.insert(n, format!("https://{}{}", g.site.host(), u.path()));
+                }
+            }
+            ensure!(
+                !links.is_empty(),
+                "Pages unavailable. Check gallery access."
+            );
+            Ok(Arc::new(links))
+        },
+    )
+}
+
+pub fn page_link(g: &Gallery, n: usize) -> Result<String> {
+    ensure!(n > 0 && n <= g.pages, "Invalid page");
+    let (id, token) = identity(g)?;
+    if g.site == Site::Nh {
+        return Ok(format!("https://nhentai.net/g/{id}/{n}/"));
+    }
+    let first = page_links(g, id, &token, 0)?;
+    if let Some(link) = first.get(&n) {
+        return Ok(link.clone());
+    }
+    let width = first.last_key_value().context("Missing page list")?.0;
+    ensure!(n > *width, "Missing page link");
+    let rest = page_links(g, id, &token, (n - 1) / width)?;
+    rest.get(&n).cloned().context("Missing page link")
+}
+
+fn image_source(site: Site, path: &str) -> Result<(String, Option<String>)> {
+    let doc = Html::parse_document(&request(site, path)?);
+    let source = doc
+        .select(&css("img#img"))
+        .next()
+        .and_then(|a| a.attr("src"))
+        .context("Image missing. Check access or quota.")?;
+    let reload = doc
+        .select(&css("#loadfail"))
+        .next()
+        .and_then(|a| a.attr("onclick"))
+        .and_then(|js| js.split_once("nl('")?.1.split_once("')"))
+        .map(|(v, _)| v)
+        .filter(|v| key(v))
+        .map(str::to_owned);
+    Ok((source.to_owned(), reload))
+}
+
+pub fn page(g: &Gallery, n: usize) -> Result<Vec<u8>> {
+    ensure!(n <= g.pages, "Invalid page");
+    let (id, _) = identity(g)?;
+    if g.site == Site::Nh {
+        return nhentai::image(g, id, n);
+    }
+    if n == 0 {
+        if g.site == Site::Ex {
+            scope(g.site)?;
+        }
+        return media(&g.cover);
+    }
+    let link = same_site(g.site, &page_link(g, n)?)?;
+    let (source, reload) = image_source(g.site, link.path()).inspect_err(|_| {
+        LINKS.remove_if(|(_, u, _)| u.trim_end_matches('/') == g.url.trim_end_matches('/'));
+    })?;
+    match (media(&source), reload) {
+        (Err(e), Some(key)) if e.is::<Unavailable>() => {
+            let path = format!("{}?nl={key}", link.path());
+            let (next, _) = image_source(g.site, &path)?;
+            media(&next)
+        }
+        (result, _) => result,
+    }
+}
+
+mod details;
+mod originals;
+pub use details::{Details, details, newer, refresh, unavailable};
+pub use originals::{original_bytes, original_link, original_page};

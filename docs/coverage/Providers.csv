@@ -1,0 +1,565 @@
+Feature ID,E-Hentai,ExHentai authenticated,nhentai,Mixed,Offline,Evidence,Windows result,Live result,Simulated result,Proof,Implementation,Verification coverage
+Shell.home,Local,Local,Local,Local,Local,M24 F0033 F1285 F1691,Not run,Not run,Not run,,Mapped,Related checks only
+Shell.welcome,Local,Local,Local,Local,Local,K22 M24,Not run,Not run,Not run,,Mapped,Related checks only
+Shell.resume,Local,Local,Local,Local,Local,K22 M24,Not run,Not run,Not run,,Mapped,Related checks only
+Shell.recent,Local,Local,Local,Local,Local,K22 M24,Not run,Not run,Not run,,Mapped,Scenario only
+Shell.later,Local,Local,Local,Local,Local,K22 M24,Not run,Not run,Not run,,Mapped,Scenario only
+Shell.rail,Local,Local,Local,Local,Local,K22 M24,Not run,Not run,Not run,,Mapped,Related checks only
+Shell.navigate,Local,Local,Local,Local,Local,K22 F1298 F1304 F1305 F1306 F1696,Not run,Not run,Not run,,Mapped,Related checks only
+Shell.activity,Local,Local,Local,Local,Local,K22 M24,Not run,Not run,Not run,,Mapped,Scenario only
+Shell.settings,Local,Local,Local,Local,Local,K27 M50 F0035 F0220 F0221 F0223 F0225 F0230 F0231 F0239 F0241 F0242 F1573 F1602 F1641 F1644 F1645 F1646 F1664 F1674 F1676 F1706 F1719 F1721 F1724 F1726 F2101 F2128 F2214 F2234 F2240 F2407,Not run,Not run,Not run,,Mapped,Related checks only
+Shell.commands,Local,Local,Local,Local,Local,M24,Not run,Not run,Not run,,Mapped,Related checks only
+Shell.back,Local,Local,Local,Local,Local,M24 F0212 F2670 F2671,Not run,Not run,Not run,,Mapped,Related checks only
+Shell.exit,Local,Local,Local,Local,Local,M24 F0042 F2672,Not run,Not run,Not run,,Mapped,Scenario only
+Shell.menu,Local,Local,Local,Local,Local,M24 F1027 F1028 F2501 F2502 F2503 F2504 F2505 F2506 F2507 F2536,Not run,Not run,Not run,,Mapped,Scenario only
+Shell.focus,Local,Local,Local,Local,Local,M24,Not run,Not run,Not run,,Mapped,Related checks only
+Shell.edit,Local,Local,Local,Local,Local,M26,Not run,Not run,Not run,,Mapped,Related checks only
+Shell.focus-order,Local,Local,Local,Local,Local,M22 F2648,Not run,Not run,Not run,,Mapped,Related checks only
+Shell.state,Local,Local,Local,Local,Local,M22 F0006 F0007 F0008 F0009 F0012 F0017 F0018 F0019 F0021 F0022 F0205 F2666,Not run,Not run,Not run,,Mapped,Related checks only
+Shell.dialog,Local,Local,Local,Local,Local,M22 F0001 F0002 F0003 F0004 F0005 F0023 F0030 F2515,Not run,Not run,Not run,,Mapped,Scenario only
+Shell.unsupported,Local,Local,Local,Local,Local,M22 F0015,Not run,Not run,Not run,,Mapped,Scenario only
+Shell.copy,Local,Local,Local,Local,Local,M22 F0014 F0080,Not run,Not run,Not run,,Mapped,Scenario only
+Shell.motion,Local,Local,Local,Local,Local,K18 K35 F2645,Not run,Not run,Not run,,Mapped,Related checks only
+Shell.return,Local,Local,Local,Local,Local,K18 K23,Not run,Not run,Not run,,Mapped,Related checks only
+Shell.scale,Local,Local,Local,Local,Local,K35 M74,Not run,Not run,Not run,,Mapped,Related checks only
+Shell.large,Local,Local,Local,Local,Local,K24 M84,Not run,Not run,Not run,,Mapped,Related checks only
+Shell.budget,Local,Local,Local,Local,Local,M84,Not run,Not run,Not run,,Mapped,Related checks only
+Style.theme,Local,Local,Local,Local,Local,M50 F0303 F0304 F0305 F2408 F2425,Not run,Not run,Not run,,Mapped,Related checks only
+Style.system,Local,Local,Local,Local,Local,M50 F0306 F2486 F2489,Not run,Not run,Not run,,Mapped,Related checks only
+Style.palette,Local,Local,Local,Local,Local,M50 F0307 F0365 F0366 F0367 F0368 F1679 F1735 F2409 F2410 F2426 F2427,Not run,Not run,Not run,,Mapped,Related checks only
+Style.font,Local,Local,Local,Local,Local,V02,Not run,Not run,Not run,,Mapped,Related checks only
+Style.brand,Local,Local,Local,Local,Local,K16,Not run,Not run,Not run,,Mapped,Related checks only
+Library.keep,Local,Local,Local,Local,Local,M24,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Library.favorite,Local,Local,Local,Local,Local,M24,Not run,Not run,Not run,,Mapped,Related checks only
+Library.later,Local,Local,Local,Local,Local,M24,Not run,Not run,Not run,,Mapped,Related checks only
+Library.remove,Local,Local,Local,Local,Local,M24,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Library.filter,Local,Local,Local,Local,Local,M24,Not run,Not run,Not run,,Mapped,Related checks only
+Library.empty,Local,Local,Local,Local,Local,M24,Not run,Not run,Not run,,Mapped,Related checks only
+Library.sort,Local,Local,Local,Local,Local,M24,Not run,Not run,Not run,,Mapped,Related checks only
+Library.view,Local,Local,Local,Local,Local,M24,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Library.history,Local,Local,Local,Local,Local,M24 F0631 F0845 F1277 F1278 F1284 F1704 F1944 F1950 F1951 F2675,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Library.position,Local,Local,Local,Local,Local,M24 F1092 F1378 F1397 F1410 F1431 F1483 F1484 F2026 F2029 F2031,Not run,Not run,Not run,,Mapped,Related checks only
+Library.history-page,Local,Local,Local,Local,Local,M24 F0664 F1279 F1947 F1948,Not run,Not run,Not run,,Mapped,Related checks only
+Library.forget,Local,Local,Local,Local,Local,M24 F1281 F1282 F1283 F1952,Not run,Not run,Not run,,Mapped,Related checks only
+Library.clear,Local,Local,Local,Local,Local,M24 F0026 F1280 F1953,Not run,Not run,Not run,,Mapped,Related checks only
+Library.storage,Local,Local,Local,Local,Local,M24 F0379 F0380 F0696 F2056,Not run,Not run,Not run,,Mapped,Related checks only
+Discover.dashboard,EH lead,EH lead,Unknown,Isolate,Offline error,M43 F1257 F1258 F1262 F1263 F1699 F2537,Not run,Not run,Not run,,Mapped,Scenario only
+Discover.simple,EH lead,EH lead,Unknown,Isolate,Offline error,M43 F0327 F0328 F1264 F1265 F1266 F2245 F2275,Not run,Not run,Not run,,Mapped,Related checks only
+Discover.newest,EH lead,EH lead,Unknown,Isolate,Offline error,M43 F0798,Not run,Not run,Not run,,Mapped,Related checks only
+Discover.general,EH lead,EH lead,Unknown,Isolate,Offline error,M43 F0034 F1267 F1268 F1269 F1698 F2675,Not run,Not run,Not run,,Mapped,Related checks only
+Discover.popular,EH lead,EH lead,API lead,Isolate,Offline error,M43 M57 F0627 F0661 F1261 F1317 F1318 F1319 F1700 F2675 F2705,Not run,Not run,Not run,,Mapped,Related checks only
+Discover.watched,EH lead,EH lead,Unknown,Isolate,Offline error,M43 F0630 F1682 F1683 F1684 F1685 F1703 F2675,Not run,Not run,Not run,,Mapped,Related checks only
+Discover.rank,EH lead,EH lead,Unknown,Isolate,Offline error,M43 F0628 F0629 F0662 F0962 F1260 F1320 F1321 F1322 F1323 F1324 F1701,Not run,Not run,Not run,,Mapped,Related checks only
+Discover.rank-day,EH lead,EH lead,Unknown,Isolate,Offline error,M43 F0659,Not run,Not run,Not run,,Mapped,Scenario only
+Discover.rank-month,EH lead,EH lead,Unknown,Isolate,Offline error,M43 F0658,Not run,Not run,Not run,,Mapped,Scenario only
+Discover.rank-year,EH lead,EH lead,Unknown,Isolate,Offline error,M43 F0657,Not run,Not run,Not run,,Mapped,Scenario only
+Discover.rank-all,EH lead,EH lead,Unknown,Isolate,Offline error,M43 F0656,Not run,Not run,Not run,,Mapped,Scenario only
+Discover.start,Local,Local,Local,Local,Local,M43 F0545 F2244 F2272,Not run,Not run,Not run,,Mapped,Related checks only
+Discover.all,Local,Local,Local,Local,Local,M43 F0797,Not run,Not run,Not run,,Mapped,Scenario only
+Discover.back-position,Local,Local,Local,Local,Local,M43,Not run,Not run,Not run,,Mapped,Related checks only
+Discover.refresh,Review,Review,Review,Combine,Offline error,M25 F0092 F0612 F1018 F1019 F1020 F1037 F1038 F1039 F1494 F1510,Not run,Not run,Not run,,Mapped,Related checks only
+Discover.next,EH lead,EH lead,API lead,Combine,Offline error,M25 M57 F1022 F1041 F1044 F2727,Not run,Not run,Not run,,Mapped,Related checks only
+Discover.previous,Review,Review,Review,Combine,Offline error,M25 F1021 F1040,Not run,Not run,Not run,,Mapped,Related checks only
+Discover.jump,Review,Review,Review,Combine,Offline error,M25 F0024 F0094 F1023 F1024 F1042 F1043 F1515 F2662 F2676,Not run,Not run,Not run,,Mapped,Related checks only
+Discover.range,Review,Review,Review,Combine,Offline error,M25 F0095 F0096,Not run,Not run,Not run,,Mapped,Related checks only
+Discover.count,Review,Review,Review,Combine,Offline error,M25 F0010 F0011 F0671 F0672 F0673 F0841,Not run,Not run,Not run,,Mapped,Related checks only
+Discover.dedupe,Review,Review,Review,Combine,Offline error,M25 F1032,Not run,Not run,Not run,,Mapped,Related checks only
+Discover.bad-record,Review,Review,Review,Combine,Offline error,M25 M92 F0663 F0961,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Style.styles,Local,Local,Local,Local,Local,M43 F0308 F0317 F0321 F0322 F1675 F1677 F1736 F2411 F2416 F2428 F2433 F2675,Not run,Not run,Not run,,Mapped,Related checks only
+Style.flat,Local,Local,Local,Local,Local,M43 F0309,Not run,Not run,Not run,,Mapped,Scenario only
+Style.flat-plain,Local,Local,Local,Local,Local,M43 F0310,Not run,Not run,Not run,,Mapped,Scenario only
+Style.plain,Local,Local,Local,Local,Local,M43 F0311,Not run,Not run,Not run,,Mapped,Scenario only
+Style.list,Local,Local,Local,Local,Local,M43 F0312 F2554,Not run,Not run,Not run,,Mapped,Scenario only
+Style.small,Local,Local,Local,Local,Local,M43 F0313 F2561,Not run,Not run,Not run,,Mapped,Related checks only
+Style.medium,Local,Local,Local,Local,Local,M43 F0314,Not run,Not run,Not run,,Mapped,Related checks only
+Style.large,Local,Local,Local,Local,Local,M43 F0315,Not run,Not run,Not run,,Mapped,Related checks only
+Style.columns,Local,Local,Local,Local,Local,M43 F0316 F2412 F2429,Not run,Not run,Not run,,Mapped,Related checks only
+Style.group-columns,Local,Local,Local,Local,Local,M43 F0318 F2413 F2430,Not run,Not run,Not run,,Mapped,Related checks only
+Style.book-columns,Local,Local,Local,Local,Local,M43 F0319 F2414 F2431,Not run,Not run,Not run,,Mapped,Related checks only
+Style.detail-columns,Local,Local,Local,Local,Local,M43 F0320 F2415 F2432,Not run,Not run,Not run,,Mapped,Related checks only
+Style.cover-side,Local,Local,Local,Local,Local,M43 F0323 F2417 F2434,Not run,Not run,Not run,,Mapped,Scenario only
+Style.cover-fit,Local,Local,Local,Local,Local,M43 F0324 F0325 F0326,Not run,Not run,Not run,,Mapped,Scenario only
+Style.bar,Local,Local,Local,Local,Local,M43 F0329 F0331 F0332 F2246 F2276,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Style.top,Local,Local,Local,Local,Local,M43 F0330 F0339 F2247 F2282,Not run,Not run,Not run,,Mapped,Related checks only
+Style.preload,Local,Local,Local,Local,Local,M43 F0333 F0334 F2248 F2277,Not run,Not run,Not run,,Mapped,Scenario only
+Layout.compact,Local,Local,Local,Local,Local,M43 F0288 F0289 F0290 F0291 F1300 F1301 F1307 F1697 F2673,Not run,Not run,Not run,,Mapped,Related checks only
+Layout.split,Local,Local,Local,Local,Local,M43 F0292 F0293 F0294 F0295 F1310 F2097 F2673,Not run,Not run,Not run,,Mapped,Related checks only
+Layout.desktop,Local,Local,Local,Local,Local,M43 F0296 F0297 F1292 F1293 F1294 F1297 F1299 F2673,Not run,Not run,Not run,,Mapped,Related checks only
+Layout.switch,Local,Local,Local,Local,Local,M43 M92 F0283 F0857 F1287 F2418 F2435 F2689,Not run,Not run,Not run,,Mapped,Related checks only
+Layout.orientation,Local,Local,Local,Local,Local,M43 F0284 F0285 F0286 F0287 F2419 F2420 F2421 F2436 F2437 F2438 F2689,Not run,Not run,Not run,,Mapped,Related checks only
+Layout.geometry,Local,Local,Local,Local,Local,M43 F2094 F2098 F2099,Not run,Not run,Not run,,Mapped,Related checks only
+Layout.fullscreen,Local,Local,Local,Local,Local,M43 F0345 F0346 F0527 F2100 F2259 F2289,Not run,Not run,Not run,,Mapped,Related checks only
+Layout.insets,Local,Local,Local,Local,Local,M43 F0448 F0449 F2318 F2353 F2691,Not run,Not run,Not run,,Mapped,Related checks only
+Layout.swipe,Local,Local,Local,Local,Local,M43 F0335 F2249 F2278,Not run,Not run,Not run,,Mapped,Scenario only
+Layout.menu,Local,Local,Local,Local,Local,M43 F0336 F2250 F2279,Not run,Not run,Not run,,Mapped,Scenario only
+Layout.quick,Local,Local,Local,Local,Local,M43 F0337 F2251 F2280,Not run,Not run,Not run,,Mapped,Scenario only
+Layout.gesture-width,Local,Local,Local,Local,Local,M43 F0338 F2252 F2281,Not run,Not run,Not run,,Mapped,Scenario only
+Route.clipboard,Native,Native,Native,Isolate,Offline error,M43 F0097 F0098 F0400 F1291 F2105 F2113,Not run,Not run,Not run,,Mapped,Related checks only
+Route.share,Native,Native,Native,Isolate,Offline error,M43 F1289,Not run,Not run,Not run,,Mapped,Related checks only
+Route.cli,Native,Native,Native,Isolate,Offline error,M43 M92 F0669 F0855 F1290 F2688,Not run,Not run,Not run,,Mapped,Related checks only
+Route.image,Native,Native,Native,Isolate,Offline error,M43 M92 F0856 F1270 F1271 F1274 F1276 F1715 F2688,Not run,Not run,Not run,,Mapped,Related checks only
+Route.links,Native,Native,Native,Isolate,Offline error,M43 F0407 F0408 F2695,Not run,Not run,Not run,,Mapped,Related checks only
+Route.web,Native,Native,Native,Isolate,Offline error,M43 F1686 F1713,Not run,Not run,Not run,,Mapped,Related checks only
+Search.query,Native,Native,Native,Native,Offline error,M26 M57 F0632 F0665 F0875 F1490 F1493 F1500 F1501 F1504 F1505 F1507 F1523 F1526 F1527 F1528 F1529 F1533 F1707 F1708 F2676 F2727,Not run,Not run,Not run,,Mapped,Related checks only
+Search.rank,Local,Local,Local,Local,Local,M26 F1512,Not run,Not run,Not run,,Mapped,Related checks only
+Search.suggest,EH lead,EH lead,API lead,Isolate,Offline error,M58 F0982 F1513 F1514 F2594 F2595 F2596 F2597 F2676 F2719,Not run,Not run,Not run,,Mapped,Related checks only
+Search.cache,Review,Review,Review,Isolate,Offline error,M58,Not run,Not run,Not run,,Mapped,Related checks only
+Search.collision,Review,Review,Review,Isolate,Offline error,M58,Not run,Not run,Not run,,Mapped,Related checks only
+Search.include,Local,Local,Local,Local,Local,M26 F0876 F2598,Not run,Not run,Not run,,Mapped,Related checks only
+Search.exclude,Local,Local,Local,Local,Local,M26,Not run,Not run,Not run,,Mapped,Related checks only
+Search.invert,Local,Local,Local,Local,Local,M26,Not run,Not run,Not run,,Mapped,Related checks only
+Search.remove,Local,Local,Local,Local,Local,M26 F0636 F0670 F2593,Not run,Not run,Not run,,Mapped,Related checks only
+Search.translate,Native,Native,Native,Native,Local,M58 F0813 F0814 F0815 F0816 F0817 F0818 F0819 F0820 F0821 F0822 F0823 F0824 F0828,Not run,Not run,Not run,,Mapped,Related checks only
+Search.example,Native,Native,Native,Native,Local,M58,Not run,Not run,Not run,,Mapped,Related checks only
+Search.unsupported,Review,Review,Review,Isolate,Offline error,M58,Not run,Not run,Not run,,Mapped,Related checks only
+Search.sources,Native,Native,Native,Native,Offline error,M25 F0958 F1029 F1516,Not run,Not run,Not run,,Mapped,Related checks only
+Search.partial,Review,Review,Review,Combine,Offline error,M25 F0091 F0666,Not run,Not run,Not run,,Mapped,Related checks only
+Search.retry,Review,Review,Review,Combine,Offline error,M25,Not run,Not run,Not run,,Mapped,Related checks only
+Search.mixed,Local,Local,Local,Native,Offline error,M25,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Search.stale,Review,Review,Review,Combine,Offline error,M25,Not run,Not run,Not run,,Mapped,Related checks only
+Search.clear,Local,Local,Local,Local,Local,M25 F1518,Not run,Not run,Not run,,Mapped,Related checks only
+Search.cards,Native,Native,Native,Native,Local,M25 F0838 F0848 F0850 F1015 F1016 F1035 F1036 F1045 F2550,Not run,Not run,Not run,,Mapped,Related checks only
+Search.save,Local,Local,Local,Local,Local,M26 F1030 F1255 F1503 F1532,Not run,Not run,Not run,,Mapped,Related checks only
+Search.restore,Local,Local,Local,Local,Local,M26,Not run,Not run,Not run,,Mapped,Scenario only
+Search.delete,Local,Local,Local,Local,Local,M26,Not run,Not run,Not run,,Mapped,Scenario only
+Filter.scope,EH lead,EH lead,Unknown,Isolate,Offline error,M44 F0620 F0626 F0864 F1025,Not run,Not run,Not run,,Mapped,Related checks only
+Filter.file,EH lead,EH lead,Unknown,Isolate,Offline error,M44 M92 F0667 F0985 F1511 F2676 F2701,Not run,Not run,Not run,,Mapped,Related checks only
+Filter.exact,EH lead,EH lead,Unknown,Isolate,Offline error,M44 F0802,Not run,Not run,Not run,,Mapped,Related checks only
+Filter.partial,EH lead,EH lead,Unknown,Isolate,Offline error,M44 F0803,Not run,Not run,Not run,,Mapped,Related checks only
+Filter.language,EH lead,EH lead,Unknown,Isolate,Offline error,M44 F0877,Not run,Not run,Not run,,Mapped,Related checks only
+Filter.name,EH lead,EH lead,Unknown,Isolate,Offline error,M44 F0637,Not run,Not run,Not run,,Mapped,Related checks only
+Filter.tags,EH lead,EH lead,Unknown,Isolate,Offline error,M44 F0638,Not run,Not run,Not run,,Mapped,Related checks only
+Filter.description,EH lead,EH lead,Unknown,Isolate,Offline error,M44 F0639,Not run,Not run,Not run,,Mapped,Related checks only
+Filter.expunged,EH lead,EH lead,Unknown,Isolate,Offline error,M44 F0640 F0878,Not run,Not run,Not run,,Mapped,Scenario only
+Filter.torrents,EH lead,EH lead,Unknown,Isolate,Offline error,M44 F0641 F0879,Not run,Not run,Not run,,Mapped,Scenario only
+Filter.low,EH lead,EH lead,Unknown,Isolate,Offline error,M44 F0642,Not run,Not run,Not run,,Mapped,Related checks only
+Filter.down,EH lead,EH lead,Unknown,Isolate,Offline error,M44 F0643,Not run,Not run,Not run,,Mapped,Related checks only
+Filter.min,EH lead,EH lead,Unknown,Isolate,Offline error,M44 F0644 F0880,Not run,Not run,Not run,,Mapped,Related checks only
+Filter.max,EH lead,EH lead,Unknown,Isolate,Offline error,M44 F0645 F0881,Not run,Not run,Not run,,Mapped,Related checks only
+Filter.interval,EH lead,EH lead,Unknown,Isolate,Offline error,M44 F0646 F0647 F0648 F2599,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Filter.rating,EH lead,EH lead,Unknown,Isolate,Offline error,M44 F0649 F0882,Not run,Not run,Not run,,Mapped,Scenario only
+Filter.ignore-language,EH lead,EH lead,Unknown,Isolate,Offline error,M44 F0650 F0883,Not run,Not run,Not run,,Mapped,Related checks only
+Filter.ignore-uploader,EH lead,EH lead,Unknown,Isolate,Offline error,M44 F0651 F0884,Not run,Not run,Not run,,Mapped,Related checks only
+Filter.ignore-tags,EH lead,EH lead,Unknown,Isolate,Offline error,M44 F0652 F0885,Not run,Not run,Not run,,Mapped,Related checks only
+Filter.favorite,EH lead,EH lead,Unknown,Isolate,Offline error,M44 F0660 F0886,Not run,Not run,Not run,,Mapped,Related checks only
+Filter.fav-title,EH lead,EH lead,Unknown,Isolate,Offline error,M44 F0653,Not run,Not run,Not run,,Mapped,Related checks only
+Filter.fav-tags,EH lead,EH lead,Unknown,Isolate,Offline error,M44 F0654,Not run,Not run,Not run,,Mapped,Related checks only
+Filter.fav-note,EH lead,EH lead,Unknown,Isolate,Offline error,M44 F0655,Not run,Not run,Not run,,Mapped,Related checks only
+Category.doujinshi,Native,Native,Native,Combine,Offline error,M44 F0865,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Category.manga,Native,Native,Native,Combine,Offline error,M44 F0866,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Category.artist-cg,Native,Native,Native,Combine,Offline error,M44 F0867,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Category.game-cg,Native,Native,Native,Combine,Offline error,M44 F0868,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Category.western,Native,Native,Native,Combine,Offline error,M44 F0869,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Category.non-h,Native,Native,Native,Combine,Offline error,M44 F0870,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Category.image-set,Native,Native,Native,Combine,Offline error,M44 F0871,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Category.cosplay,Native,Native,Native,Combine,Offline error,M44 F0872,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Category.asian,Native,Native,Native,Combine,Offline error,M44 F0873,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Category.misc,Native,Native,Native,Combine,Offline error,M44 F0874,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Query.inherit,Local,Local,Local,Local,Local,M44 F0348 F0349 F0350 F0351 F0352 F0353 F0354 F2260 F2290,Not run,Not run,Not run,,Mapped,Related checks only
+Query.config,Local,Local,Local,Local,Local,M44 F0615 F0863 F2588,Not run,Not run,Not run,,Mapped,Related checks only
+Query.reset,Local,Local,Local,Local,Local,M44 F2591,Not run,Not run,Not run,,Mapped,Related checks only
+Query.delete,Local,Local,Local,Local,Local,M44 F2592,Not run,Not run,Not run,,Mapped,Related checks only
+Query.validate,Local,Local,Local,Local,Local,M44 F0623 F0624 F0625,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Query.tab-add,Local,Local,Local,Local,Local,M44 F0616 F0621 F0888 F0889 F1497,Not run,Not run,Not run,,Mapped,Related checks only
+Query.tab-edit,Local,Local,Local,Local,Local,M44 F0617,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Query.tab-delete,Local,Local,Local,Local,Local,M44 F1498,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Query.tab-order,Local,Local,Local,Local,Local,M44 F0093 F0668,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Query.tab-switch,Local,Local,Local,Local,Local,M44 F1495 F1496 F1499,Not run,Not run,Not run,,Mapped,Related checks only
+Query.quick,Local,Local,Local,Local,Local,M44 F0796 F1534 F1714 F2015,Not run,Not run,Not run,,Mapped,Related checks only
+Query.quick-add,Local,Local,Local,Local,Local,M44 F0618 F0622 F2019,Not run,Not run,Not run,,Mapped,Related checks only
+Query.quick-update,Local,Local,Local,Local,Local,M44 F0619 F2022,Not run,Not run,Not run,,Mapped,Related checks only
+Query.quick-order,Local,Local,Local,Local,Local,M44 F2021,Not run,Not run,Not run,,Mapped,Related checks only
+Query.quick-delete,Local,Local,Local,Local,Local,M44 F2020,Not run,Not run,Not run,,Mapped,Related checks only
+Query.record,Local,Local,Local,Local,Local,M44 F0887 F1522 F2043 F2047,Not run,Not run,Not run,,Mapped,Related checks only
+Query.hide,Local,Local,Local,Local,Local,M44 F1524,Not run,Not run,Not run,,Mapped,Related checks only
+Query.translate,Local,Local,Local,Local,Local,M44 F1525 F2050,Not run,Not run,Not run,,Mapped,Related checks only
+Query.forget,Local,Local,Local,Local,Local,M44 F1519 F1521 F2048,Not run,Not run,Not run,,Mapped,Related checks only
+Query.clear,Local,Local,Local,Local,Local,M44 F1520 F2049,Not run,Not run,Not run,,Mapped,Related checks only
+Query.tags,Local,Local,Local,Local,Local,M44 F0173 F0298 F1034 F1628 F2077 F2081 F2082 F2083 F2084 F2242 F2273,Not run,Not run,Not run,,Mapped,Related checks only
+Query.update,Local,Local,Local,Local,Local,M44 F0299 F0300 F2080,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Query.order,Local,Local,Local,Local,Local,M44 F0301 F0302 F2072 F2075 F2243 F2274,Not run,Not run,Not run,,Mapped,Related checks only
+Details.open,Native,Native,Native,Isolate,Local,M27 M57 F0121 F0836 F0842 F0959 F0960 F1026 F1059 F1061 F1065 F1095 F1517 F1710 F2551 F2707,Not run,Not run,Not run,,Mapped,Related checks only
+Details.metadata,Review,Review,Review,Isolate,Offline error,M27 F0185 F0186 F0187 F0188 F0189 F2549,Not run,Not run,Not run,,Mapped,Related checks only
+Details.tag,Native,Native,Native,Isolate,Local,M27 F0789 F0837 F0852 F1083 F2601 F2604 F2605 F2608 F2611 F2614 F2615 F2676,Not run,Not run,Not run,,Mapped,Related checks only
+Details.titles,EH lead,EH lead,Unknown,Isolate,Offline error,M45 F0183 F0184 F0355 F0356 F2253 F2283,Not run,Not run,Not run,,Mapped,Related checks only
+Details.japanese,EH lead,EH lead,Unknown,Isolate,Offline error,M45 F2398,Not run,Not run,Not run,,Mapped,Related checks only
+Details.similar,EH lead,EH lead,Unknown,Isolate,Offline error,M45 F0106 F1074,Not run,Not run,Not run,,Mapped,Related checks only
+Details.uploader,EH lead,EH lead,Unknown,Isolate,Offline error,M45 F0117 F1075,Not run,Not run,Not run,,Mapped,Related checks only
+Details.parent,EH lead,EH lead,Unknown,Isolate,Offline error,M45 F0176,Not run,Not run,Not run,,Mapped,Related checks only
+Details.newer,EH lead,EH lead,Unknown,Isolate,Offline error,M45 F0162,Not run,Not run,Not run,,Mapped,Related checks only
+Details.refresh,EH lead,EH lead,Unknown,Isolate,Offline error,M45 F0126 F1068 F1094,Not run,Not run,Not run,,Mapped,Related checks only
+Details.deleted,EH lead,EH lead,Unknown,Isolate,Offline error,M45 F1066,Not run,Not run,Not run,,Mapped,Related checks only
+Details.restricted,EH lead,EH lead,Unknown,Isolate,Offline error,M45 F0123 F0124 F0125,Not run,Not run,Not run,,Mapped,Related checks only
+Details.history,EH lead,EH lead,Unknown,Isolate,Offline error,M45 F1079 F2553,Not run,Not run,Not run,,Mapped,Related checks only
+Details.reset,Local,Local,Local,Local,Local,M45 F0025 F1089 F2030,Not run,Not run,Not run,,Mapped,Related checks only
+Details.link,Local,Local,Local,Local,Local,M45 F0182 F1060,Not run,Not run,Not run,,Mapped,Related checks only
+Details.share,Local,Local,Local,Local,Local,M45 F1081 F2682,Not run,Not run,Not run,,Mapped,Related checks only
+Details.preview,Native,Native,Native,Isolate,Local,M27 F0127 F0853 F1067 F1096 F1097 F1099 F1101 F1712 F2639,Not run,Not run,Not run,,Mapped,Related checks only
+Details.jump,Review,Review,Review,Isolate,Offline error,M27 F1078 F1100,Not run,Not run,Not run,,Mapped,Related checks only
+Favorite.list,EH lead,EH lead,API lead,Isolate,Offline error,M45 M57 F0965 F1252 F1253 F1256 F1702 F2675 F2731,Not run,Not run,Not run,,Mapped,Related checks only
+Favorite.choose,EH lead,EH lead,Unknown,Isolate,Offline error,M45 F0101 F0113 F0132 F0964 F1070 F2543,Not run,Not run,Not run,,Mapped,Related checks only
+Favorite.add,EH lead,EH lead,API lead,Isolate,Offline error,M45 M57 F0128 F0129 F0967 F2187 F2552 F2682 F2710,Not run,Not run,Not run,,Mapped,Related checks only
+Favorite.remove,EH lead,EH lead,API lead,Isolate,Offline error,M45 M57 F0130 F0131 F0968 F2188 F2711,Not run,Not run,Not run,,Mapped,Related checks only
+Favorite.note,EH lead,EH lead,Unknown,Isolate,Offline error,M45 F0115 F0116 F0133 F0849 F2546,Not run,Not run,Not run,,Mapped,Related checks only
+Favorite.default,EH lead,EH lead,Unknown,Isolate,Offline error,M45 F0114 F0340 F0341 F0347 F2257 F2287 F2467 F2474,Not run,Not run,Not run,,Mapped,Related checks only
+Favorite.counts,EH lead,EH lead,Unknown,Isolate,Offline error,M45 F2180 F2181 F2182 F2186,Not run,Not run,Not run,,Mapped,Related checks only
+Favorite.sort,EH lead,EH lead,Unknown,Isolate,Offline error,M45 F0633 F0634 F0635 F0966 F1254 F2547,Not run,Not run,Not run,,Mapped,Related checks only
+Community.rate,EH lead,EH lead,Unknown,Isolate,Offline error,M45 F0102 F0112 F0134 F0135 F0963 F1071 F2586 F2682,Not run,Not run,Not run,,Mapped,Scenario only
+Community.statistics,EH lead,EH lead,Unknown,Isolate,Offline error,M45 F0105 F0145 F0146 F0147 F0148 F0149 F0851 F0974 F1077 F2555 F2557 F2682,Not run,Not run,Not run,,Mapped,Related checks only
+Community.images,EH lead,EH lead,Unknown,Isolate,Offline error,M45 F0150,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Community.rank,EH lead,EH lead,Unknown,Isolate,Offline error,M45 F0151 F0152 F0153 F0154,Not run,Not run,Not run,,Mapped,Related checks only
+Community.comments,EH lead,EH lead,API lead,Isolate,Offline error,M45 M57 F0119 F0196 F0359 F0360 F0788 F0840 F1047 F1053 F1711 F2255 F2285 F2686 F2722,Not run,Not run,Not run,,Mapped,Related checks only
+Community.all,EH lead,EH lead,Unknown,Isolate,Offline error,M45 M92 F0118 F0361 F0362 F2256 F2286 F2693,Not run,Not run,Not run,,Mapped,Related checks only
+Community.post,EH lead,EH lead,API lead,Isolate,Offline error,M45 M57 F0190 F0192 F0193 F0197 F0198 F0983 F1049 F2531 F2533 F2686 F2723,Not run,Not run,Not run,,Mapped,Related checks only
+Community.edit,EH lead,EH lead,Unknown,Isolate,Offline error,M45 F0120 F0191 F0984 F1051,Not run,Not run,Not run,,Mapped,Related checks only
+Community.vote,EH lead,EH lead,Unknown,Isolate,Offline error,M45 F0194 F0195 F0981 F1050 F1057 F1058 F1080 F2686,Not run,Not run,Not run,,Mapped,Related checks only
+Community.score,EH lead,EH lead,Unknown,Isolate,Offline error,M45 F2534,Not run,Not run,Not run,,Mapped,Related checks only
+Community.link,EH lead,EH lead,Unknown,Isolate,Offline error,M45 F1055,Not run,Not run,Not run,,Mapped,Related checks only
+Tag.add,EH lead,EH lead,Unknown,Isolate,Offline error,M45 F0174 F0175 F0363 F0364 F1084 F2510 F2512 F2513 F2514,Not run,Not run,Not run,,Mapped,Related checks only
+Tag.status,EH lead,EH lead,Unknown,Isolate,Offline error,M45 F0357 F0358 F1085 F2254 F2284 F2617,Not run,Not run,Not run,,Mapped,Related checks only
+Tag.vote,EH lead,EH lead,Unknown,Isolate,Offline error,M45 F0136 F0807 F0808 F0980 F2618 F2619 F2685,Not run,Not run,Not run,,Mapped,Related checks only
+Tag.sets,EH lead,EH lead,Unknown,Isolate,Offline error,M45 F0262 F0263 F0274 F0801 F0806 F0811 F0812 F0890 F0973 F1614 F1616 F1623 F1629 F1737 F2206 F2207 F2211 F2212 F2625 F2636 F2638,Not run,Not run,Not run,,Mapped,Related checks only
+Tag.search,EH lead,EH lead,Unknown,Isolate,Offline error,M45 F1619 F1620 F1621 F1622,Not run,Not run,Not run,,Mapped,Related checks only
+Tag.create,EH lead,EH lead,Unknown,Isolate,Offline error,M45 F0140 F0143 F0144 F0172 F2624,Not run,Not run,Not run,,Mapped,Related checks only
+Tag.follow,EH lead,EH lead,Unknown,Isolate,Offline error,M45 F0141 F0804 F0809 F0975 F2620 F2685,Not run,Not run,Not run,,Mapped,Related checks only
+Tag.hide,EH lead,EH lead,Unknown,Isolate,Offline error,M45 F0142 F0268 F0805 F0810 F2685,Not run,Not run,Not run,,Mapped,Related checks only
+Tag.default,EH lead,EH lead,Unknown,Isolate,Offline error,M45 F0342 F0343 F0344 F2208 F2258 F2288 F2468 F2475,Not run,Not run,Not run,,Mapped,Related checks only
+Tag.color,EH lead,EH lead,Unknown,Isolate,Offline error,M45 F0271 F0275 F0977 F1624,Not run,Not run,Not run,,Mapped,Related checks only
+Tag.edit,EH lead,EH lead,Unknown,Isolate,Offline error,M45 F0269 F0270 F0273 F0276 F0978 F1615 F1625 F1627 F2621 F2622 F2626 F2631 F2634,Not run,Not run,Not run,,Mapped,Related checks only
+Tag.weight,EH lead,EH lead,Unknown,Isolate,Offline error,M45 F0272 F2628 F2629,Not run,Not run,Not run,,Mapped,Related checks only
+Tag.delete,EH lead,EH lead,Unknown,Isolate,Offline error,M45 F0277 F0278 F0976 F1626 F2623 F2630,Not run,Not run,Not run,,Mapped,Related checks only
+Tag.local,Local,Local,Local,Local,Local,M45 F0264 F0265 F0266 F0267 F0279,Not run,Not run,Not run,,Mapped,Related checks only
+Tag.highlight,Local,Local,Local,Local,Local,M45 F1093 F1275,Not run,Not run,Not run,,Mapped,Related checks only
+Reader.open,Local,Local,Local,Local,Local,M27 F0099 F0861 F0862 F1091 F1325 F1328 F1433 F1437 F1489 F1694 F2587,Not run,Not run,Not run,,Mapped,Related checks only
+Reader.turn,Local,Local,Local,Local,Local,M27 F0210 F0211 F1333 F1334 F1369 F1370 F1371 F1372 F1384 F1385 F1386 F1387 F1402 F1403 F1404 F1405 F1418 F1419 F1420 F1421 F1468 F1469,Not run,Not run,Not run,,Mapped,Related checks only
+Reader.left-right,Local,Local,Local,Local,Local,M27 F0540 F0541 F1331 F1332 F1466 F1467,Not run,Not run,Not run,,Mapped,Related checks only
+Reader.spread,Local,Local,Local,Local,Local,M27 F0522 F1366 F1367 F1379 F1380,Not run,Not run,Not run,,Mapped,Related checks only
+Reader.direction,Local,Local,Local,Local,Local,M27 F0440 F1460 F2314 F2352,Not run,Not run,Not run,,Mapped,Related checks only
+Reader.bounds,Local,Local,Local,Local,Local,M27 F0500 F0501,Not run,Not run,Not run,,Mapped,Related checks only
+Reader.seek,Local,Local,Local,Local,Local,M27 F1326 F1327 F1335 F1336 F1337 F1373 F1374 F1388 F1389 F1406 F1407 F1422 F1423 F1471,Not run,Not run,Not run,,Mapped,Related checks only
+Reader.fit,Local,Local,Local,Local,Local,M27,Not run,Not run,Not run,,Mapped,Related checks only
+Reader.slider,Local,Local,Local,Local,Local,M27 F0477 F1472 F1473 F2305 F2347,Not run,Not run,Not run,,Mapped,Related checks only
+Reader.direct,Local,Local,Local,Local,Local,M27,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Reader.retry,Local,Local,Local,Local,Local,M27 F0200 F1448,Not run,Not run,Not run,,Mapped,Related checks only
+Reader.exit,Local,Local,Local,Local,Local,M27,Not run,Not run,Not run,,Mapped,Related checks only
+Reader.page,Native,Native,Native,Isolate,Local,M27 M57 F0201 F0202 F0203 F0204 F0208 F0209 F0846 F0847 F0969 F1443 F1444 F1445 F1446 F1447 F2677 F2707,Not run,Not run,Not run,,Mapped,Related checks only
+Mode.vertical,Local,Local,Local,Local,Local,M46 F0483 F1412 F1413 F1432 F2674,Not run,Not run,Not run,,Mapped,Related checks only
+Mode.ltr,Local,Local,Local,Local,Local,M46 F0484 F1399 F1400 F1411 F2674,Not run,Not run,Not run,,Mapped,Related checks only
+Mode.ltr-wide,Local,Local,Local,Local,Local,M46 F0485,Not run,Not run,Not run,,Mapped,Related checks only
+Mode.rtl,Local,Local,Local,Local,Local,M46 F0486 F2674,Not run,Not run,Not run,,Mapped,Related checks only
+Mode.rtl-wide,Local,Local,Local,Local,Local,M46 F0487,Not run,Not run,Not run,,Mapped,Related checks only
+Mode.ltr-pair,Local,Local,Local,Local,Local,M46 F0488 F2674,Not run,Not run,Not run,,Mapped,Related checks only
+Mode.rtl-pair,Local,Local,Local,Local,Local,M46 F0489 F2674,Not run,Not run,Not run,,Mapped,Related checks only
+Mode.ltr-scroll,Local,Local,Local,Local,Local,M46 F0490 F1381 F1382 F1398 F2674,Not run,Not run,Not run,,Mapped,Related checks only
+Mode.rtl-scroll,Local,Local,Local,Local,Local,M46 F0491 F2674,Not run,Not run,Not run,,Mapped,Related checks only
+Mode.first,Local,Local,Local,Local,Local,M46 F0523 F0524 F0525 F0526 F1338 F1375 F1459 F1477 F2332 F2333 F2334 F2371 F2372 F2373,Not run,Not run,Not run,,Mapped,Related checks only
+Mode.webtoon,Local,Local,Local,Local,Local,M46 F0443 F0444 F0447 F2337 F2377,Not run,Not run,Not run,,Mapped,Related checks only
+Mode.previous,Local,Local,Local,Local,Local,M46 M92 F0502 F0504 F1434 F1478 F1482 F2690,Not run,Not run,Not run,,Mapped,Related checks only
+Mode.next,Local,Local,Local,Local,Local,M46 M92 F0498 F0499 F0503 F0505 F0506 F1480 F2312 F2365 F2690,Not run,Not run,Not run,,Mapped,Related checks only
+Mode.immersion,Local,Local,Local,Local,Local,M46 M92 F0238 F0431 F0435 F0436 F1451 F1452 F1486 F1487 F1488 F1665 F1720 F2298 F2299 F2341 F2691 F2692,Not run,Not run,Not run,,Mapped,Scenario only
+Input.menu,Local,Local,Local,Local,Local,M46 F0213 F0497 F1461 F1470 F2311 F2364,Not run,Not run,Not run,,Mapped,Scenario only
+Input.awake,Local,Local,Local,Local,Local,M46 F0432 F2300 F2342,Not run,Not run,Not run,,Mapped,Scenario only
+Input.brightness,Local,Local,Local,Local,Local,M46 F0433 F1453 F1454 F2301 F2302 F2343 F2344,Not run,Not run,Not run,,Mapped,Scenario only
+Input.space,Local,Local,Local,Local,Local,M46 F0434 F2303 F2345,Not run,Not run,Not run,,Mapped,Scenario only
+Input.orientation,Local,Local,Local,Local,Local,M46 F0437 F0438 F0439 F1455 F1456 F1457 F2313 F2351,Not run,Not run,Not run,,Mapped,Related checks only
+Input.direction,Local,Local,Local,Local,Local,M46 F0441 F0442 F0445 F0446 F2315 F2316 F2317 F2376 F2378 F2379,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Input.width,Local,Local,Local,Local,Local,M46 F0450 F0451 F0452 F1415 F1666 F1667 F1668 F2319 F2320 F2321 F2354 F2355 F2356,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Input.preset,Local,Local,Local,Local,Local,M46 F0453 F0454 F0455 F0456 F0457 F0891 F1669 F1671 F1732 F2322 F2357,Not run,Not run,Not run,,Mapped,Related checks only
+Input.ratio,Local,Local,Local,Local,Local,M46 F0458 F0466 F0467 F0468 F0469 F0470 F0471,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Input.action,Local,Local,Local,Local,Local,M46 F0459 F0460 F0461 F0462 F0463 F0464 F0465 F1465 F1672,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Input.guide,Local,Local,Local,Local,Local,M46 F0472 F0473 F1440 F1441 F2668,Not run,Not run,Not run,,Mapped,Related checks only
+Input.strip,Local,Local,Local,Local,Local,M46 F0476 F1474 F1475 F2304 F2346,Not run,Not run,Not run,,Mapped,Scenario only
+Input.overlay,Local,Local,Local,Local,Local,M46 F0478 F2306 F2348,Not run,Not run,Not run,,Mapped,Scenario only
+Input.interval,Local,Local,Local,Local,Local,M46 F0479 F2325 F2349 F2494,Not run,Not run,Not run,,Mapped,Scenario only
+Input.auto,Local,Local,Local,Local,Local,M46 F0480 F1339 F1340 F1376 F1394 F1408 F1428 F1462 F1463 F1464 F2326 F2350,Not run,Not run,Not run,,Mapped,Scenario only
+Input.scroll,Local,Local,Local,Local,Local,M46 F0481 F0520 F0521 F1395 F1429,Not run,Not run,Not run,,Mapped,Scenario only
+Input.timed,Local,Local,Local,Local,Local,M46 F0482 F1377 F1396 F1409 F1430,Not run,Not run,Not run,,Mapped,Scenario only
+Input.volume,Local,Local,Local,Local,Local,M46 F0492 F0493 F1449 F1450 F2087 F2092 F2093 F2307 F2360,Not run,Not run,Not run,,Mapped,Scenario only
+Input.animation,Local,Local,Local,Local,Local,M46 F0494 F2308 F2361,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Input.double,Local,Local,Local,Local,Local,M46 F0495 F2309 F2362,Not run,Not run,Not run,,Mapped,Scenario only
+Input.drag,Local,Local,Local,Local,Local,M46 F0496 F2310 F2363,Not run,Not run,Not run,,Mapped,Scenario only
+Input.autozoom,Local,Local,Local,Local,Local,M46 F0542 F0543,Not run,Not run,Not run,,Mapped,Scenario only
+Input.gesture,Local,Local,Local,Local,Local,M46 F0507 F1479,Not run,Not run,Not run,,Mapped,Related checks only
+Input.stride,Local,Local,Local,Local,Local,M46 F0326 F0508 F0509 F2327 F2366,Not run,Not run,Not run,,Mapped,Scenario only
+Input.image,Local,Local,Local,Local,Local,M46 F0513 F1390 F1391 F1424 F1425,Not run,Not run,Not run,,Mapped,Scenario only
+Input.screen,Local,Local,Local,Local,Local,M46 F0514 F1392 F1393 F1426 F1427,Not run,Not run,Not run,,Mapped,Scenario only
+Input.limit,Local,Local,Local,Local,Local,M46 F0510 F0511 F0512 F2335 F2336 F2374 F2375,Not run,Not run,Not run,,Mapped,Related checks only
+Input.online-distance,Local,Local,Local,Local,Local,M46 F0515 F0517 F2328 F2367,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Input.offline-distance,Local,Local,Local,Local,Local,M46 F0516 F2329 F2368,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Input.online-pages,Local,Local,Local,Local,Local,M46 F0518 F2330 F2369,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Input.offline-pages,Local,Local,Local,Local,Local,M46 F0519 F2331 F2370,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Input.shortcuts,Local,Local,Local,Local,Local,M46 F0528 F0529 F0530 F0531 F0535 F0536 F1630 F1633 F1634 F1635 F1731 F2189 F2190 F2191 F2192 F2193 F2198 F2581,Not run,Not run,Not run,,Mapped,Related checks only
+Input.clear,Local,Local,Local,Local,Local,M46 F0532 F1637,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Input.reset,Local,Local,Local,Local,Local,M46 F0533 F0534 F1638 F2197 F2199,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Input.mouse,Local,Local,Local,Local,Local,M46 F0537 F0538 F0539 F1632 F1636 F2582 F2583 F2584 F2585,Not run,Not run,Not run,,Mapped,Related checks only
+Input.wheel,Local,Local,Local,Local,Local,M46 F0224 F0243 F0371 F0372 F1341 F1364 F1365 F1639 F1727 F2200 F2201 F2205 F2642 F2643 F2644,Not run,Not run,Not run,,Mapped,Related checks only
+Image.single,Local,Local,Local,Local,Local,M46 F1681 F1695,Not run,Not run,Not run,,Mapped,Scenario only
+Image.menu,Local,Local,Local,Local,Local,M46 F1342 F1343 F1344 F1345 F1346 F1347 F1348 F1349,Not run,Not run,Not run,,Mapped,Scenario only
+Image.share,Local,Local,Local,Local,Local,M46 F0214 F1350 F1351 F1352,Not run,Not run,Not run,,Mapped,Scenario only
+Image.copy,Local,Local,Local,Local,Local,M46 F0215 F1353 F1354 F1355,Not run,Not run,Not run,,Mapped,Scenario only
+Image.save,Local,Local,Local,Local,Local,M46 F0216 F1356 F1358 F1359 F1363,Not run,Not run,Not run,,Mapped,Related checks only
+Image.permission,Local,Local,Local,Local,Local,M46 F0825 F0826 F0827 F1361 F1362,Not run,Not run,Not run,,Mapped,Related checks only
+Image.viewer,Local,Local,Local,Local,Local,M46 F0474 F0475 F2323 F2324 F2358 F2359,Not run,Not run,Not run,,Mapped,Related checks only
+Image.original,EH lead,EH lead,Unknown,Isolate,Offline error,M46 F1357,Not run,Not run,Not run,,Mapped,Related checks only
+Image.url,EH lead,EH lead,Unknown,Isolate,Offline error,M46 F0217 F1360,Not run,Not run,Not run,,Mapped,Related checks only
+Enhance.models,Local,Local,Local,Local,Local,M46 F0551 F1583 F1744 F2060 F2439,Not run,Not run,Not run,,Mapped,Related checks only
+Enhance.path,Local,Local,Local,Local,Local,M46 F0552 F2440 F2446,Not run,Not run,Not run,,Mapped,Related checks only
+Enhance.choose,Local,Local,Local,Local,Local,M46 F0553 F0554 F0555 F0556 F2441 F2447 F2449 F2450,Not run,Not run,Not run,,Mapped,Related checks only
+Enhance.device,Local,Local,Local,Local,Local,M46 F2442 F2448,Not run,Not run,Not run,,Mapped,Related checks only
+Enhance.online,Local,Local,Local,Local,Local,M46 F0557,Not run,Not run,Not run,,Mapped,Related checks only
+Enhance.run,Local,Local,Local,Local,Local,M46 F0403 F0406 F0602 F1476 F2057 F2061,Not run,Not run,Not run,,Mapped,Related checks only
+Enhance.stop,Local,Local,Local,Local,Local,M46 F0404 F2062,Not run,Not run,Not run,,Mapped,Related checks only
+Enhance.delete,Local,Local,Local,Local,Local,M46 F0405 F2063,Not run,Not run,Not run,,Mapped,Related checks only
+Transfer.queue,Native,Native,Native,Isolate,Offline error,M28 F0100 F0107 F0137 F0979 F1069 F1852 F1857 F2538 F2677,Not run,Not run,Not run,,Mapped,Related checks only
+Transfer.workers,Native,Native,Native,Isolate,Offline error,M28,Not run,Not run,Not run,,Mapped,Related checks only
+Transfer.pause,Native,Native,Native,Isolate,Offline error,M28 F0109 F0139 F0206 F1860 F1861,Not run,Not run,Not run,,Mapped,Related checks only
+Transfer.resume,Native,Native,Native,Isolate,Offline error,M28 F0108 F0138 F1863 F1864,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Transfer.cancel,Native,Native,Native,Isolate,Offline error,M28,Not run,Not run,Not run,,Mapped,Related checks only
+Transfer.dismiss,Review,Review,Review,Isolate,Offline error,M28,Not run,Not run,Not run,,Mapped,Related checks only
+Transfer.retry,Native,Native,Native,Isolate,Offline error,M28 F0571 F1887 F1925,Not run,Not run,Not run,,Mapped,Related checks only
+Transfer.collision,Native,Native,Native,Isolate,Offline error,M28,Not run,Not run,Not run,,Mapped,Related checks only
+Transfer.png,Native,Native,Native,Isolate,Offline error,M28,Not run,Not run,Not run,,Mapped,Related checks only
+Transfer.offline,Local,Local,Local,Local,Local,M28 F0110 F0166 F0570 F0573 F1217 F1242,Not run,Not run,Not run,,Mapped,Related checks only
+Transfer.corrupt,Local,Local,Local,Local,Local,M48,Not run,Not run,Not run,,Mapped,Related checks only
+Transfer.integrity,Review,Review,Review,Isolate,Offline error,M28,Not run,Not run,Not run,,Mapped,Related checks only
+Transfer.storage,Review,Review,Review,Isolate,Offline error,M28,Not run,Not run,Not run,,Mapped,Related checks only
+Transfer.metadata,Local,Local,Local,Local,Local,M47 F0705 F0706 F1831 F1832 F1905,Not run,Not run,Not run,,Mapped,Related checks only
+Transfer.manual,Local,Local,Local,Local,Local,M47 F0712 F0713 F0714 F0715 F0716 F0717 F1608 F1807 F1808 F1879 F1880 F2677,Not run,Not run,Not run,,Mapped,Related checks only
+Transfer.startup,Local,Local,Local,Local,Local,M47 F0718 F0719 F2148 F2169 F2677,Not run,Not run,Not run,,Mapped,Related checks only
+Download.quality,Review,Review,Review,Isolate,Offline error,M47 F0157 F0158 F0682 F0683 F0684 F0685 F0689 F0690 F0691 F2131 F2156,Not run,Not run,Not run,,Mapped,Related checks only
+Download.priority,Review,Review,Review,Isolate,Offline error,M47 F0581 F0582 F0583 F0585 F1215 F1219 F1872 F2680,Not run,Not run,Not run,,Mapped,Related checks only
+Download.equal,Review,Review,Review,Isolate,Offline error,M47 F0702 F0703 F2143 F2164,Not run,Not run,Not run,,Mapped,Related checks only
+Download.concurrency,Review,Review,Review,Isolate,Offline error,M47 F0695 F2140 F2161,Not run,Not run,Not run,,Mapped,Related checks only
+Download.rate,Review,Review,Review,Isolate,Offline error,M47 F0697 F0698 F0699 F0700 F2141 F2142 F2162 F2163,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Download.timeout,Review,Review,Review,Isolate,Offline error,M47 F0701,Not run,Not run,Not run,,Mapped,Related checks only
+Download.pause,Review,Review,Review,Isolate,Offline error,M47 F0598 F1143 F1203 F1213 F1859,Not run,Not run,Not run,,Mapped,Related checks only
+Download.resume,Review,Review,Review,Isolate,Offline error,M47 F0597 F1142 F1212 F1862,Not run,Not run,Not run,,Mapped,Related checks only
+Download.redo,Review,Review,Review,Isolate,Offline error,M47 F0559 F1216 F1869 F1870,Not run,Not run,Not run,,Mapped,Related checks only
+Download.image,Review,Review,Review,Isolate,Offline error,M47 F1871,Not run,Not run,Not run,,Mapped,Related checks only
+Download.errors,Review,Review,Review,Isolate,Offline error,M47 F0606 F0607 F0608 F0609,Not run,Not run,Not run,,Mapped,Related checks only
+Download.update,EH lead,EH lead,Unknown,Isolate,Offline error,M47 F0111 F0161 F0163 F0381 F0584 F1868 F2677,Not run,Not run,Not run,,Mapped,Related checks only
+Download.reuse,EH lead,EH lead,Unknown,Isolate,Offline error,M47 F1938 F1939 F1940 F1941,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Download.hashes,EH lead,EH lead,Unknown,Isolate,Offline error,M47 F0722 F0858 F1013 F1923 F2144 F2165,Not run,Not run,Not run,,Mapped,Related checks only
+Download.protect,EH lead,EH lead,Unknown,Isolate,Offline error,M47 F0610,Not run,Not run,Not run,,Mapped,Related checks only
+Download.gallery-tags,EH lead,EH lead,Unknown,Isolate,Offline error,M47 F2036 F2700,Not run,Not run,Not run,,Mapped,Related checks only
+Download.archive-tags,EH lead,EH lead,Unknown,Isolate,Offline error,M47 F2037 F2700,Not run,Not run,Not run,,Mapped,Related checks only
+Download.batch,EH lead,EH lead,Unknown,Isolate,Offline error,M47 M92 F2038 F2700,Not run,Not run,Not run,,Mapped,Related checks only
+Jobs.open,Local,Local,Local,Local,Local,M47 F0240 F1102 F1705 F1723,Not run,Not run,Not run,,Mapped,Related checks only
+Jobs.tab,Local,Local,Local,Local,Local,M47 F0546 F2266 F2296,Not run,Not run,Not run,,Mapped,Related checks only
+Jobs.help,Local,Local,Local,Local,Local,M47 F0577,Not run,Not run,Not run,,Mapped,Scenario only
+Jobs.views,Local,Local,Local,Local,Local,M47 F0593 F0594 F1106 F1107 F1116 F1117 F1118 F1126 F1127 F1128 F1135 F1136 F1144 F1146 F1147 F1148 F1157 F1158 F1159 F1166 F1167 F1168 F1170 F1192 F1193 F1225 F1226,Not run,Not run,Not run,,Mapped,Related checks only
+Jobs.inspect,Local,Local,Local,Local,Local,M47 F1108 F1110 F1119 F1121 F1174 F1210,Not run,Not run,Not run,,Mapped,Scenario only
+Jobs.menu,Local,Local,Local,Local,Local,M47 F1175 F1176 F1184 F1200 F1206 F1211 F1218 F1244 F1245,Not run,Not run,Not run,,Mapped,Scenario only
+Jobs.select,Local,Local,Local,Local,Local,M47 F0595 F0596 F1111 F1122 F1139 F1194 F1195 F1196 F1197 F1199 F1201 F1202,Not run,Not run,Not run,,Mapped,Scenario only
+Jobs.all,Local,Local,Local,Local,Local,M47 F1112 F1123 F1155 F1165 F1198,Not run,Not run,Not run,,Mapped,Scenario only
+Jobs.multi-pause,Local,Local,Local,Local,Local,M47 F1187 F1221,Not run,Not run,Not run,,Mapped,Scenario only
+Jobs.multi-resume,Local,Local,Local,Local,Local,M47 F1186 F1220,Not run,Not run,Not run,,Mapped,Scenario only
+Jobs.multi-redo,Local,Local,Local,Local,Local,M47 F0603 F1222,Not run,Not run,Not run,,Mapped,Related checks only
+Jobs.multi-move,Local,Local,Local,Local,Local,M47 F0604 F1188 F1223,Not run,Not run,Not run,,Mapped,Related checks only
+Jobs.multi-delete,Local,Local,Local,Local,Local,M47 F0605 F1189 F1224,Not run,Not run,Not run,,Mapped,Related checks only
+Jobs.remove,Local,Local,Local,Local,Local,M47 F0560 F0561 F1082 F1109 F1120 F1153 F1164 F1182 F1214 F1247 F1249 F1795 F1866 F1867,Not run,Not run,Not run,,Mapped,Related checks only
+Jobs.files,Local,Local,Local,Local,Local,M47 F0562 F1834 F1907,Not run,Not run,Not run,,Mapped,Related checks only
+Jobs.busy,Local,Local,Local,Local,Local,M47 F0599 F0600 F0601,Not run,Not run,Not run,,Mapped,Related checks only
+Jobs.create,Local,Local,Local,Local,Local,M47 F0587 F0590 F0591 F1825 F1893 F2562 F2565,Not run,Not run,Not run,,Mapped,Related checks only
+Jobs.move,Local,Local,Local,Local,Local,M47 F0586 F1173 F1205 F1246 F1248 F1801 F1873 F1874 F2681,Not run,Not run,Not run,,Mapped,Related checks only
+Jobs.rename,Local,Local,Local,Local,Local,M47 F0588 F1152 F1163 F1177 F1178 F1207 F1208 F1802 F1875,Not run,Not run,Not run,,Mapped,Related checks only
+Jobs.delete,Local,Local,Local,Local,Local,M47 F0589 F1179 F1209 F1803 F1876,Not run,Not run,Not run,,Mapped,Related checks only
+Jobs.order,Local,Local,Local,Local,Local,M47 F0592 F1114 F1125 F1132 F1141 F1804 F1878,Not run,Not run,Not run,,Mapped,Related checks only
+Jobs.book-order,Local,Local,Local,Local,Local,M47 F1113 F1124 F1131 F1140 F1877,Not run,Not run,Not run,,Mapped,Related checks only
+Jobs.expand,Local,Local,Local,Local,Local,M47 F1137 F1138 F1151 F1162 F2649 F2654 F2659,Not run,Not run,Not run,,Mapped,Related checks only
+Jobs.default,Local,Local,Local,Local,Local,M47 F0686 F0704 F2132 F2157,Not run,Not run,Not run,,Mapped,Related checks only
+Jobs.recent,Local,Local,Local,Local,Local,M47 F0687 F2134 F2135 F2159 F2160,Not run,Not run,Not run,,Mapped,Related checks only
+Jobs.archive-group,Local,Local,Local,Local,Local,M47 F0688 F2133 F2158 F2681,Not run,Not run,Not run,,Mapped,Related checks only
+Jobs.search,Local,Local,Local,Local,Local,M47 F0613 F1235 F1238 F1239 F1240 F1250 F1251 F1709,Not run,Not run,Not run,,Mapped,Scenario only
+Jobs.regex,Local,Local,Local,Local,Local,M47 F0614 F1241,Not run,Not run,Not run,,Mapped,Scenario only
+Jobs.comic,Local,Local,Local,Local,Local,M47 F0834 F1810 F1882,Not run,Not run,Not run,,Mapped,Related checks only
+Archive.offer,Native,Native,Native,Isolate,Offline error,M47 F0104 F0155 F0171 F0839 F1072 F2523 F2528 F2682,Not run,Not run,Not run,,Mapped,Related checks only
+Archive.cost,Native,Native,Unknown,Isolate,Offline error,M47 F0160,Not run,Not run,Not run,,Mapped,Related checks only
+Archive.unlock,Native,Native,Native,Isolate,Offline error,M47 F0563 F0564 F0833 F0986 F1818,Not run,Not run,Not run,,Mapped,Related checks only
+Archive.resolve,Native,Native,Native,Isolate,Offline error,M47 F0156 F0565 F0566 F0567 F0568 F1819 F1820,Not run,Not run,Not run,,Mapped,Related checks only
+Archive.transfer,Native,Native,Native,Isolate,Offline error,M47 F0159 F0569 F1790 F1794 F1821 F2678,Not run,Not run,Not run,,Mapped,Related checks only
+Archive.pause,Native,Native,Native,Isolate,Offline error,M47 F1797,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Archive.resume,Native,Native,Native,Isolate,Offline error,M47 F1799,Not run,Not run,Not run,,Mapped,Related checks only
+Archive.pause-all,Native,Native,Native,Isolate,Offline error,M47 F1171 F1181 F1796,Not run,Not run,Not run,,Mapped,Related checks only
+Archive.resume-all,Native,Native,Native,Isolate,Offline error,M47 F1154 F1180 F1798,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Archive.cancel,Native,Native,Unknown,Isolate,Offline error,M47 M92 F0987 F1800 F2701,Not run,Not run,Not run,,Mapped,Related checks only
+Archive.reunlock,Native,Native,Unknown,Isolate,Offline error,M47 F0574 F0575 F0576 F1185 F1812 F2667,Not run,Not run,Not run,,Mapped,Related checks only
+Archive.workers,Native,Native,Native,Isolate,Offline error,M47 F0707 F0708 F0709 F0710 F1814 F2145 F2146 F2166 F2167,Not run,Not run,Not run,,Mapped,Related checks only
+Archive.source,Native,Native,Unknown,Isolate,Offline error,M47 F0740 F0741 F0742 F0743 F0744 F1115 F1156 F1190 F1191 F1805 F2120 F2127 F2525 F2529,Not run,Not run,Not run,,Mapped,Related checks only
+Archive.torrent,Native,Native,Native,Isolate,Offline error,M47 F0103 F0170 F0854 F0970 F1076 F2558 F2560 F2682,Not run,Not run,Not run,,Mapped,Related checks only
+Archive.outdated,Native,Native,Unknown,Isolate,Offline error,M47 F0799,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Archive.hath,Native,Native,Unknown,Isolate,Offline error,M47 F0843 F0844 F0990 F1073 F2540 F2542,Not run,Not run,Not run,,Mapped,Related checks only
+Archive.submit,Native,Native,Unknown,Isolate,Offline error,M47 M92 F0988 F2701,Not run,Not run,Not run,,Mapped,Related checks only
+Archive.extract,Local,Local,Local,Local,Local,M47 F0029 F0164 F0165 F0169 F0572 F1809 F1822 F2678,Not run,Not run,Not run,,Mapped,Related checks only
+Archive.read,Local,Local,Local,Local,Local,M47 F1183 F1243 F2678,Not run,Not run,Not run,,Mapped,Related checks only
+Archive.retain,Local,Local,Local,Local,Local,M47 F0711 F1833 F2147 F2168,Not run,Not run,Not run,,Mapped,Related checks only
+Bot.configure,External,External,Unknown,Isolate,Offline error,M47 F0723 F0724 F0725 F0726 F0727 F0728 F0729 F0737 F0892 F1594 F1596 F1743 F2115 F2117 F2118 F2119 F2124 F2125 F2126 F2519 F2522,Not run,Not run,Not run,,Mapped,Related checks only
+Bot.balance,External,External,Unknown,Isolate,Offline error,M47 F0731 F0732 F0831 F0897 F0900 F0903 F0906 F1597 F2526,Not run,Not run,Not run,,Mapped,Related checks only
+Bot.checkin,External,External,Unknown,Isolate,Offline error,M47 F0730 F0733 F0734 F0735 F0751 F0832 F0898 F0901 F0904 F0907 F1598 F2042,Not run,Not run,Not run,,Mapped,Related checks only
+Bot.cost,External,External,Unknown,Isolate,Offline error,M47 F0738 F2527,Not run,Not run,Not run,,Mapped,Related checks only
+Bot.resolve,External,External,Unknown,Isolate,Offline error,M47 F0739 F0830 F0899 F0902 F0905 F0908,Not run,Not run,Not run,,Mapped,Related checks only
+Bot.failure,External,External,Unknown,Isolate,Offline error,M47 F0736 F0745 F0746 F0747 F0748 F0749 F0750 F0752,Not run,Not run,Not run,,Mapped,Related checks only
+Bot.proxy,External,External,Unknown,Isolate,Offline error,M47 F0753 F0754,Not run,Not run,Not run,,Mapped,Related checks only
+Local.path,Local,Local,Local,Local,Local,M48 F0676 F0677 F0693 F0694 F0720 F1604 F2129 F2130 F2152,Not run,Not run,Not run,,Mapped,Related checks only
+Local.reset,Local,Local,Local,Local,Local,M48 F0678 F0692 F1605,Not run,Not run,Not run,,Mapped,Related checks only
+Local.move,Local,Local,Local,Local,Local,M48 F1606 F1881,Not run,Not run,Not run,,Mapped,Related checks only
+Local.extra,Local,Local,Local,Local,Local,M48 F0679 F0680 F0721 F1599 F1600 F1742 F2136 F2137 F2153,Not run,Not run,Not run,,Mapped,Related checks only
+Local.unlink,Local,Local,Local,Local,Local,M48 F1601 F2154,Not run,Not run,Not run,,Mapped,Scenario only
+Local.single,Local,Local,Local,Local,Local,M48 F0681 F1607 F2138 F2155,Not run,Not run,Not run,,Mapped,Scenario only
+Local.scan,Local,Local,Local,Local,Local,M48 M92 F0558 F0578 F0579 F1233 F1990 F1993 F1995 F1996 F2679 F2697,Not run,Not run,Not run,,Mapped,Related checks only
+Local.archive,Local,Local,Local,Local,Local,M48,Not run,Not run,Not run,,Mapped,Related checks only
+Local.group,Local,Local,Local,Local,Local,M48 F1129 F1227 F1230 F1231 F1234,Not run,Not run,Not run,,Mapped,Related checks only
+Local.read,Local,Local,Local,Local,Local,M48 F1232 F2679,Not run,Not run,Not run,,Mapped,Related checks only
+Local.remove,Local,Local,Local,Local,Local,M48 F0580 F1130 F1169 F1228 F1229 F1994,Not run,Not run,Not run,,Mapped,Scenario only
+Local.migrate,Local,Local,Local,Local,Local,M48 F0611,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Account.shared,Native,Native,Separate,Isolate,Offline error,A01 M29 F0048 F0218 F0229 F0953 F0957 F1542 F1543 F1547 F1550 F1560 F1562 F1717 F1733,Not run,Not run,Not run,,Mapped,Related checks only
+Account.password,EH lead,EH lead,Unknown,Isolate,Offline error,M29 F0051 F0053 F0074 F0076 F0078 F0083 F1551 F2683,Not run,Not run,Not run,,Mapped,Scenario only
+Account.web,Native,Native,Native,Isolate,Offline error,M29 M59 F0055 F0056 F0057 F0081 F1557 F1558 F1559 F2683 F2736,Not run,Not run,Not run,,Mapped,Related checks only
+Account.session,Replace,Replace,Separate,Isolate,Offline error,M29 F0052 F0054 F0058 F0059 F0061 F0062 F0063 F0065 F0066 F0067 F0068 F0071 F0072 F0085 F0086 F1548 F1549 F1552 F1553 F1554 F1555 F2683,Not run,Not run,Not run,,Mapped,Related checks only
+Account.challenge,Review,Review,Review,Isolate,Offline error,M29 M59 F0077,Not run,Not run,Not run,,Mapped,Scenario only
+Account.skip,Replace,Replace,Separate,Isolate,Offline error,M29 M59 F0060 F0064 F1556,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Account.secret,Replace,Replace,Separate,Isolate,Local,M29 F0079 F0253 F1537 F1538 F1539 F1734,Not run,Not run,Not run,,Mapped,Related checks only
+Account.refresh,EH lead,EH lead,Unknown,Isolate,Offline error,M29 F0087 F1540,Not run,Not run,Not run,,Mapped,Related checks only
+Account.access,Separate,Native,Separate,Isolate,Offline error,M29 F0070 F0088 F0089,Not run,Not run,Not run,,Mapped,Related checks only
+Account.once,Native,Native,Native,Isolate,Local,M29,Not run,Not run,Not run,,Mapped,Related checks only
+Account.remember,Native,Native,Native,Isolate,Local,M29,Not run,Not run,Not run,,Mapped,Related checks only
+Account.forget,Native,Native,Native,Isolate,Local,M29 F0050 F0954,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Account.isolate,Review,Review,Review,Isolate,Offline error,M29,Not run,Not run,Not run,,Mapped,Related checks only
+Account.failure,Review,Review,Review,Isolate,Offline error,M29 F0073 F0084,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Account.gate,Review,Review,Review,Isolate,Offline error,M29 F0013 F0049 F0256 F2616,Not run,Not run,Not run,,Mapped,Related checks only
+Account.rotate,Review,Review,Review,Isolate,Offline error,M29,Not run,Not run,Not run,,Mapped,Related checks only
+Account.identity,Native,Native,Native,Isolate,Offline error,M49 M57 F0020 F0069 F0075 F0082 F2461 F2462 F2465 F2466 F2472 F2473 F2728,Not run,Not run,Not run,,Mapped,Related checks only
+Site.select,Native,Native,Unknown,Isolate,Offline error,M49 F0219 F0237 F0244 F1609 F1718 F2172 F2173 F2178 F2684,Not run,Not run,Not run,,Mapped,Related checks only
+Site.redirect,Native,Native,Unknown,Isolate,Offline error,M49 F0245 F0246 F0247 F0248 F0254 F0255 F2174 F2179,Not run,Not run,Not run,,Mapped,Related checks only
+Site.profile,Native,Native,Unknown,Isolate,Offline error,M49 F0249 F0250 F0280 F0281 F0860 F1613,Not run,Not run,Not run,,Mapped,Related checks only
+Site.create,Native,Native,Unknown,Isolate,Offline error,M49 F0972,Not run,Not run,Not run,,Mapped,Related checks only
+Site.settings,Native,Native,Unknown,Isolate,Offline error,M49 F0251 F0252 F0971 F2397 F2399 F2400 F2401 F2402 F2406,Not run,Not run,Not run,,Mapped,Related checks only
+Site.quota,Native,Separate,Unknown,Isolate,Offline error,M49 F0207 F0257 F0261 F0955 F1611,Not run,Not run,Not run,,Mapped,Related checks only
+Site.reset,Native,Separate,Unknown,Isolate,Offline error,M49 M92 F0258 F0991 F2699,Not run,Not run,Not run,,Mapped,Related checks only
+Site.assets,Native,Separate,Unknown,Isolate,Offline error,M49 F0259 F0260 F0989 F1612 F2530,Not run,Not run,Not run,,Mapped,Related checks only
+Privacy.lock,Local,Local,Local,Local,Local,M49 F0039 F0040 F0041 F0227 F0236 F0424 F0755 F0756 F0757 F1313 F1316 F1673 F1692 F1729 F2380 F2383 F2392 F2393 F2516,Not run,Not run,Not run,,Mapped,Related checks only
+Privacy.hello,Local,Local,Local,Local,Local,M49 F0425 F1315 F2384 F2387 F2394 F2687,Not run,Not run,Not run,,Mapped,Scenario only
+Privacy.resume,Local,Local,Local,Local,Local,M49 F0426 F0427 F2385 F2395 F2492,Not run,Not run,Not run,,Mapped,Related checks only
+Privacy.blur,Local,Local,Local,Local,Local,M49 F0428 F2381 F2391 F2491,Not run,Not run,Not run,,Mapped,Related checks only
+Privacy.album,Local,Local,Local,Local,Local,M49 F0429 F0430 F2386 F2396,Not run,Not run,Not run,,Mapped,Scenario only
+Privacy.warning,Local,Local,Local,Local,Local,M49 F0544 F0800 F2261 F2291 F2640,Not run,Not run,Not run,,Mapped,Related checks only
+Privacy.images,Local,Local,Local,Local,Local,M49 F0409 F2106 F2114,Not run,Not run,Not run,,Mapped,Related checks only
+Privacy.confirm,Local,Local,Local,Local,Local,M49 F0031 F0032 F1172 F1204 F2267 F2297,Not run,Not run,Not run,,Mapped,Related checks only
+Block.gallery,Local,Local,Local,Local,Local,M49 F0180 F0181 F1090,Not run,Not run,Not run,,Mapped,Related checks only
+Block.uploader,Local,Local,Local,Local,Local,M49 F0177 F1087,Not run,Not run,Not run,,Mapped,Related checks only
+Block.title,Local,Local,Local,Local,Local,M49 F0178 F1088,Not run,Not run,Not run,,Mapped,Related checks only
+Block.user,Local,Local,Local,Local,Local,M49 F0199 F0790 F1052 F1054 F1086,Not run,Not run,Not run,,Mapped,Related checks only
+Block.built-in,Local,Local,Local,Local,Local,M49 F0777 F0778 F1836 F2265 F2295,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Block.rules,Local,Local,Local,Local,Local,M49 F0779 F0780 F0781 F0782 F0783 F0784 F0795 F1647 F1648 F1650 F1651 F1653 F1739 F1974,Not run,Not run,Not run,,Mapped,Related checks only
+Block.validate,Local,Local,Local,Local,Local,M49 F0179 F0773 F0792 F0794 F1980,Not run,Not run,Not run,,Mapped,Related checks only
+Block.list,Local,Local,Local,Local,Local,M49 F0793 F1654 F1655 F1656 F1659 F1660 F1661 F1663 F1738 F1979,Not run,Not run,Not run,,Mapped,Scenario only
+Block.delete,Local,Local,Local,Local,Local,M49 F0774 F1652 F1662,Not run,Not run,Not run,,Mapped,Scenario only
+Block.text,Local,Local,Local,Local,Local,M49 F0785 F0786 F0791,Not run,Not run,Not run,,Mapped,Related checks only
+Block.regex,Local,Local,Local,Local,Local,M49 F0776 F0787,Not run,Not run,Not run,,Mapped,Related checks only
+Block.score,Local,Local,Local,Local,Local,M49 F0775,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Block.namespace,Local,Local,Local,Local,Local,M49,Not run,Not run,Not run,,Mapped,Related checks only
+Block.logic,Local,Local,Local,Local,Local,M49 F0090 F1033 F1981,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Backup.export,Local,Local,Local,Local,Local,M50 F0410 F0411 F0412 F1580 F1581 F1582 F1844 F2535,Not run,Not run,Not run,,Mapped,Related checks only
+Backup.import,Local,Local,Local,Local,Local,M50 F0413 F0414 F1579 F1843,Not run,Not run,Not run,,Mapped,Related checks only
+Backup.positions,Local,Local,Local,Local,Local,M50 F0768,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Backup.quick,Local,Local,Local,Local,Local,M50 F0769,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Backup.rules,Local,Local,Local,Local,Local,M50 F0770,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Backup.search,Local,Local,Local,Local,Local,M50 F0771,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Backup.galleries,Local,Local,Local,Local,Local,M50 F0772,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Cloud.opt,External,External,External,Folder,Folder,M50 F0226 F0759 F0760 F1584 F1592 F1728 F1747 F1840,Not run,Not run,Not run,,Mapped,Related checks only
+Cloud.health,External,External,External,Folder,Folder,M50 F0758 F1008,Not run,Not run,Not run,,Mapped,Related checks only
+Cloud.list,External,External,External,Folder,Folder,M50 F1009 F1586 F1587,Not run,Not run,Not run,,Mapped,Related checks only
+Cloud.upload,External,External,External,Folder,Folder,M50 F0761 F0762 F0763 F1011 F1591,Not run,Not run,Not run,,Mapped,Related checks only
+Cloud.restore,External,External,External,Folder,Folder,M50 F0767 F1588,Not run,Not run,Not run,,Mapped,Related checks only
+Cloud.delete,External,External,External,Folder,Folder,M50 F1012 F1590,Not run,Not run,Not run,,Mapped,Related checks only
+Cloud.share,External,External,External,Folder,Folder,M50 F0764 F0765,Not run,Not run,Not run,,Mapped,Related checks only
+Cloud.import,External,External,External,Folder,Folder,M50 F0766 F1010 F1589,Not run,Not run,Not run,,Mapped,Related checks only
+Cloud.conflict,External,External,External,Folder,Folder,M50,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Maintenance.locale,Local,Local,Local,Local,Local,M50 F2241 F2271,Not run,Not run,Not run,,Mapped,Related checks only
+Maintenance.utc,Local,Local,Local,Local,Local,M50 F0547 F2262 F2292,Not run,Not run,Not run,,Mapped,Related checks only
+Maintenance.rate,Local,Local,Local,Local,Local,M50 F0232 F0233 F0234 F0235 F1563 F1565 F1725 F1845 F1848,Not run,Not run,Not run,,Mapped,Related checks only
+Maintenance.animation,Local,Local,Local,Local,Local,M50 F0369 F0370 F2235 F2239,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Maintenance.logging,Local,Local,Local,Local,Local,M50 F0393 F0394 F2102 F2103 F2110 F2111,Not run,Not run,Not run,,Mapped,Related checks only
+Maintenance.logs,Local,Local,Local,Local,Local,M50 F0395 F0550 F1566 F1570 F1575 F1745 F1746 F1998 F2008,Not run,Not run,Not run,,Mapped,Related checks only
+Maintenance.share,Local,Local,Local,Local,Local,M50 F1568 F1569,Not run,Not run,Not run,,Mapped,Scenario only
+Maintenance.clear,Local,Local,Local,Local,Local,M50 F0396 F1576 F2009,Not run,Not run,Not run,,Mapped,Related checks only
+Maintenance.images,Local,Local,Local,Local,Local,M50 F0397 F0398 F1577 F1578,Not run,Not run,Not run,,Mapped,Scenario only
+Maintenance.pages,Local,Local,Local,Local,Local,M50 F0401 F0402 F0914 F0919 F0950,Not run,Not run,Not run,,Mapped,Related checks only
+Maintenance.about,Local,Local,Local,Local,Local,M50 F0228 F0674 F0675 F1535 F1730,Not run,Not run,Not run,,Mapped,Scenario only
+Maintenance.update,Local,Local,Local,Local,Local,M50 F0043 F0044 F0045 F0046 F0047 F1748 F2669,Not run,Not run,Not run,,Mapped,Related checks only
+Maintenance.automatic,Local,Local,Local,Local,Local,M50 F0399 F2035 F2104 F2112,Not run,Not run,Not run,,Mapped,Related checks only
+Notices.dawn,EH lead,EH lead,Unknown,Isolate,Offline error,M50 F0036 F0548 F0956 F2263 F2293,Not run,Not run,Not run,,Mapped,Related checks only
+Notices.encounter,EH lead,EH lead,Unknown,Isolate,Offline error,M50 F0037 F0038 F0549 F2264 F2294,Not run,Not run,Not run,,Mapped,Related checks only
+Notices.schedule,EH lead,EH lead,Unknown,Isolate,Offline error,M50 F2032 F2041,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+Network.proxy,Review,Review,Review,Isolate,Offline error,M51 F0222 F0416 F0417 F1640 F1722 F1741 F2218 F2231,Not run,Not run,Not run,,Mapped,Related checks only
+Network.system,Review,Review,Review,Isolate,Offline error,M51 F0418,Not run,Not run,Not run,,Mapped,Related checks only
+Network.direct,Review,Review,Review,Isolate,Offline error,M51 M92 F0422 F2694,Not run,Not run,Not run,,Mapped,Related checks only
+Network.manual,Review,Review,Review,Isolate,Offline error,M51 F0377 F0378 F0419 F0420 F0421 F0423 F2219,Not run,Not run,Not run,,Mapped,Related checks only
+Network.auth,Review,Review,Review,Isolate,Offline error,M51 F2220 F2221,Not run,Not run,Not run,,Mapped,Related checks only
+Network.hosts,Native,Native,Native,Isolate,Offline error,M51 F0282 F0375 F0376 F0415 F1740 F2224,Not run,Not run,Not run,,Mapped,Related checks only
+Network.front,Restricted,Restricted,Unknown,Isolate,Offline error,M51 F0373 F0374 F2217 F2230 F2684,Not run,Not run,Not run,,Mapped,Related checks only
+Network.connect,Review,Review,Review,Isolate,Offline error,M51 F0027 F0382 F0895 F0951 F1006 F2222 F2232,Not run,Not run,Not run,,Mapped,Related checks only
+Network.receive,Review,Review,Review,Isolate,Offline error,M51 F0028 F0383 F0896 F0952 F1007 F2223 F2233,Not run,Not run,Not run,,Mapped,Related checks only
+Network.loss,Native,Native,Native,Isolate,Offline error,M51 F0016,Not run,Not run,Not run,,Mapped,Related checks only
+Network.forbidden,Review,Review,Review,Isolate,Offline error,M51 F0122,Not run,Not run,Not run,,Mapped,Related checks only
+Network.gone,Review,Review,Review,Isolate,Offline error,M51 F0167,Not run,Not run,Not run,,Mapped,Scenario only
+Network.throttle,Review,Review,Review,Isolate,Offline error,M51 F0168,Not run,Not run,Not run,,Mapped,Related checks only
+Cache.page,Local,Local,Local,Local,Local,M51 F0384 F0385 F0388 F0389 F0390 F0391 F0392 F0918 F2215 F2228,Not run,Not run,Not run,,Mapped,Related checks only
+Cache.image,Local,Local,Local,Local,Local,M51 F0386 F0387 F2039 F2216 F2229,Not run,Not run,Not run,,Mapped,Scenario only
+NH.cdn,Unknown,Unknown,Native,Isolate,Offline error,M57 F2702,Not run,Not run,Not run,,Mapped,Related checks only
+NH.config,Unknown,Unknown,Native,Isolate,Offline error,M57 F2703,Not run,Not run,Not run,,Mapped,Related checks only
+NH.tagged,Unknown,Unknown,Native,Isolate,Offline error,M57 F2704,Not run,Not run,Not run,,Mapped,Scenario only
+NH.random,Unknown,Unknown,Native,Isolate,Offline error,M57 F2706,Not run,Not run,Not run,,Mapped,Scenario only
+NH.related,Unknown,Unknown,Native,Isolate,Offline error,M57 F2708,Not run,Not run,Not run,,Mapped,Scenario only
+NH.favorite,Unknown,Unknown,Native,Isolate,Offline error,M57 F2709,Not run,Not run,Not run,,Mapped,Related checks only
+NH.download,Unknown,Unknown,Native,Isolate,Offline error,M57 F2717,Not run,Not run,Not run,,Mapped,Related checks only
+NH.tags,Unknown,Unknown,Native,Isolate,Offline error,M57 F2718,Not run,Not run,Not run,,Mapped,Related checks only
+NH.browse,Unknown,Unknown,Native,Isolate,Offline error,M57 F2720,Not run,Not run,Not run,,Mapped,Related checks only
+NH.slug,Unknown,Unknown,Native,Isolate,Offline error,M57 F2721,Not run,Not run,Not run,,Mapped,Related checks only
+NH.count,Unknown,Unknown,Native,Isolate,Offline error,M57 F2724,Not run,Not run,Not run,,Mapped,Related checks only
+NH.delete,Unknown,Unknown,Native,Isolate,Offline error,M57 F2725,Not run,Not run,Not run,,Mapped,Scenario only
+NH.flag,Unknown,Unknown,Native,Isolate,Offline error,M57 F2726,Not run,Not run,Not run,,Mapped,Scenario only
+NH.sort,Unknown,Unknown,Native,Isolate,Offline error,M57 F2727,Not run,Not run,Not run,,Mapped,Related checks only
+NH.number,Unknown,Unknown,Native,Isolate,Offline error,M57 F2727,Not run,Not run,Not run,,Mapped,Related checks only
+NH.date,Unknown,Unknown,Native,Isolate,Offline error,M57 F2727,Not run,Not run,Not run,,Mapped,Related checks only
+NH.random-favorite,Unknown,Unknown,Native,Isolate,Offline error,M57 F2732,Not run,Not run,Not run,,Mapped,Related checks only
+NH.blacklist,Unknown,Unknown,Native,Isolate,Offline error,M57 F2733,Not run,Not run,Not run,,Mapped,Related checks only
+NH.change,Unknown,Unknown,Native,Isolate,Offline error,M57 F2734,Not run,Not run,Not run,,Mapped,Related checks only
+NH.ids,Unknown,Unknown,Native,Isolate,Offline error,M57 F2735,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+NH.refresh,Unknown,Unknown,Native,Isolate,Offline error,M59 F2738,Not run,Not run,Not run,,Mapped,Related checks only
+NH.logout,Separate,Separate,Native,Isolate,Local,M59 F2739,Not run,Not run,Pass,docs/verification/tests.csv,Mapped,Related checks only
+NH.sessions,Unknown,Unknown,Native,Isolate,Offline error,M59 F2741,Not run,Not run,Not run,,Mapped,Related checks only
+Candidate.edit,Unknown,Unknown,Candidate,Not requested,Not requested,M59 F2712,Not run,Not run,Not run,,Candidate,Scope review
+Candidate.suggestions,Unknown,Unknown,Candidate,Not requested,Not requested,M59 F2713,Not run,Not run,Not run,,Candidate,Scope review
+Candidate.suggest,Unknown,Unknown,Candidate,Not requested,Not requested,M59 F2714,Not run,Not run,Not run,,Candidate,Scope review
+Candidate.vote,Unknown,Unknown,Candidate,Not requested,Not requested,M59 F2715,Not run,Not run,Not run,,Candidate,Scope review
+Candidate.remove,Unknown,Unknown,Candidate,Not requested,Not requested,M59 F2716,Not run,Not run,Not run,,Candidate,Scope review
+Candidate.profile,Unknown,Unknown,Candidate,Not requested,Not requested,M59 F2729,Not run,Not run,Not run,,Candidate,Scope review
+Candidate.delete,Unknown,Unknown,Candidate,Not requested,Not requested,M59 F2730,Not run,Not run,Not run,,Candidate,Scope review
+Candidate.register,Unknown,Unknown,Candidate,Not requested,Not requested,M59 F2737,Not run,Not run,Not run,,Candidate,Scope review
+Candidate.logout-all,Unknown,Unknown,Candidate,Not requested,Not requested,M59 F2740,Not run,Not run,Not run,,Candidate,Scope review
+Candidate.revoke,Unknown,Unknown,Candidate,Not requested,Not requested,M59 F2742,Not run,Not run,Not run,,Candidate,Scope review
+Candidate.reset,Unknown,Unknown,Candidate,Not requested,Not requested,M59 F2743,Not run,Not run,Not run,,Candidate,Scope review
+Candidate.confirm,Unknown,Unknown,Candidate,Not requested,Not requested,M59 F2744,Not run,Not run,Not run,,Candidate,Scope review
+Candidate.review,Unknown,Unknown,Candidate,Not requested,Not requested,M59 F2745,Not run,Not run,Not run,,Candidate,Scope review
+Delivery.install,Local,Local,Local,Local,Local,M65,Not run,Not run,Not run,,Mapped,Related checks only
+Delivery.helper,Local,Local,Local,Local,Local,M65,Not run,Not run,Not run,,Mapped,Scenario only
+Delivery.upgrade,Local,Local,Local,Local,Local,M66,Not run,Not run,Not run,,Mapped,Scenario only
+Delivery.downgrade,Local,Local,Local,Local,Local,M66,Not run,Not run,Not run,,Mapped,Scenario only
+Delivery.uninstall,Local,Local,Local,Local,Local,M66,Not run,Not run,Not run,,Mapped,Scenario only
+Delivery.portable,Local,Local,Local,Local,Local,K34,Not run,Not run,Not run,,Mapped,Related checks only
+Delivery.inventory,Local,Local,Local,Local,Local,M68,Not run,Not run,Not run,,Mapped,Related checks only
+Delivery.signing,Local,Local,Local,Local,Local,M67,Not run,Not run,Not run,,Mapped,Scenario only
+Delivery.retrieve,Local,Local,Local,Local,Local,M98 K3,Not run,Not run,Not run,,Historical,Scenario only
+Local.pause,Candidate,Candidate,Candidate,Candidate,Candidate,M39 F1133,Not run,Not run,Not run,,Candidate,Scope review
+Local.resume,Candidate,Candidate,Candidate,Candidate,Candidate,M39 F1134,Not run,Not run,Not run,,Candidate,Scope review
+Maintenance.diagnostics,Candidate,Candidate,Candidate,Candidate,Candidate,M39 F2007,Not run,Not run,Not run,,Candidate,Scope review
+Delivery.package,Local,Local,Local,Local,Local,M72 K34,Not run,Not run,Not run,,Mapped,Related checks only
+Shell.comparison,Local,Local,Local,Local,Local,K35,Not run,Not run,Not run,,Mapped,Related checks only
+Discover.sort,Local,Local,Local,Local,Local,K23,Not run,Not run,Not run,,Mapped,Scenario only
+Discover.presentation,Local,Local,Local,Local,Local,K23,Not run,Not run,Not run,,Mapped,Scenario only
+Search.inspect,Local,Local,Local,Local,Local,M26,Not run,Not run,Not run,,Mapped,Scenario only
+Layout.chrome,Local,Local,Local,Local,Local,M43 F2696,Not run,Not run,Not run,,Mapped,Related checks only
+Layout.settings-edge,Local,Local,Local,Local,Local,M43 F2698,Not run,Not run,Not run,,Mapped,Related checks only
+Layout.detail-edge,Local,Local,Local,Local,Local,M43 F2691,Not run,Not run,Not run,,Mapped,Related checks only
+Route.external,Native,Native,Native,Isolate,Offline error,M43 F2695,Not run,Not run,Not run,,Mapped,Related checks only

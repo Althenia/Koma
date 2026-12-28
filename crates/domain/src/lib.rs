@@ -1,21 +1,48 @@
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+
+pub mod advanced;
+mod connection;
+mod details;
+mod shelves;
+pub use details::*;
+pub use shelves::*;
+pub mod maintenance;
+mod reader;
+mod records;
+mod transfers;
+pub use advanced::*;
+pub use connection::*;
+pub use reader::*;
+pub use records::*;
+pub use transfers::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Site {
     Eh,
     Ex,
     Nh,
+    Local,
 }
 
 impl Site {
     pub const ALL: [Site; 3] = [Site::Eh, Site::Ex, Site::Nh];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Eh => "E-Hentai",
+            Self::Ex => "ExHentai",
+            Self::Nh => "nhentai",
+            Self::Local => "Local",
+        }
+    }
 
     pub fn host(self) -> &'static str {
         match self {
             Self::Eh => "e-hentai.org",
             Self::Ex => "exhentai.org",
             Self::Nh => "nhentai.net",
+            Self::Local => "Local",
         }
     }
 }
@@ -51,7 +78,7 @@ fn aliases_for(canonical: &str) -> &'static [&'static str] {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Hash, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tag {
     pub kind: String,
     pub name: String,
@@ -250,9 +277,11 @@ impl Gallery {
         }
         let needle = normalize_term(&query.text);
         if !needle.is_empty() {
-            let title_match = normalize_term(&self.title).contains(&needle);
-            let tag_match = self.tags.iter().any(|t| t.matches(&needle));
-            if !title_match && !tag_match {
+            let title = normalize_term(&self.title);
+            if !needle
+                .split_whitespace()
+                .all(|word| title.contains(word) || self.tags.iter().any(|tag| tag.matches(word)))
+            {
                 return false;
             }
         }
@@ -266,9 +295,117 @@ impl Gallery {
     }
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Layout {
+    #[default]
+    Grid,
+    Gallery,
+    List,
+    Flat,
+    Waterfall,
+}
+
+impl Layout {
+    pub const ALL: [Self; 5] = [
+        Self::List,
+        Self::Flat,
+        Self::Gallery,
+        Self::Grid,
+        Self::Waterfall,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Grid => "Grid",
+            Self::Gallery => "Gallery",
+            Self::List => "List",
+            Self::Flat => "Flat",
+            Self::Waterfall => "Waterfall",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Density {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
+impl Density {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Small => Self::Medium,
+            Self::Medium => Self::Large,
+            Self::Large => Self::Small,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Small => "Small",
+            Self::Medium => "Medium",
+            Self::Large => "Large",
+        }
+    }
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Library {
+    pub show_dawn: bool,
+    pub show_encounters: bool,
+    pub reminder_minutes: Option<u16>,
+    pub last_dawn: u64,
+    pub last_notice_check: u64,
+    pub last_encounter: u64,
+    pub locale: String,
+    pub maintenance: maintenance::Preferences,
+    pub shelf_options: ShelfOptions,
+    pub display_uuid: String,
+    pub forum_links: Option<Site>,
+    pub window_position: Option<(i32, i32)>,
+    pub fullscreen: bool,
+    pub confirm_exit: bool,
+    pub edge_swipe: bool,
+    pub manual_theme: bool,
+    pub dark_accent: Option<u32>,
+    pub light_accent: Option<u32>,
+    pub crop_covers: bool,
+    pub no_images: bool,
+    pub show_sensitive: bool,
+    pub details: DetailOptions,
+    pub discovery: DiscoveryPreferences,
+    pub connection: ConnectionOptions,
+    pub blocking: Blocking,
+    pub sync_folder: String,
+    pub quick_searches: Vec<QuickSearch>,
+    pub chinese_tags: bool,
+    pub chinese_first: bool,
+    pub schema: u32,
+    pub collapsed: bool,
+    pub directory: String,
+    pub scan_roots: Vec<String>,
+    pub image_directory: String,
+    pub reader: ReaderOptions,
+    pub transfers: Vec<TransferRecord>,
+    pub transfer_options: TransferOptions,
+    pub search_history: Vec<Query>,
+    pub layout: Layout,
+    pub layouts: HashMap<usize, Layout>,
+    pub density: Density,
+    pub show_tags: bool,
+    pub right_cover: bool,
+    pub hide_titles: bool,
+    pub hide_covers: bool,
+    pub simple_home: bool,
+    pub startup: usize,
+    pub tab_order: Vec<usize>,
+    pub window_size: Option<(u32, u32)>,
+    pub maximized: bool,
+    pub reduced_motion: bool,
+    pub privacy: bool,
+    pub clipboard: bool,
     pub entries: Vec<Gallery>,
     pub favorites: Vec<String>,
     pub later: Vec<String>,
@@ -279,12 +416,46 @@ pub struct Library {
     pub png: bool,
     pub rtl: bool,
     pub spread: bool,
-    pub list: bool,
     pub fit: ReaderFit,
     pub sort: SortOrder,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ImageAccess {
+    Hidden,
+    Warn,
+    Open,
+}
+
 impl Library {
+    pub fn image_access(&self, book: &Gallery, page: usize, revealed: bool) -> ImageAccess {
+        if self.no_images || (page == 0 && self.hide_covers) {
+            return ImageAccess::Hidden;
+        }
+        if !revealed
+            && !self.show_sensitive
+            && book.tags.iter().any(|t| {
+                matches!(
+                    t.kind.as_str(),
+                    "other" | "misc" | "tag" | "female" | "male" | "mixed" | "grouped" | ""
+                ) && matches!(
+                    t.name.as_str(),
+                    "gore"
+                        | "guro"
+                        | "r18g"
+                        | "r-18g"
+                        | "snuff"
+                        | "dissection"
+                        | "dismemberment"
+                        | "torture"
+                        | "graphic violence"
+                )
+            })
+        {
+            return ImageAccess::Warn;
+        }
+        ImageAccess::Open
+    }
     pub fn keep(&mut self, g: &Gallery) {
         if !self.entries.iter().any(|e| e.url == g.url) {
             self.entries.push(g.clone())
@@ -292,10 +463,27 @@ impl Library {
     }
 
     pub fn read(&mut self, g: &Gallery, p: usize) {
+        if g.pages == 0 {
+            return;
+        }
+        let p = p.clamp(1, g.pages);
         self.keep(g);
         self.history.retain(|x| *x != g.url);
         self.history.insert(0, g.url.clone());
         self.progress.insert(g.url.clone(), p);
+    }
+
+    pub fn record_query(&mut self, query: &Query) {
+        if query.is_empty() {
+            return;
+        }
+        self.search_history.retain(|q| q != query);
+        self.search_history.insert(0, query.clone());
+        self.search_history.truncate(50);
+    }
+
+    pub fn view_mode(&self, tab: usize) -> Layout {
+        self.layouts.get(&tab).copied().unwrap_or(self.layout)
     }
 
     pub fn remove(&mut self, url: &str) {
@@ -308,25 +496,21 @@ impl Library {
 
     pub fn filtered(&self, view: LibraryView, query: &Query, sort: SortOrder) -> Vec<&Gallery> {
         let mut items: Vec<&Gallery> = match view {
-            LibraryView::History => self
-                .history
-                .iter()
-                .filter_map(|url| self.entries.iter().find(|g| g.url == *url))
-                .collect(),
-            LibraryView::Home => self.entries.iter().rev().collect(),
-            LibraryView::Library => self.entries.iter().collect(),
-            LibraryView::Favorites => self
-                .entries
-                .iter()
-                .filter(|g| self.favorites.contains(&g.url))
-                .collect(),
-            LibraryView::Later => self
-                .entries
-                .iter()
-                .filter(|g| self.later.contains(&g.url))
-                .collect(),
+            LibraryView::Home | LibraryView::Library => self.entries.iter().rev().collect(),
+            other => {
+                let by_url: HashMap<_, _> =
+                    self.entries.iter().map(|g| (g.url.as_str(), g)).collect();
+                let resolve = |url: &String| by_url.get(url.as_str()).copied();
+                match other {
+                    LibraryView::Favorites => {
+                        self.favorites.iter().rev().filter_map(resolve).collect()
+                    }
+                    LibraryView::Later => self.later.iter().rev().filter_map(resolve).collect(),
+                    _ => self.history.iter().filter_map(resolve).collect(),
+                }
+            }
         };
-        items.retain(|g| g.matches_query(query));
+        items.retain(|g| !self.blocking.gallery(g) && g.matches_query(query));
         match sort {
             SortOrder::Recent => {}
             SortOrder::TitleAsc => items.sort_by_key(|g| g.title.to_lowercase()),
@@ -347,9 +531,10 @@ pub fn toggle(list: &mut Vec<String>, url: String) {
 }
 
 pub fn rank_suggestions(tags: &[Tag], query: &Query, limit: usize) -> Vec<Tag> {
+    let mut seen = HashSet::new();
     let mut scored: Vec<(u8, bool, &Tag)> = tags
         .iter()
-        .filter(|t| !query.chips.iter().any(|(a, _)| a == *t))
+        .filter(|t| seen.insert(*t) && !query.chips.iter().any(|(a, _)| a == *t))
         .filter_map(|t| {
             t.rank(&query.text)
                 .map(|score| (score, t.name != "full color", t))
@@ -370,9 +555,12 @@ pub fn rank_suggestions(tags: &[Tag], query: &Query, limit: usize) -> Vec<Tag> {
 pub fn interleave_results(by_site: &[(Site, Vec<Gallery>)]) -> Vec<Gallery> {
     let max_len = by_site.iter().map(|(_, v)| v.len()).max().unwrap_or(0);
     let mut merged = Vec::new();
+    let mut seen = HashSet::new();
     for k in 0..max_len {
         for (_, rows) in by_site {
-            if let Some(g) = rows.get(k) {
+            if let Some(g) = rows.get(k)
+                && seen.insert(&g.url)
+            {
                 merged.push(g.clone());
             }
         }
@@ -386,7 +574,9 @@ pub fn step_page(current: usize, total: usize, delta: isize, spread: bool, rtl: 
     }
     let step = if spread { 2 } else { 1 };
     let dir = if rtl { -1 } else { 1 };
-    (current as isize + delta * step * dir).clamp(1, total as isize) as usize
+    current
+        .saturating_add_signed(delta.saturating_mul(step * dir))
+        .clamp(1, total)
 }
 
 pub fn spread_pages(current: usize, total: usize, spread: bool) -> Vec<usize> {

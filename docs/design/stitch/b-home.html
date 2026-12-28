@@ -1,0 +1,574 @@
+<!DOCTYPE html>
+
+<html lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Koma — Reading Room</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          colors: {
+            "primary": "#006948",
+            "background-light": "#f5f8f7",
+            "background-dark": "#0f231d",
+          },
+          fontFamily: {
+            "display": ["Public Sans"]
+          },
+          borderRadius: {"DEFAULT": "0.125rem", "lg": "0.25rem", "xl": "0.5rem", "full": "0.75rem"},
+        },
+      },
+    }
+  </script>
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;family=Pixelify+Sans:wght@500;600;700&amp;family=Public+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<style>
+    :root {
+      --koma-stage: #f8f9ff;
+      --koma-rail: #eff4ff;
+      --koma-tools: #e5eeff;
+      --koma-ink: #0b1c30;
+      --koma-secondary: #48586e;
+      --koma-selected: #d6e5fb;
+      --koma-focus: #2a67b3;
+    }
+
+    body {
+      background-color: var(--koma-stage);
+      color: var(--koma-ink);
+      font-family: 'Geist', 'Public Sans', sans-serif;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+    }
+
+    .font-pixel {
+      font-family: 'Pixelify Sans', 'Geist', sans-serif;
+      letter-spacing: -0.01em;
+    }
+
+    .bg-stage { background-color: var(--koma-stage); }
+    .bg-rail { background-color: var(--koma-rail); }
+    .bg-tools { background-color: var(--koma-tools); }
+    .bg-selected { background-color: var(--koma-selected); }
+    .text-ink { color: var(--koma-ink); }
+    .text-secondary { color: var(--koma-secondary); }
+
+    .material-symbols-outlined {
+      font-variation-settings: 'FILL' 0, 'wght' 300, 'GRAD' 0, 'opsz' 24;
+      font-size: 20px;
+      line-height: 1;
+      user-select: none;
+    }
+
+    .ledger-row {
+      transition: background-color 120ms ease;
+    }
+    .ledger-row:hover:not(.is-selected) {
+      background-color: var(--koma-rail);
+    }
+    .ledger-row.is-selected {
+      background-color: var(--koma-selected);
+    }
+
+    .koma-focus:focus-visible {
+      outline: 2px solid var(--koma-focus);
+      outline-offset: -2px;
+    }
+
+    /* Subtle flat scrollbar for the center ledger */
+    .ledger-scroll::-webkit-scrollbar {
+      width: 6px;
+    }
+    .ledger-scroll::-webkit-scrollbar-track {
+      background: var(--koma-stage);
+    }
+    .ledger-scroll::-webkit-scrollbar-thumb {
+      background: var(--koma-selected);
+    }
+  </style>
+</head>
+<body class="h-screen w-screen flex bg-stage text-ink antialiased selection:bg-primary selection:text-white">
+<!-- 1. Left: Narrow Icon Spine (~64px wide, #eff4ff) -->
+<aside aria-label="Primary Navigation" class="w-16 h-screen bg-rail flex flex-col justify-between items-center py-4 shrink-0">
+<!-- Top: Koma K Mark & Nav Items -->
+<div class="flex flex-col items-center w-full gap-5">
+<!-- Koma K Mark -->
+<a aria-label="Koma K mark" class="koma-focus w-10 h-10 flex items-center justify-center bg-tools text-ink" href="#" title="Koma — Reading Room">
+<span class="font-pixel text-xl font-bold tracking-tighter">K</span>
+</a>
+<!-- Navigation Icons -->
+<nav class="flex flex-col items-center w-full gap-1">
+<button aria-current="page" class="koma-focus w-12 h-11 flex flex-col items-center justify-center gap-0.5 bg-selected text-primary font-bold" title="Home" type="button">
+<span class="material-symbols-outlined">home</span>
+<span class="text-[10px] leading-none">Home</span>
+</button>
+<button class="koma-focus w-12 h-11 flex flex-col items-center justify-center gap-0.5 text-secondary hover:text-ink hover:bg-tools transition-colors duration-150" title="Discover" type="button">
+<span class="material-symbols-outlined">explore</span>
+<span class="text-[10px] leading-none">Discover</span>
+</button>
+<button class="koma-focus w-12 h-11 flex flex-col items-center justify-center gap-0.5 text-secondary hover:text-ink hover:bg-tools transition-colors duration-150" title="Library" type="button">
+<span class="material-symbols-outlined">local_library</span>
+<span class="text-[10px] leading-none">Library</span>
+</button>
+<button class="koma-focus w-12 h-11 flex flex-col items-center justify-center gap-0.5 text-secondary hover:text-ink hover:bg-tools transition-colors duration-150" title="Downloads" type="button">
+<span class="material-symbols-outlined">download</span>
+<span class="text-[10px] leading-none">Downloads</span>
+</button>
+<button class="koma-focus w-12 h-11 flex flex-col items-center justify-center gap-0.5 text-secondary hover:text-ink hover:bg-tools transition-colors duration-150" title="History" type="button">
+<span class="material-symbols-outlined">history</span>
+<span class="text-[10px] leading-none">History</span>
+</button>
+<button class="koma-focus w-12 h-11 flex flex-col items-center justify-center gap-0.5 text-secondary hover:text-ink hover:bg-tools transition-colors duration-150" title="Favorites" type="button">
+<span class="material-symbols-outlined">favorite</span>
+<span class="text-[10px] leading-none">Favorites</span>
+</button>
+<button class="koma-focus w-12 h-11 flex flex-col items-center justify-center gap-0.5 text-secondary hover:text-ink hover:bg-tools transition-colors duration-150" title="Read later" type="button">
+<span class="material-symbols-outlined">bookmark</span>
+<span class="text-[10px] leading-none">Read later</span>
+</button>
+</nav>
+</div>
+<!-- Bottom: Commands Ctrl+K & Settings -->
+<div class="flex flex-col items-center w-full gap-1.5">
+<button class="koma-focus w-12 h-11 flex flex-col items-center justify-center gap-0.5 bg-tools text-ink hover:bg-selected transition-colors duration-150" id="cmd-trigger" title="Commands Ctrl+K" type="button">
+<span class="material-symbols-outlined">terminal</span>
+<span class="text-[9px] leading-none font-medium">Ctrl+K</span>
+</button>
+<button class="koma-focus w-12 h-11 flex flex-col items-center justify-center gap-0.5 text-secondary hover:text-ink hover:bg-tools transition-colors duration-150" title="Settings" type="button">
+<span class="material-symbols-outlined">settings</span>
+<span class="text-[10px] leading-none">Settings</span>
+</button>
+</div>
+</aside>
+<!-- 2. Center: Dense Single-Line Ledger ("Home" / "Open shelf") -->
+<main class="flex-1 h-screen bg-stage flex flex-col min-w-0">
+<!-- Top Header Bar -->
+<header class="px-8 pt-6 pb-4 flex items-baseline justify-between shrink-0">
+<div class="flex items-baseline gap-3">
+<h1 class="font-pixel text-[24px] font-bold text-ink leading-none">Home</h1>
+<span class="text-secondary text-[13px]">Open shelf</span>
+</div>
+<div class="flex items-center gap-4 text-[12px] text-secondary">
+<span>10 volumes</span>
+<span>2 in progress</span>
+</div>
+</header>
+<!-- Scrollable Ledger Content -->
+<div class="flex-1 overflow-y-auto ledger-scroll px-8 pb-8 space-y-7">
+<!-- Section: Continue reading -->
+<section aria-labelledby="sec-continue">
+<div class="flex items-center justify-between pb-2">
+<h2 class="font-pixel text-[18px] font-semibold text-ink" id="sec-continue">Continue reading</h2>
+<span class="text-[12px] text-secondary">Progress</span>
+</div>
+<div class="space-y-1">
+<!-- Row 1: Night Train (Selected by default) -->
+<div class="ledger-row is-selected koma-focus flex items-center justify-between px-2 py-2 cursor-pointer" data-book-id="night-train" role="button" tabindex="0">
+<div class="flex items-center gap-4 min-w-0">
+<img class="w-14 h-[84px] object-cover shrink-0 bg-tools" data-alt="An original illustrated landscape book cover in flat Studio Core editorial style showing a quiet midnight train crossing a tall stone viaduct over a misty pine valley under a pale crescent moon. Crisp ink linework, deep indigo and slate blue tones with warm amber carriage windows, zero photography, square edges." src="https://lh3.googleusercontent.com/aida-public/AB6AXuD4dUnDUC80iuSXSjM-IlNJ9SGQaVZuokHkMCEGm2Q-E5q8O1rzSyjbMEWaEKShGGARE1bv2K5mEJC5Au4SKT1jPd-iFNcecBc0W_gfxIaxgalSSTeuWcHtMU-KIsYRumDV4PKpgbsU2YtZvUwupdQwbtTxJVKv8fkWhwKKc9JN720sg2f75YC3NWO2hEorICdWkhZc8EvjGLxeLWvg9-nWzhkOc24K_swAQl0TXesYLSTf8ZalSKMfAtgc66Crrw"/>
+<div class="min-w-0">
+<div class="text-[15px] font-semibold text-ink truncate">Night Train</div>
+<div class="text-[13px] text-secondary truncate">Railroad nocturnal · Illustrated folio</div>
+</div>
+</div>
+<div class="flex items-center gap-6 shrink-0">
+<span class="text-[12px] text-secondary font-medium tabular-nums">p.17 of 39</span>
+<button class="koma-focus bg-primary text-white text-[13px] font-medium px-4 py-1.5 hover:opacity-90 transition-opacity" type="button">Resume</button>
+</div>
+</div>
+<!-- Row 2: Blue Hours -->
+<div class="ledger-row koma-focus flex items-center justify-between px-2 py-2 cursor-pointer" data-book-id="blue-hours" role="button" tabindex="0">
+<div class="flex items-center gap-4 min-w-0">
+<img class="w-14 h-[84px] object-cover shrink-0 bg-tools" data-alt="An original illustrated landscape book cover in flat Studio Core editorial style depicting a calm coastal town at twilight with tiled rooftops, a distant lighthouse, and still harbor water reflecting soft cobalt and periwinkle sky. Clean architectural ink lines, no photography, square edges." src="https://lh3.googleusercontent.com/aida-public/AB6AXuB0M0XCnVVzUc0kgtdpam5ZNinsYb-py_-FJSs4nyQfRT3eSFuq-sPbHKZf5hNG57aCAg4LIN0zgDPJd-kMzj_qQv_laPxut0tFUmR5k91fs9xk9d10kOEIFfMckL12XDPrDWsCSR1TSkXlCkl98kvSSTSXAcw2oXPCHqYbIfdXcYylrirwt-wki0p79JsBe-8L6H-1Eo6cSnCOuK-hvO96GeRLyNup7FXJHxq9q1FtL4IC4J9WpWyigaAWM3NwRg"/>
+<div class="min-w-0">
+<div class="text-[15px] font-semibold text-ink truncate">Blue Hours</div>
+<div class="text-[13px] text-secondary truncate">Coastal twilight · Sketchbook</div>
+</div>
+</div>
+<div class="flex items-center gap-6 shrink-0">
+<span class="text-[12px] text-secondary font-medium tabular-nums">p.3 of 28</span>
+<span class="text-[12px] text-secondary w-[76px] text-right">11%</span>
+</div>
+</div>
+</div>
+</section>
+<!-- Section: Recently added -->
+<section aria-labelledby="sec-recent">
+<div class="flex items-center justify-between pb-2">
+<h2 class="font-pixel text-[18px] font-semibold text-ink" id="sec-recent">Recently added</h2>
+<span class="text-[12px] text-secondary">6 volumes</span>
+</div>
+<div class="space-y-1">
+<!-- Orchard -->
+<div class="ledger-row koma-focus flex items-center justify-between px-2 py-2 cursor-pointer" data-book-id="orchard" role="button" tabindex="0">
+<div class="flex items-center gap-4 min-w-0">
+<img class="w-14 h-[84px] object-cover shrink-0 bg-tools" data-alt="An original illustrated landscape book cover in flat Studio Core editorial style showing terraced hillside apple orchards in early autumn with neat rows of trees, a wooden storage shed, and soft ochre and sage green foliage. Crisp ink contours, no photography, square edges." src="https://lh3.googleusercontent.com/aida-public/AB6AXuB1FrR27IU_agJAZraPM-gwgYD5n0CxIuO2GZImaP_L3d86Ez-Gi9HSs4OHXrq6AepwfEajHP3ilbAOFwafReSCecGeuzhpuKD6VU78S8n0nIz6eQlIJH1ugSKlN5t7qnbGlpxNW7Awbjh3q3weOztUOhaiU64wE3CBDmp5pKHzaB_w3Gc_EhZ_n8mtoi0rvp--j1jCEaWcI04XY4g5P8zRX3jZcqAh_UWJN4QPEtjr0J6K8z2fHAN3nskFaNzlZQ"/>
+<div class="min-w-0">
+<div class="text-[15px] font-medium text-ink truncate">Orchard</div>
+<div class="text-[13px] text-secondary truncate">Terraced hillside &amp; autumn harvest</div>
+</div>
+</div>
+<div class="flex items-center gap-6 shrink-0 text-[12px] text-secondary">
+<span>32 pages</span>
+<span class="w-16 text-right">Landscape</span>
+</div>
+</div>
+<!-- Paper Cranes -->
+<div class="ledger-row koma-focus flex items-center justify-between px-2 py-2 cursor-pointer" data-book-id="paper-cranes" role="button" tabindex="0">
+<div class="flex items-center gap-4 min-w-0">
+<img class="w-14 h-[84px] object-cover shrink-0 bg-tools" data-alt="An original illustrated landscape book cover in flat Studio Core editorial style depicting a quiet river valley at dawn with reeds along the bank and white paper cranes gliding above misty water. Minimalist ink linework, pale celadon and warm ivory palette, no photography." src="https://lh3.googleusercontent.com/aida-public/AB6AXuCU0i3beUWlS2UrcMSdUZF8YUQW-l6Lhj9cQuQzZDrQ_46hia8rWWQqisexBcH2INz7yPvNmztVNI5zHosl1efcGFrPhPB0Ei0YqLfaki32aY0FeJwWZVIRpnSGP99iPD6CWr11b09sWz-Z_eMZ1A_-p9P0ndzfK6dVLrNhiO3JqmSMtIcPuAZXBMAYT2OGAdh1ygwLF-S98POXkuGkKI0M53-HuEBbymj4yYMPAg62CcADSfim3cdxZoi2PexcYQ"/>
+<div class="min-w-0">
+<div class="text-[15px] font-medium text-ink truncate">Paper Cranes</div>
+<div class="text-[13px] text-secondary truncate">River valley at dawn</div>
+</div>
+</div>
+<div class="flex items-center gap-6 shrink-0 text-[12px] text-secondary">
+<span>24 pages</span>
+<span class="w-16 text-right">Folio</span>
+</div>
+</div>
+<!-- After Rain -->
+<div class="ledger-row koma-focus flex items-center justify-between px-2 py-2 cursor-pointer" data-book-id="after-rain" role="button" tabindex="0">
+<div class="flex items-center gap-4 min-w-0">
+<img class="w-14 h-[84px] object-cover shrink-0 bg-tools" data-alt="An original illustrated landscape book cover in flat Studio Core editorial style showing a narrow stone-paved village lane glistening after a summer rainstorm, with wet slate roofs, puddles, and clearing clouds. Clean ink architecture, cool slate and soft teal tones, no photography." src="https://lh3.googleusercontent.com/aida-public/AB6AXuCTnpbMTRykSXBvHUxhXJ_QCOwTLZdz19pmsXOZECXGyAnP-S24WfghjLvGb_ZCt68jDEWdf5ARIye0o2eIwKhmxYpHHj2FNPGvyNn9qZQomVGVVpTbpYteDTjkHHMM_JhyLHC3O-uCYP5zVYO-6YM49IYTZOzCUj3_xiB35gQ8FShmQfjC3Qo0vwZWZ4LylRKe7Vw-uwBczvxoMK3PqBqJhpNyOR8fKS7nebnIN5elpZSNHG4WNrSb40Emsi4oaQ"/>
+<div class="min-w-0">
+<div class="text-[15px] font-medium text-ink truncate">After Rain</div>
+<div class="text-[13px] text-secondary truncate">Wet slate roofs &amp; village lane</div>
+</div>
+</div>
+<div class="flex items-center gap-6 shrink-0 text-[12px] text-secondary">
+<span>40 pages</span>
+<span class="w-16 text-right">Study</span>
+</div>
+</div>
+<!-- Stone Bridge -->
+<div class="ledger-row koma-focus flex items-center justify-between px-2 py-2 cursor-pointer" data-book-id="stone-bridge" role="button" tabindex="0">
+<div class="flex items-center gap-4 min-w-0">
+<img class="w-14 h-[84px] object-cover shrink-0 bg-tools" data-alt="An original illustrated landscape book cover in flat Studio Core editorial style featuring an ancient single-arch stone bridge spanning a clear mountain gorge with pine trees clinging to granite cliffs. Detailed ink hatching, muted moss green and limestone grey, no photography." src="https://lh3.googleusercontent.com/aida-public/AB6AXuCUQ7T3056IH-eLq-GscQczEsmi5ZptDmtLJmlUSlLTtTwkVH9EbbnJW04R8B7AFddW0uJhbF_ZIimbmfGtzuiS_01HHVnfkLiLTkSB3vYFxEpakMZrYH1K8m8zRQijsJcRIQLZ-S8w-sB9h1WuSy7k9cdWsUKO_tkceB4ZInwyqLrYsKxvC06KUpr045_3koOhctIoDHz39vihCSdDHKNa_DHiGklbkhDlj8eBXzOa7aeSqiVaSgNr4b1UlZa9zQ"/>
+<div class="min-w-0">
+<div class="text-[15px] font-medium text-ink truncate">Stone Bridge</div>
+<div class="text-[13px] text-secondary truncate">Granite gorge &amp; pine cliffs</div>
+</div>
+</div>
+<div class="flex items-center gap-6 shrink-0 text-[12px] text-secondary">
+<span>30 pages</span>
+<span class="w-16 text-right">Landscape</span>
+</div>
+</div>
+<!-- Winter Greenhouse -->
+<div class="ledger-row koma-focus flex items-center justify-between px-2 py-2 cursor-pointer" data-book-id="winter-greenhouse" role="button" tabindex="0">
+<div class="flex items-center gap-4 min-w-0">
+<img class="w-14 h-[84px] object-cover shrink-0 bg-tools" data-alt="An original illustrated landscape book cover in flat Studio Core editorial style showing a Victorian iron-and-glass conservatory in a snow-covered botanical garden, with warm interior light glowing against pale winter blue snow. Crisp architectural ink lines, no photography, square edges." src="https://lh3.googleusercontent.com/aida-public/AB6AXuCcZ1plf1g4jr0BKaj2FAFeIEK5TgQa_bdINm-JJLPKBqXvhieqFqJzhdDi1R_YsaMW-L3b-IyNscA8J_hDTUeRLaO2rMwvxuhNb3mUI_Nazskjsr_1MZzRbdekSu94GYE2qVQLcW4ix9M5O9gyhr8Ntu-_vzhMoeQtlJbEC59Ne1UmDHQcV8PmtDY4uZmV6Tn2L5BzWPkffqKmVwvmIrRzCS4z4l9N2lyzSh4yhHeUOMLiiNN2YGMqWDbpz-z7Sw"/>
+<div class="min-w-0">
+<div class="text-[15px] font-medium text-ink truncate">Winter Greenhouse</div>
+<div class="text-[13px] text-secondary truncate">Snow-covered botanical conservatory</div>
+</div>
+</div>
+<div class="flex items-center gap-6 shrink-0 text-[12px] text-secondary">
+<span>26 pages</span>
+<span class="w-16 text-right">Architecture</span>
+</div>
+</div>
+<!-- Harbor Fog -->
+<div class="ledger-row koma-focus flex items-center justify-between px-2 py-2 cursor-pointer" data-book-id="harbor-fog" role="button" tabindex="0">
+<div class="flex items-center gap-4 min-w-0">
+<img class="w-14 h-[84px] object-cover shrink-0 bg-tools" data-alt="An original illustrated landscape book cover in flat Studio Core editorial style depicting wooden fishing boats moored along a quiet timber pier emerging from dense morning sea fog. Minimalist ink linework, muted pearl grey and deep navy tones, no photography, square edges." src="https://lh3.googleusercontent.com/aida-public/AB6AXuBWtGm_83NPgT7zU8Qy7ACRDOAvUkMpf3rItkHgsuLBR3IlMhnG01yI1lHKA1S-40L9dA8GEfD4tpTn_XKn76bJsCS5_99xn72CyIrEJf9bE-prYUNQOChKyDrslhU22aelhcPROiasu9rmm22-wp1EGE6eEP_xxu5BljTJXM_CfTQeiuE7eZ8ZChuj-6cFI97bQ9vR62z64lqtnzyGdz_lt9fCSiXcTTBrd__JVLQEPE9Bar_NvMyNXs3EWHw11A"/>
+<div class="min-w-0">
+<div class="text-[15px] font-medium text-ink truncate">Harbor Fog</div>
+<div class="text-[13px] text-secondary truncate">Timber pier &amp; morning sea mist</div>
+</div>
+</div>
+<div class="flex items-center gap-6 shrink-0 text-[12px] text-secondary">
+<span>34 pages</span>
+<span class="w-16 text-right">Folio</span>
+</div>
+</div>
+</div>
+</section>
+<!-- Section: Read later -->
+<section aria-labelledby="sec-later">
+<div class="flex items-center justify-between pb-2">
+<h2 class="font-pixel text-[18px] font-semibold text-ink" id="sec-later">Read later</h2>
+<span class="text-[12px] text-secondary">2 queued</span>
+</div>
+<div class="space-y-1">
+<!-- Cedar Pass -->
+<div class="ledger-row koma-focus flex items-center justify-between px-2 py-2 cursor-pointer" data-book-id="cedar-pass" role="button" tabindex="0">
+<div class="flex items-center gap-4 min-w-0">
+<img class="w-14 h-[84px] object-cover shrink-0 bg-tools" data-alt="An original illustrated landscape book cover in flat Studio Core editorial style showing a winding dirt trail climbing through towering cedar forests toward a sunlit alpine pass. Crisp ink linework, deep forest green and warm sandstone tones, no photography, square edges." src="https://lh3.googleusercontent.com/aida-public/AB6AXuAgfs5rIxZ7QDDJfKvF9KCJcL-OO38OxNsEHpK6YURzSdEiGDCORIykCdoxH4IOH9eXckgUWQXOfPstHQ3ywaFgjnoF4JGh4JjNFE5yPs5g-6nW6E11_XHRB0mWPKeCSgexs_0MBy1nYoo_PSVugBxGsa5fhXFSYTcpBQa_lvOKpKiJoPHkjhdZLvTNFywiqR43A4vCh4wgGxg9YM2sKoQuN5PVvTBmGnss6g25OkfFF_lvxwmFwozaMoueTUycxg"/>
+<div class="min-w-0">
+<div class="text-[15px] font-medium text-ink truncate">Cedar Pass</div>
+<div class="text-[13px] text-secondary truncate">36 pages · Mountain journey</div>
+</div>
+</div>
+<div class="flex items-center gap-6 shrink-0 text-[12px] text-secondary">
+<span>Queued</span>
+</div>
+</div>
+<!-- Canal District -->
+<div class="ledger-row koma-focus flex items-center justify-between px-2 py-2 cursor-pointer" data-book-id="canal-district" role="button" tabindex="0">
+<div class="flex items-center gap-4 min-w-0">
+<img class="w-14 h-[84px] object-cover shrink-0 bg-tools" data-alt="An original illustrated landscape book cover in flat Studio Core editorial style depicting narrow brick warehouses and arched footbridges lining a calm urban canal. Clean architectural ink perspective, muted terracotta and slate blue palette, no photography, square edges." src="https://lh3.googleusercontent.com/aida-public/AB6AXuCYKkpHn5FRLfWH7xLhflXAM7NgUiDhR6V3Txkb8_3F88-vTYBAxSA3jub6DuaXNc3lRSqBWZJn-PtHksO0IHxWWttd5a5JpvBN3VAl9hCyRYd06-wF4lR_jRmUtJUxAJA109tVaG7E-Kxzmk00b2uhFybJOqEco2aYa1qicGXmFxc7AiOX5AFQxZR9vTOklyfXsDvM3P0hqOtlBX2Lz1s5noHPFTJuEEFzBjci8lYCdCzQP26tUUtNPA1sMbkkVQ"/>
+<div class="min-w-0">
+<div class="text-[15px] font-medium text-ink truncate">Canal District</div>
+<div class="text-[13px] text-secondary truncate">28 pages · Architectural study</div>
+</div>
+</div>
+<div class="flex items-center gap-6 shrink-0 text-[12px] text-secondary">
+<span>Queued</span>
+</div>
+</div>
+</div>
+</section>
+</div>
+</main>
+<!-- 3. Right: Fixed Large Selected-Cover Inspector Panel (#e5eeff, flat, no shadows/borders) -->
+<aside aria-label="Selected Volume Inspector" class="w-[340px] h-screen bg-tools shrink-0 flex flex-col justify-between p-6">
+<div class="space-y-5">
+<!-- Inspector Header -->
+<div class="flex items-center justify-between">
+<span class="font-pixel text-[12px] uppercase tracking-wider text-secondary">Inspector</span>
+<span class="text-[12px] text-secondary" id="inspector-badge">Open shelf</span>
+</div>
+<!-- Large 2:3 Illustrated Cover -->
+<div class="w-full flex justify-center">
+<img class="w-[216px] h-[324px] object-cover bg-rail" data-alt="An original illustrated landscape book cover in flat Studio Core editorial style showing a quiet midnight train crossing a tall stone viaduct over a misty pine valley under a pale crescent moon. Crisp ink linework, deep indigo and slate blue tones with warm amber carriage windows, zero photography, square edges." id="inspector-cover" src="https://lh3.googleusercontent.com/aida-public/AB6AXuDjKeMIqjpedPGYSWH4gv_NzBIyYeqMd0UaxSCaCR701KCnjpZ-v4EdjUJiVhhaJGp9vzdV5QhYju5vi_pKKzu27MtR57HIKEF6PRmELaxF9T-2dfOQHwrg67be8QNmFkaKkUuDxKFJBprYUK-YmOG3CaIe0nxXNORKxLb4H4qhj7tuinImHNqtE7wG6AA9dOQY40fkOjw7ZUSXJphX41dDlHdX5wAbb-Jh3LYZoNGUyGeYd55mUCLEHch_wkPA2g"/>
+</div>
+<!-- Title & Subtitle -->
+<div class="space-y-1">
+<h2 class="font-pixel text-[22px] font-bold text-ink leading-tight" id="inspector-title">Night Train</h2>
+<p class="text-[13px] text-secondary" id="inspector-subtitle">Railroad nocturnal · Illustrated folio</p>
+</div>
+<!-- Progress -->
+<div class="space-y-1.5">
+<div class="flex items-center justify-between text-[12px]">
+<span class="text-secondary">Reading progress</span>
+<span class="text-ink font-medium tabular-nums" id="inspector-progress-text">p.17 of 39</span>
+</div>
+<div class="w-full h-1 bg-rail">
+<div class="h-1 bg-primary" id="inspector-progress-bar" style="width: 43.6%;"></div>
+</div>
+</div>
+<!-- Metadata Grid -->
+<dl class="grid grid-cols-2 gap-y-2.5 gap-x-4 text-[12px] pt-2">
+<div>
+<dt class="text-secondary">Format</dt>
+<dd class="text-ink font-medium" id="inspector-format">CBZ · 2:3</dd>
+</div>
+<div>
+<dt class="text-secondary">Shelf</dt>
+<dd class="text-ink font-medium" id="inspector-shelf">Continue reading</dd>
+</div>
+<div>
+<dt class="text-secondary">Dimensions</dt>
+<dd class="text-ink font-medium">1600 × 2400</dd>
+</div>
+<div>
+<dt class="text-secondary">Added</dt>
+<dd class="text-ink font-medium" id="inspector-added">Oct 14</dd>
+</div>
+</dl>
+</div>
+<!-- Primary Affirmative Action -->
+<div class="pt-4">
+<button class="koma-focus w-full bg-primary text-white text-[14px] font-medium py-2.5 flex items-center justify-center gap-2 hover:opacity-90 transition-opacity" id="inspector-cta" type="button">
+<span class="material-symbols-outlined text-[18px]">menu_book</span>
+<span>Resume</span>
+</button>
+</div>
+</aside>
+<!-- Compact Commands (Ctrl+K) Modal -->
+<div aria-label="Commands" aria-modal="true" class="hidden fixed inset-0 bg-ink/20 flex items-start justify-center pt-24 z-50" id="cmd-modal" role="dialog">
+<div class="w-[480px] bg-stage p-4 space-y-3">
+<div class="flex items-center gap-2 bg-rail px-3 py-2">
+<span class="material-symbols-outlined text-secondary">search</span>
+<input class="w-full bg-transparent border-0 text-[13px] text-ink placeholder:text-secondary focus:ring-0 p-0" id="cmd-input" placeholder="Type a command or jump to volume..." type="text"/>
+<button class="text-[11px] text-secondary hover:text-ink" id="cmd-close" type="button">ESC</button>
+</div>
+<div class="space-y-1 text-[13px]">
+<div class="px-2 py-1.5 bg-selected text-ink flex justify-between">
+<span>Open Night Train (p.17)</span>
+<span class="text-[11px] text-secondary">Enter</span>
+</div>
+<div class="px-2 py-1.5 text-secondary hover:bg-rail hover:text-ink flex justify-between cursor-pointer">
+<span>Go to Library</span>
+<span class="text-[11px]">G L</span>
+</div>
+<div class="px-2 py-1.5 text-secondary hover:bg-rail hover:text-ink flex justify-between cursor-pointer">
+<span>Toggle Reading Room Focus</span>
+<span class="text-[11px]">F11</span>
+</div>
+</div>
+</div>
+</div>
+<script>
+    const BOOKS = {
+      "night-train": {
+        title: "Night Train",
+        subtitle: "Railroad nocturnal · Illustrated folio",
+        progressText: "p.17 of 39",
+        progressPct: 43.6,
+        format: "CBZ · 2:3",
+        shelf: "Continue reading",
+        added: "Oct 14",
+        cta: "Resume"
+      },
+      "blue-hours": {
+        title: "Blue Hours",
+        subtitle: "Coastal twilight · Sketchbook",
+        progressText: "p.3 of 28",
+        progressPct: 10.7,
+        format: "CBZ · 2:3",
+        shelf: "Continue reading",
+        added: "Oct 12",
+        cta: "Resume"
+      },
+      "orchard": {
+        title: "Orchard",
+        subtitle: "Terraced hillside & autumn harvest",
+        progressText: "p.1 of 32",
+        progressPct: 0,
+        format: "CBZ · 2:3",
+        shelf: "Recently added",
+        added: "Oct 18",
+        cta: "Open"
+      },
+      "paper-cranes": {
+        title: "Paper Cranes",
+        subtitle: "River valley at dawn",
+        progressText: "p.1 of 24",
+        progressPct: 0,
+        format: "CBZ · 2:3",
+        shelf: "Recently added",
+        added: "Oct 18",
+        cta: "Open"
+      },
+      "after-rain": {
+        title: "After Rain",
+        subtitle: "Wet slate roofs & village lane",
+        progressText: "p.1 of 40",
+        progressPct: 0,
+        format: "CBZ · 2:3",
+        shelf: "Recently added",
+        added: "Oct 17",
+        cta: "Open"
+      },
+      "stone-bridge": {
+        title: "Stone Bridge",
+        subtitle: "Granite gorge & pine cliffs",
+        progressText: "p.1 of 30",
+        progressPct: 0,
+        format: "CBZ · 2:3",
+        shelf: "Recently added",
+        added: "Oct 16",
+        cta: "Open"
+      },
+      "winter-greenhouse": {
+        title: "Winter Greenhouse",
+        subtitle: "Snow-covered botanical conservatory",
+        progressText: "p.1 of 26",
+        progressPct: 0,
+        format: "CBZ · 2:3",
+        shelf: "Recently added",
+        added: "Oct 15",
+        cta: "Open"
+      },
+      "harbor-fog": {
+        title: "Harbor Fog",
+        subtitle: "Timber pier & morning sea mist",
+        progressText: "p.1 of 34",
+        progressPct: 0,
+        format: "CBZ · 2:3",
+        shelf: "Recently added",
+        added: "Oct 15",
+        cta: "Open"
+      },
+      "cedar-pass": {
+        title: "Cedar Pass",
+        subtitle: "36 pages · Mountain journey",
+        progressText: "p.1 of 36",
+        progressPct: 0,
+        format: "CBZ · 2:3",
+        shelf: "Read later",
+        added: "Oct 10",
+        cta: "Open"
+      },
+      "canal-district": {
+        title: "Canal District",
+        subtitle: "28 pages · Architectural study",
+        progressText: "p.1 of 28",
+        progressPct: 0,
+        format: "CBZ · 2:3",
+        shelf: "Read later",
+        added: "Oct 09",
+        cta: "Open"
+      }
+    };
+
+    const rows = document.querySelectorAll('.ledger-row');
+    const titleEl = document.getElementById('inspector-title');
+    const subtitleEl = document.getElementById('inspector-subtitle');
+    const progressTextEl = document.getElementById('inspector-progress-text');
+    const progressBarEl = document.getElementById('inspector-progress-bar');
+    const formatEl = document.getElementById('inspector-format');
+    const shelfEl = document.getElementById('inspector-shelf');
+    const addedEl = document.getElementById('inspector-added');
+    const ctaEl = document.getElementById('inspector-cta').querySelector('span:last-child');
+
+    rows.forEach(row => {
+      const selectRow = () => {
+        rows.forEach(r => r.classList.remove('is-selected'));
+        row.classList.add('is-selected');
+        const book = BOOKS[row.dataset.bookId];
+        if (!book) return;
+        titleEl.textContent = book.title;
+        subtitleEl.textContent = book.subtitle;
+        progressTextEl.textContent = book.progressText;
+        progressBarEl.style.width = book.progressPct + '%';
+        formatEl.textContent = book.format;
+        shelfEl.textContent = book.shelf;
+        addedEl.textContent = book.added;
+        ctaEl.textContent = book.cta;
+      };
+
+      row.addEventListener('click', selectRow);
+      row.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          selectRow();
+        }
+      });
+    });
+
+    const cmdModal = document.getElementById('cmd-modal');
+    const cmdTrigger = document.getElementById('cmd-trigger');
+    const cmdClose = document.getElementById('cmd-close');
+    const cmdInput = document.getElementById('cmd-input');
+
+    const openCmd = () => {
+      cmdModal.classList.remove('hidden');
+      cmdInput.focus();
+    };
+    const closeCmd = () => {
+      cmdModal.classList.add('hidden');
+    };
+
+    cmdTrigger.addEventListener('click', openCmd);
+    cmdClose.addEventListener('click', closeCmd);
+    document.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        cmdModal.classList.contains('hidden') ? openCmd() : closeCmd();
+      } else if (e.key === 'Escape' && !cmdModal.classList.contains('hidden')) {
+        closeCmd();
+      }
+    });
+  </script>
+</body></html>

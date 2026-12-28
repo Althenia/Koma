@@ -1,11 +1,15 @@
 [workspace]
 resolver = "3"
+exclude = ["vendor/gpui_platform_windows"]
 members = ["apps/desktop", "crates/domain", "crates/provider"]
 
 [workspace.package]
 edition = "2024"
-version = "0.1.0"
+version = "0.2.0"
 publish = false
+
+[profile.release]
+trim-paths = "object"
 
 [workspace.dependencies]
 koma-domain = { path = "crates/domain" }
@@ -13,3 +17,6 @@ koma-provider = { path = "crates/provider" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 anyhow = "1"
+
+[patch.crates-io]
+gpui_platform_windows = { path = "vendor/gpui_platform_windows" }

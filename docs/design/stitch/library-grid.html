@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+
+<html lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Koma — Reading Room · Library</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@500;600;700&amp;family=Public+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          colors: {
+            "primary": "#006948",
+            "background-light": "#f5f8f7",
+            "background-dark": "#0f231d",
+          },
+          fontFamily: {
+            "display": ["Public Sans"],
+            "pixel": ["Pixelify Sans", "monospace"]
+          },
+          borderRadius: {"DEFAULT": "0.125rem", "lg": "0.25rem", "xl": "0.5rem", "full": "0.75rem"},
+        },
+      },
+    }
+  </script>
+<style>
+    .material-symbols-outlined {
+      font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+      font-size: 20px;
+      line-height: 1;
+    }
+  </style>
+</head>
+<body class="bg-background-light text-slate-900 font-display antialiased selection:bg-blue-200 selection:text-slate-900 overflow-x-hidden">
+<div class="flex min-h-screen w-full">
+<!-- Left Navigation Rail -->
+<aside class="fixed top-0 left-0 z-30 flex flex-col justify-between h-screen w-48 px-4 py-6 bg-slate-100 select-none">
+<div class="flex flex-col gap-6">
+<!-- Brand Header -->
+<div class="flex items-center gap-3 px-2">
+<div aria-label="Koma K mark" class="w-8 h-8 bg-slate-900 text-white flex items-center justify-center shrink-0">
+<span class="font-pixel text-lg font-bold leading-none tracking-tighter">K</span>
+</div>
+<div class="flex flex-col min-w-0">
+<span class="text-2xl font-pixel font-bold text-slate-900 leading-none tracking-tight">Koma</span>
+<span class="text-xs text-slate-500 leading-tight mt-0.5 truncate">Reading Room</span>
+</div>
+</div>
+<!-- Primary Navigation -->
+<nav aria-label="Main Navigation" class="flex flex-col gap-1">
+<a class="flex items-center gap-3 px-2.5 py-2 text-sm text-slate-600 hover:text-slate-900 transition-colors duration-150" data-icon="home" href="#home">
+<span class="material-symbols-outlined">home</span>
+<span>Home</span>
+</a>
+<a class="flex items-center gap-3 px-2.5 py-2 text-sm text-slate-600 hover:text-slate-900 transition-colors duration-150" data-icon="explore" href="#discover">
+<span class="material-symbols-outlined">explore</span>
+<span>Discover</span>
+</a>
+<a aria-current="page" class="flex items-center gap-3 px-2.5 py-2 text-sm bg-blue-100 text-primary font-bold transition-colors duration-150" data-icon="local_library" href="#library">
+<span class="material-symbols-outlined">local_library</span>
+<span>Library</span>
+</a>
+<a class="flex items-center gap-3 px-2.5 py-2 text-sm text-slate-600 hover:text-slate-900 transition-colors duration-150" data-icon="download" href="#downloads">
+<span class="material-symbols-outlined">download</span>
+<span>Downloads</span>
+</a>
+<a class="flex items-center gap-3 px-2.5 py-2 text-sm text-slate-600 hover:text-slate-900 transition-colors duration-150" data-icon="history" href="#history">
+<span class="material-symbols-outlined">history</span>
+<span>History</span>
+</a>
+<a class="flex items-center gap-3 px-2.5 py-2 text-sm text-slate-600 hover:text-slate-900 transition-colors duration-150" data-icon="favorite" href="#favorites">
+<span class="material-symbols-outlined">favorite</span>
+<span>Favorites</span>
+</a>
+<a class="flex items-center gap-3 px-2.5 py-2 text-sm text-slate-600 hover:text-slate-900 transition-colors duration-150" data-icon="bookmark" href="#read-later">
+<span class="material-symbols-outlined">bookmark</span>
+<span>Read later</span>
+</a>
+</nav>
+</div>
+<!-- Bottom Pinned Actions -->
+<div class="flex flex-col gap-2">
+<button class="flex items-center justify-between w-full px-2.5 py-2 text-xs text-slate-700 bg-blue-50 hover:bg-blue-100 focus:outline-none focus:ring-2 focus:ring-blue-600 transition-colors duration-150 text-left" id="cmd-trigger" type="button">
+<span class="font-medium truncate">Commands Ctrl+K</span>
+</button>
+<a class="flex items-center gap-3 px-2.5 py-2 text-sm text-slate-600 hover:text-slate-900 transition-colors duration-150" data-icon="settings" href="#settings">
+<span class="material-symbols-outlined">settings</span>
+<span>Settings</span>
+</a>
+</div>
+</aside>
+<!-- Main Content Area -->
+<main class="ml-48 flex-1 min-w-0 px-8 py-7 bg-background-light">
+<!-- Header -->
+<header class="flex items-baseline justify-between mb-5">
+<div class="flex items-baseline gap-3">
+<h1 class="font-pixel text-2xl font-bold text-slate-900 tracking-tight">Library</h1>
+<span class="text-xs text-slate-500 font-medium" id="volume-count">12 volumes</span>
+</div>
+</header>
+<!-- Compact Toolbar Row -->
+<div class="flex flex-wrap items-center justify-between gap-3 mb-7 py-2 px-3 bg-blue-50">
+<div class="flex items-center gap-3 flex-1 min-w-0">
+<!-- Compact Search Input -->
+<div class="relative w-64 max-w-full">
+<span class="material-symbols-outlined absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none" style="font-size: 18px;">search</span>
+<input aria-label="Search library" class="w-full pl-8 pr-3 py-1.5 text-sm bg-background-light text-slate-900 placeholder-slate-500 border-0 focus:ring-2 focus:ring-blue-600 rounded-none" id="library-search" placeholder="Search library..." type="search"/>
+</div>
+<!-- Sort Dropdown -->
+<div class="flex items-center gap-1.5">
+<label class="text-xs text-slate-500" for="library-sort">Sort</label>
+<select class="py-1.5 pl-2.5 pr-7 text-xs bg-background-light text-slate-900 border-0 focus:ring-2 focus:ring-blue-600 rounded-none cursor-pointer" id="library-sort">
+<option value="recent">Recent</option>
+<option value="title">Title A–Z</option>
+<option value="progress">Progress</option>
+</select>
+</div>
+</div>
+<!-- Segmented View Switch -->
+<div aria-label="View mode" class="flex items-center bg-background-light p-0.5" id="view-switch" role="group">
+<button class="view-btn px-2.5 py-1 text-xs text-slate-600 hover:text-slate-900 transition-colors" data-view="list" type="button">List</button>
+<button class="view-btn px-2.5 py-1 text-xs text-slate-600 hover:text-slate-900 transition-colors" data-view="gallery" type="button">Gallery</button>
+<button aria-pressed="true" class="view-btn px-2.5 py-1 text-xs bg-blue-100 text-slate-900 font-semibold transition-colors" data-view="grid" type="button">Grid</button>
+<button class="view-btn px-2.5 py-1 text-xs text-slate-600 hover:text-slate-900 transition-colors" data-view="waterfall" type="button">Waterfall</button>
+</div>
+</div>
+<!-- Six-Column 2:3 Illustrated Landscape Covers Grid -->
+<section aria-label="Library volumes" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-x-5 gap-y-7" id="library-grid">
+<!-- 1. Night Train -->
+<article class="volume-item group flex flex-col cursor-pointer" data-progress="44" data-recent="1" data-source="Koma Press" data-title="Night Train">
+<div class="w-full aspect-[2/3] bg-slate-200 overflow-hidden mb-2.5">
+<img class="w-full h-full object-cover group-hover:opacity-90 transition-opacity duration-150" data-alt="A quiet illustrated landscape of a sleek passenger train crossing a stone viaduct over a misty pine valley at twilight. Cool slate blues, soft moonlight, and warm amber carriage windows create a serene, flat-toned Studio Core editorial aesthetic with crisp ink linework and no gradients." src="https://lh3.googleusercontent.com/aida-public/AB6AXuDI0tbxW4URjcJfMSYokHBES8mwXwJKfQy_SiRt2I1XyNSr9T0iasv5sNrMdvGHsPADqtzz7AodCfouOoJm0pW8riV6123S7bpvmIz-mxEs0DxI384NT_DrPkzltEwZj0suwKZaFCesuqs5lDPhnOJ8C_HZjWl4ZMT3A14wYztym-WxOyoPWGBe2I-iF38RpRfXOxX9XfOU4OR42u8zhFtGjhlvogEW_2s_xMnbjUC76Pf4My-IduXfB8MboBr_ug"/>
+</div>
+<h2 class="text-sm font-semibold text-slate-900 leading-snug truncate">Night Train</h2>
+<p class="text-xs text-slate-500 truncate mt-0.5">Koma Press</p>
+<div class="flex items-center justify-between mt-1.5 text-xs text-slate-600">
+<span class="material-symbols-outlined text-primary" style="font-size: 15px;" title="Available offline">download_done</span>
+<span>p.17 of 39</span>
+</div>
+</article>
+<!-- 2. Blue Hours -->
+<article class="volume-item group flex flex-col cursor-pointer" data-progress="78" data-recent="2" data-source="Northline" data-title="Blue Hours">
+<div class="w-full aspect-[2/3] bg-slate-200 overflow-hidden mb-2.5">
+<img class="w-full h-full object-cover group-hover:opacity-90 transition-opacity duration-150" data-alt="An illustrated coastal town at dawn with quiet tiled rooftops, a distant lighthouse, and calm harbor water. Dominated by pale morning blues, cool slate shadows, and clean architectural linework in a restrained, flat opaque Studio Core illustration style." src="https://lh3.googleusercontent.com/aida-public/AB6AXuDzBFrcpi4N-H4Y8hAMfLF1jlesdhflsclK6leA3K8iLnBmP4OlvSeJFaxX73tGZxNZLa_vz_sclBKpIdzP4jh9nKgkISQhC9js1Ikw3xirr97ewebQJ1D0tpHUy7-fLQ12j3ju1E0JYbqLZODaknYemRuviaI82wTjQJJxjAcwfiyaUOqShMm2HEt2I9GddieSUbt4JxikKdgeIUQOjqIYrBfft3PakOcbuNU9S02vrNzY56O1lDSNbhHWg8VM5w"/>
+</div>
+<h2 class="text-sm font-semibold text-slate-900 leading-snug truncate">Blue Hours</h2>
+<p class="text-xs text-slate-500 truncate mt-0.5">Northline</p>
+<div class="flex items-center justify-between mt-1.5 text-xs text-slate-600">
+<span class="material-symbols-outlined text-primary" style="font-size: 15px;" title="Available offline">download_done</span>
+<span>p.31 of 40</span>
+</div>
+</article>
+<!-- 3. Orchard -->
+<article class="volume-item group flex flex-col cursor-pointer" data-progress="15" data-recent="3" data-source="Studio Folio" data-title="Orchard">
+<div class="w-full aspect-[2/3] bg-slate-200 overflow-hidden mb-2.5">
+<img class="w-full h-full object-cover group-hover:opacity-90 transition-opacity duration-150" data-alt="A sunlit hillside orchard with neat rows of fruit trees, a wooden storage shed, and a winding dirt path under a clear pale sky. Rendered in flat opaque Studio Core tones of sage green, warm cream, and slate ink." src="https://lh3.googleusercontent.com/aida-public/AB6AXuDszTY7riM9A9eqphIgcRex3a87xFmyDNGjzjSLdL8pdzaOhBGE3oDX74es9zHuGq-GK4eygmeEK19Jol5kpLCrLjh_1NaDt0PIwuuyscIdZEbyP-BYq9k5KcEDOuKmQFBQ2XSbvLddmkzvzhQ-Qjj3GRvOJBJUGCc-ObbWl_sBmyZGw71AQMYSsrxrcmMfF2KvVVOmsJJkZY0a5nEJzWA6GrtmLstWasNj-6_0Mhgf1e2qAEeKN1dgDHVlTuWCdQ"/>
+</div>
+<h2 class="text-sm font-semibold text-slate-900 leading-snug truncate">Orchard</h2>
+<p class="text-xs text-slate-500 truncate mt-0.5">Studio Folio</p>
+<div class="flex items-center justify-between mt-1.5 text-xs text-slate-600">
+<span class="material-symbols-outlined text-primary" style="font-size: 15px;" title="Available offline">download_done</span>
+<span>p.6 of 42</span>
+</div>
+</article>
+<!-- 4. Paper Cranes -->
+<article class="volume-item group flex flex-col cursor-pointer" data-progress="92" data-recent="4" data-source="Kyoto Field" data-title="Paper Cranes">
+<div class="w-full aspect-[2/3] bg-slate-200 overflow-hidden mb-2.5">
+<img class="w-full h-full object-cover group-hover:opacity-90 transition-opacity duration-150" data-alt="A serene illustrated courtyard with a wooden veranda, raked gravel garden, and distant cedar hills under soft overcast light. Crisp architectural geometry, muted slate grays, and off-white paper tones in a flat Studio Core editorial style." src="https://lh3.googleusercontent.com/aida-public/AB6AXuCUC8643fhAKT9UsWDZCUZ33RgReuC8U-9EwSlhcW1gleS7V7FXB11Rjs4Ntu7d4oaMLdFgFLE-5lTcEStSvjut0cYEBELWdHc4rgT1_7l3tM507TOIe2xFych_m7OSe_VyvXLJtqRRD48qc9B6nXPbbtPt-UovreOQOTEX347QL6cytbzQO7Yvs3EKHL-0z_5C_6ZePuIi6CVOIO8OmUnItM5piQ6jHcOLuKWy8eCakX97DYSVU-lzfNf9Lovl1A"/>
+</div>
+<h2 class="text-sm font-semibold text-slate-900 leading-snug truncate">Paper Cranes</h2>
+<p class="text-xs text-slate-500 truncate mt-0.5">Kyoto Field</p>
+<div class="flex items-center justify-between mt-1.5 text-xs text-slate-600">
+<span class="material-symbols-outlined text-primary" style="font-size: 15px;" title="Available offline">download_done</span>
+<span>p.44 of 48</span>
+</div>
+</article>
+<!-- 5. After Rain -->
+<article class="volume-item group flex flex-col cursor-pointer" data-progress="50" data-recent="5" data-source="Aomori Print" data-title="After Rain">
+<div class="w-full aspect-[2/3] bg-slate-200 overflow-hidden mb-2.5">
+<img class="w-full h-full object-cover group-hover:opacity-90 transition-opacity duration-150" data-alt="A quiet rural station platform after a rainstorm, with wet stone paving, a wooden bench, and misty green mountains in the distance. Flat opaque colors in cool slate, pale blue, and deep forest green with clean linework." src="https://lh3.googleusercontent.com/aida-public/AB6AXuAXGRDZM2R0OaiD-4WwzT8tVcLZWhorwJSM6xMMh3NQLTs6irLq2iWS8qrBVS-rEXzLIKvJ8jks6dvZnTqU2G7D9s7TT-JFE5A0jjLf_VhE3zLuAsTCDtYVqZlJ-Uw1DM37MNMBKCQTihJ7nMIQhlWFPqIbOk8esX4WOLE-hmPQSz5pOkwwMSUapVa3D1Cp-MB8algL0URVN3QTZfAedw3KvFCAcaYLfFAId4624Uy4f4wCyUwJuD4r-vH13ApWdA"/>
+</div>
+<h2 class="text-sm font-semibold text-slate-900 leading-snug truncate">After Rain</h2>
+<p class="text-xs text-slate-500 truncate mt-0.5">Aomori Print</p>
+<div class="flex items-center justify-between mt-1.5 text-xs text-slate-600">
+<span class="material-symbols-outlined text-primary" style="font-size: 15px;" title="Available offline">download_done</span>
+<span>p.18 of 36</span>
+</div>
+</article>
+<!-- 6. Stone Bridge -->
+<article class="volume-item group flex flex-col cursor-pointer" data-progress="25" data-recent="6" data-source="Koma Press" data-title="Stone Bridge">
+<div class="w-full aspect-[2/3] bg-slate-200 overflow-hidden mb-2.5">
+<img class="w-full h-full object-cover group-hover:opacity-90 transition-opacity duration-150" data-alt="An arched stone footbridge spanning a calm river lined with willow trees and low stone walls. Illustrated in a restrained flat Studio Core palette of cool limestone gray, pale river blue, and muted foliage green." src="https://lh3.googleusercontent.com/aida-public/AB6AXuANi1DVhtskruFaVMmIQyiw9F6ztnKMbaq1MjyoaWL4H4NF-iLbtj_WLd-OVtV1ztGHHBIqqHBn6eFpxPN7JS2ab7i98Taju2mVBOGLYXkHSGQWLtl6N7SAv2HjSu0kNBie6aNf3b7ZC2l1lpevQjwZpajHb4Bd2nPukWBQdreqbLSaseE_uOXX7ADiechiNrKxQIyUzgk0umYpuv1i83O_QaIC5TMpPD42V3M5ZiiFQzB6Es-IfXn5t3mRNJjDqQ"/>
+</div>
+<h2 class="text-sm font-semibold text-slate-900 leading-snug truncate">Stone Bridge</h2>
+<p class="text-xs text-slate-500 truncate mt-0.5">Koma Press</p>
+<div class="flex items-center justify-between mt-1.5 text-xs text-slate-600">
+<span class="material-symbols-outlined text-primary" style="font-size: 15px;" title="Available offline">download_done</span>
+<span>p.9 of 36</span>
+</div>
+</article>
+<!-- 7. Winter Greenhouse -->
+<article class="volume-item group flex flex-col cursor-pointer" data-progress="64" data-recent="7" data-source="Northline" data-title="Winter Greenhouse">
+<div class="w-full aspect-[2/3] bg-slate-200 overflow-hidden mb-2.5">
+<img class="w-full h-full object-cover group-hover:opacity-90 transition-opacity duration-150" data-alt="A glass and iron conservatory nestled in a snowy botanical garden, with warm interior foliage visible through crisp panes. Flat opaque Studio Core illustration using cool winter blues, crisp white snow, and deep evergreen accents." src="https://lh3.googleusercontent.com/aida-public/AB6AXuBAzEx1HpL9VLi2puaD4QtrhEU2dTWIhSp0fdXKrCkph9avdFypCQcjEpA7Q0bKILxiKtTN66b8R4_SlKuirGqxa3aQzmjT9BXtEk1og3t7LMv7fXAlEGkmqlNB8eQXvmeOKk0Nxo684bgM0hXSoPsZpVJBuEUIUDCj39rrmt87jiUDfvI8P-ezmCndTE-eh-npzmdi5JYX1q4fDQb9Zxy1GW_VIVNwhlK_PvCBEj_WD0Wb87GSV7ddYY9AYKdvbw"/>
+</div>
+<h2 class="text-sm font-semibold text-slate-900 leading-snug truncate">Winter Greenhouse</h2>
+<p class="text-xs text-slate-500 truncate mt-0.5">Northline</p>
+<div class="flex items-center justify-between mt-1.5 text-xs text-slate-600">
+<span class="material-symbols-outlined text-primary" style="font-size: 15px;" title="Available offline">download_done</span>
+<span>p.28 of 44</span>
+</div>
+</article>
+<!-- 8. Harbor Fog -->
+<article class="volume-item group flex flex-col cursor-pointer" data-progress="10" data-recent="8" data-source="Studio Folio" data-title="Harbor Fog">
+<div class="w-full aspect-[2/3] bg-slate-200 overflow-hidden mb-2.5">
+<img class="w-full h-full object-cover group-hover:opacity-90 transition-opacity duration-150" data-alt="Moored wooden fishing boats along a quiet timber pier shrouded in morning sea fog. Minimalist architectural and maritime linework in pale mist gray, slate blue, and soft off-white in a flat Studio Core aesthetic." src="https://lh3.googleusercontent.com/aida-public/AB6AXuAEDjoP7DGvBaqhyWIINY_AfIRvpxCSoWsFblBkOim9SB3HA9GxD8XY1ORsngXjVOej8tceeyhxQiCgxvNXl6n_n6oPLqyV6-5FJ5-gwzNP-EQP_VkgpjTKQh5SfdpJFQrwFcVLroP34auFaOo4PnolSQwvmjBrJMIjuvwDvg_aq7p-xA_mRR8XFsqaK0A13e7IK-p5-gMK1pyz69JgE8iDE5P632ar9UZe3NyrNq0fqnIn-A9zjxWzgd3sTwmExA"/>
+</div>
+<h2 class="text-sm font-semibold text-slate-900 leading-snug truncate">Harbor Fog</h2>
+<p class="text-xs text-slate-500 truncate mt-0.5">Studio Folio</p>
+<div class="flex items-center justify-between mt-1.5 text-xs text-slate-600">
+<span class="material-symbols-outlined text-primary" style="font-size: 15px;" title="Available offline">download_done</span>
+<span>p.4 of 40</span>
+</div>
+</article>
+<!-- 9. Cedar Pass -->
+<article class="volume-item group flex flex-col cursor-pointer" data-progress="82" data-recent="9" data-source="Kyoto Field" data-title="Cedar Pass">
+<div class="w-full aspect-[2/3] bg-slate-200 overflow-hidden mb-2.5">
+<img class="w-full h-full object-cover group-hover:opacity-90 transition-opacity duration-150" data-alt="A winding mountain trail flanked by tall cedar trees and a small wooden waystation overlooking a distant valley. Clean flat-shaded Studio Core illustration with deep pine green, warm timber, and pale sky blue." src="https://lh3.googleusercontent.com/aida-public/AB6AXuASJkwk1sCx0rmhNI0luB3aklv9MganetYzbW08-YyE2H68vJYLhB9f9OEtG6mfNCgbt-IPfeaICwQLb_RUPvWO9hPPMYg3PmRFjIc3NeAxllWLdaRS4zhG45eVsESLsor9q-DypZGvvae__gVcqcssWYw8vGaLGxxX2e9nvMFDE2b02zxqkmtilGquy6o8nMF50O5QrmVVZ6frXfcCrAbVECXVu05a9b_X69ks6q4hBBgRm6TDMdDQwRx2ewp9jA"/>
+</div>
+<h2 class="text-sm font-semibold text-slate-900 leading-snug truncate">Cedar Pass</h2>
+<p class="text-xs text-slate-500 truncate mt-0.5">Kyoto Field</p>
+<div class="flex items-center justify-between mt-1.5 text-xs text-slate-600">
+<span class="material-symbols-outlined text-primary" style="font-size: 15px;" title="Available offline">download_done</span>
+<span>p.37 of 45</span>
+</div>
+</article>
+<!-- 10. Still Water -->
+<article class="volume-item group flex flex-col cursor-pointer" data-progress="33" data-recent="10" data-source="Aomori Print" data-title="Still Water">
+<div class="w-full aspect-[2/3] bg-slate-200 overflow-hidden mb-2.5">
+<img class="w-full h-full object-cover group-hover:opacity-90 transition-opacity duration-150" data-alt="A glassy mountain lake reflecting distant snow-dusted ridges and a solitary wooden boathouse on the shore. Restrained flat opaque Studio Core illustration in cool slate, pale ice blue, and crisp ink outlines." src="https://lh3.googleusercontent.com/aida-public/AB6AXuDpPVEuAM7rusACRlT-2ZaSZQNV2eHZ8GYGI5qffiu6gy1Mb48d7sGh_B4Bs_8ibV7yTB7zxwpg0uzVBB21dxfYiNNjlTatFDX7CE84gzfRqLcyAdOk6SslV-CDGi8pLTXQhtyAqj1xLFyiUBKT49fJLL0Rr9LU2Rlxe9nLZmTuBDnFTZ98lygCGXe6kagYz9U0WfzZN5W3N8ifabkMcXk-fnNk_CPg0s9sa6Mx62DNWem0w35CSQqYVqht6BDO3Q"/>
+</div>
+<h2 class="text-sm font-semibold text-slate-900 leading-snug truncate">Still Water</h2>
+<p class="text-xs text-slate-500 truncate mt-0.5">Aomori Print</p>
+<div class="flex items-center justify-between mt-1.5 text-xs text-slate-600">
+<span class="material-symbols-outlined text-primary" style="font-size: 15px;" title="Available offline">download_done</span>
+<span>p.12 of 36</span>
+</div>
+</article>
+<!-- 11. Red Mesa -->
+<article class="volume-item group flex flex-col cursor-pointer" data-progress="58" data-recent="11" data-source="Koma Press" data-title="Red Mesa">
+<div class="w-full aspect-[2/3] bg-slate-200 overflow-hidden mb-2.5">
+<img class="w-full h-full object-cover group-hover:opacity-90 transition-opacity duration-150" data-alt="Flat-topped desert plateaus rising above a quiet canyon road under a high pale sky. Illustrated in a clean flat opaque Studio Core style with muted terracotta, warm sandstone, and crisp slate-blue shadows." src="https://lh3.googleusercontent.com/aida-public/AB6AXuCRmsjvQFf7yZ3zJ1jS20ANc4BI9inMEeNYk3p7Zoth867_sewPBRm0kjIB1WK1_iSkQESjm_hv25UvodkWbxDhIsljEmfdOobIw6IqmUvPsJ8f5PlO5mpWFCrL3lx8-WP6aA-bHKWXdsR0Ns8RHpRIoYueWTST8495PjrskOLcSDdFmffeMKJNnNF9k2HHj_7yfWKcyegduORGxVJNkFzRhdwxoK4KgDuBudHgIh1D7riBmnQ3ZKKYQe3UVFG4OQ"/>
+</div>
+<h2 class="text-sm font-semibold text-slate-900 leading-snug truncate">Red Mesa</h2>
+<p class="text-xs text-slate-500 truncate mt-0.5">Koma Press</p>
+<div class="flex items-center justify-between mt-1.5 text-xs text-slate-600">
+<span class="material-symbols-outlined text-primary" style="font-size: 15px;" title="Available offline">download_done</span>
+<span>p.21 of 36</span>
+</div>
+</article>
+<!-- 12. Iron Viaduct -->
+<article class="volume-item group flex flex-col cursor-pointer" data-progress="100" data-recent="12" data-source="Northline" data-title="Iron Viaduct">
+<div class="w-full aspect-[2/3] bg-slate-200 overflow-hidden mb-2.5">
+<img class="w-full h-full object-cover group-hover:opacity-90 transition-opacity duration-150" data-alt="A tall riveted iron railway viaduct spanning a forested gorge with a quiet river below. Crisp architectural geometry, flat opaque Studio Core colors of slate steel, forest green, and pale sky blue." src="https://lh3.googleusercontent.com/aida-public/AB6AXuCRF3xqeb5LAPL-YzeUXYQGZaA-lCc1IpSBxgJ6SEUVYkEOqeMrAc3JBSAtcY-HXITsRLz7Pvq4xvCL1Fx6obOKPpGWUK-IWojHkuQggphLiSTXVqfYBUw4o02ZJv0gpfeNe_sufMXCZtHs9kXJfG-LRcby8fQOTxRsVPrCRASbMlc8DsXn5Xfls8PbZZEBAkObymHV44-csqe97bYKEyG-d4PAYZZ_XSOzMMGDBYcXIpXyJaVEffNgMz-RnXqHmw"/>
+</div>
+<h2 class="text-sm font-semibold text-slate-900 leading-snug truncate">Iron Viaduct</h2>
+<p class="text-xs text-slate-500 truncate mt-0.5">Northline</p>
+<div class="flex items-center justify-between mt-1.5 text-xs text-slate-600">
+<span class="material-symbols-outlined text-primary" style="font-size: 15px;" title="Available offline">download_done</span>
+<span>p.48 of 48</span>
+</div>
+</article>
+</section>
+</main>
+</div>
+<!-- Minimal Command Palette Dialog -->
+<div aria-label="Command palette" aria-modal="true" class="hidden fixed inset-0 z-50 bg-slate-900/20 flex items-start justify-center pt-24 px-4" id="cmd-modal" role="dialog">
+<div class="w-full max-w-md bg-background-light p-4 border border-slate-200">
+<div class="flex items-center justify-between mb-3">
+<span class="font-pixel text-sm font-bold text-slate-900">Commands</span>
+<button class="text-xs text-slate-500 hover:text-slate-900" id="cmd-close" type="button">Esc</button>
+</div>
+<input class="w-full px-3 py-2 text-sm bg-blue-50 text-slate-900 placeholder-slate-500 border-0 focus:ring-2 focus:ring-blue-600 rounded-none mb-2" id="cmd-input" placeholder="Type a command or volume..." type="text"/>
+<div class="flex flex-col text-xs text-slate-600 divide-y divide-slate-200">
+<button class="py-2 text-left hover:text-slate-900 flex justify-between" type="button"><span>Open Night Train</span><span class="text-slate-400">p.17</span></button>
+<button class="py-2 text-left hover:text-slate-900 flex justify-between" type="button"><span>Open Blue Hours</span><span class="text-slate-400">p.31</span></button>
+<button class="py-2 text-left hover:text-slate-900 flex justify-between" type="button"><span>Toggle Offline Only</span><span class="text-slate-400">Filter</span></button>
+</div>
+</div>
+</div>
+<script>
+    (function () {
+      const searchInput = document.getElementById('library-search');
+      const sortSelect = document.getElementById('library-sort');
+      const grid = document.getElementById('library-grid');
+      const volumeCount = document.getElementById('volume-count');
+      const viewButtons = document.querySelectorAll('.view-btn');
+      const items = Array.from(grid.querySelectorAll('.volume-item'));
+
+      function updateView() {
+        const query = searchInput.value.trim().toLowerCase();
+        const sortBy = sortSelect.value;
+
+        const filtered = items.filter(item => {
+          const title = item.dataset.title.toLowerCase();
+          const source = item.dataset.source.toLowerCase();
+          return title.includes(query) || source.includes(query);
+        });
+
+        filtered.sort((a, b) => {
+          if (sortBy === 'title') {
+            return a.dataset.title.localeCompare(b.dataset.title);
+          }
+          if (sortBy === 'progress') {
+            return Number(b.dataset.progress) - Number(a.dataset.progress);
+          }
+          return Number(a.dataset.recent) - Number(b.dataset.recent);
+        });
+
+        items.forEach(item => item.classList.add('hidden'));
+        filtered.forEach(item => {
+          item.classList.remove('hidden');
+          grid.appendChild(item);
+        });
+
+        volumeCount.textContent = `${filtered.length} ${filtered.length === 1 ? 'volume' : 'volumes'}`;
+      }
+
+      searchInput.addEventListener('input', updateView);
+      sortSelect.addEventListener('change', updateView);
+
+      viewButtons.forEach(btn => {
+        btn.addEventListener('click', () => {
+          viewButtons.forEach(b => {
+            b.classList.remove('bg-blue-100', 'text-slate-900', 'font-semibold');
+            b.classList.add('text-slate-600');
+            b.setAttribute('aria-pressed', 'false');
+          });
+          btn.classList.add('bg-blue-100', 'text-slate-900', 'font-semibold');
+          btn.classList.remove('text-slate-600');
+          btn.setAttribute('aria-pressed', 'true');
+
+          const mode = btn.dataset.view;
+          grid.className = mode === 'list'
+            ? 'grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-4'
+            : mode === 'gallery'
+              ? 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-x-6 gap-y-8'
+              : 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-x-5 gap-y-7';
+        });
+      });
+
+      const cmdModal = document.getElementById('cmd-modal');
+      const cmdTrigger = document.getElementById('cmd-trigger');
+      const cmdClose = document.getElementById('cmd-close');
+      const cmdInput = document.getElementById('cmd-input');
+
+      function openCmd() {
+        cmdModal.classList.remove('hidden');
+        cmdInput.focus();
+      }
+      function closeCmd() {
+        cmdModal.classList.add('hidden');
+      }
+
+      cmdTrigger.addEventListener('click', openCmd);
+      cmdClose.addEventListener('click', closeCmd);
+      cmdModal.addEventListener('click', (e) => {
+        if (e.target === cmdModal) closeCmd();
+      });
+      document.addEventListener('keydown', (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+          e.preventDefault();
+          openCmd();
+        } else if (e.key === 'Escape' && !cmdModal.classList.contains('hidden')) {
+          closeCmd();
+        }
+      });
+    })();
+  </script>
+</body></html>

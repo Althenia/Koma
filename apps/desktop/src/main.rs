@@ -12,24 +12,28 @@ fn version_line() -> String {
 }
 
 fn handle_cli() -> bool {
-    let mut args = std::env::args().skip(1);
-    while let Some(arg) = args.next() {
-        if arg == "--version" || arg == "-V" {
-            println!("{}", version_line());
-            return true;
-        }
-        if arg == "--version-file" {
-            if let Some(path) = args.next() {
-                if let Err(err) = std::fs::write(&path, format!("{}\n", version_line())) {
-                    eprintln!("Failed to write version file: {err}");
-                    std::process::exit(2);
-                }
-                return true;
-            }
-            std::process::exit(2);
-        }
+    use std::io::Write;
+    let mut args = std::env::args_os().skip(1);
+    let Some(first) = args.next() else {
+        return false;
+    };
+    if first == "--version" || first == "-V" {
+        println!("{}", version_line());
+        return true;
     }
-    false
+    if first != "--version-file" {
+        return false;
+    }
+    let Some(path) = args.next().filter(|_| args.next().is_none()) else {
+        std::process::exit(2)
+    };
+    let outcome =
+        std::fs::File::create_new(&path).and_then(|mut file| writeln!(file, "{}", version_line()));
+    if outcome.is_err() {
+        eprintln!("Choose a new, writable file for the Koma version.");
+        std::process::exit(2);
+    }
+    true
 }
 
 #[cfg(windows)]

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Koma</title>
+  <g id="symbol" fill="#6bdba8">
+    <path id="spine" d="M0 8H16V64H0Z" />
+    <path id="upper" d="M24 0H46L24 24Z" />
+    <path id="lower" d="M24 36L46.4 64H24Z" />
+    <path id="outer" d="M32 30L56 4H64V60H56Z" />
+  </g>
+</svg>

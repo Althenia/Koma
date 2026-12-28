@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+
+<html lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Koma — Discover</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          colors: {
+            "primary": "#006948",
+            "background-light": "#f5f8f7",
+            "background-dark": "#0f231d",
+          },
+          fontFamily: {
+            "display": ["Public Sans"]
+          },
+          borderRadius: {"DEFAULT": "0.125rem", "lg": "0.25rem", "xl": "0.5rem", "full": "0.75rem"},
+        },
+      },
+    }
+  </script>
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600&amp;family=Geist:wght@400;500;600;700&amp;family=Public+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<style>
+    @font-face {
+      font-family: 'Geist Pixel Square';
+      src: local('Geist Pixel Square'), local('GeistMono-Bold');
+      font-weight: 700;
+      font-style: normal;
+    }
+    .font-pixel {
+      font-family: 'Geist Pixel Square', 'Geist Mono', monospace;
+    }
+    .font-sans-koma {
+      font-family: 'Geist', 'Public Sans', sans-serif;
+    }
+    .material-symbols-outlined {
+      font-variation-settings: 'FILL' 0, 'wght' 300, 'GRAD' 0, 'opsz' 24;
+      font-size: 18px;
+      line-height: 1;
+      vertical-align: middle;
+    }
+  </style>
+</head>
+<body class="bg-white text-slate-900 font-sans-koma antialiased selection:bg-background-light selection:text-primary min-h-screen flex flex-col">
+<!-- Top Horizontal Navigation Strip -->
+<header class="w-full bg-background-light px-6 h-14 flex items-center justify-between shrink-0">
+<div class="flex items-center gap-8">
+<!-- Brand Anchor: K mark + Koma / Reading Room -->
+<div class="flex items-center gap-3">
+<div aria-label="Koma K mark" class="w-7 h-7 bg-slate-900 text-white flex items-center justify-center font-pixel text-base font-bold tracking-tighter select-none">
+          K
+        </div>
+<div class="flex items-baseline gap-2">
+<span class="font-pixel text-lg font-bold tracking-tight text-slate-900">Koma</span>
+<span class="text-xs text-slate-500 font-medium">Reading Room</span>
+</div>
+</div>
+<!-- Horizontal Nav Links -->
+<nav aria-label="Primary Navigation" class="hidden md:flex items-center gap-6 text-sm">
+<a class="flex items-center gap-1.5 text-slate-600 hover:text-slate-900 transition-colors duration-150" href="#">
+<span class="material-symbols-outlined">home</span>
+<span>Home</span>
+</a>
+<a aria-current="page" class="flex items-center gap-1.5 text-primary font-bold transition-colors duration-150" href="#">
+<span class="material-symbols-outlined">explore</span>
+<span>Discover</span>
+</a>
+<a class="flex items-center gap-1.5 text-slate-600 hover:text-slate-900 transition-colors duration-150" href="#">
+<span class="material-symbols-outlined">local_library</span>
+<span>Library</span>
+</a>
+<a class="flex items-center gap-1.5 text-slate-600 hover:text-slate-900 transition-colors duration-150" href="#">
+<span class="material-symbols-outlined">download</span>
+<span>Downloads</span>
+</a>
+<a class="flex items-center gap-1.5 text-slate-600 hover:text-slate-900 transition-colors duration-150" href="#">
+<span class="material-symbols-outlined">history</span>
+<span>History</span>
+</a>
+<a class="flex items-center gap-1.5 text-slate-600 hover:text-slate-900 transition-colors duration-150" href="#">
+<span class="material-symbols-outlined">favorite</span>
+<span>Favorites</span>
+</a>
+<a class="flex items-center gap-1.5 text-slate-600 hover:text-slate-900 transition-colors duration-150" href="#">
+<span class="material-symbols-outlined">bookmark</span>
+<span>Read later</span>
+</a>
+</nav>
+</div>
+<!-- Right Utility Cluster -->
+<div class="flex items-center gap-5 text-sm">
+<a class="flex items-center gap-1.5 text-slate-600 hover:text-slate-900 transition-colors duration-150" href="#">
+<span class="material-symbols-outlined">settings</span>
+<span>Settings</span>
+</a>
+<button class="flex items-center gap-2 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:text-slate-900 transition-colors duration-150" type="button">
+<span class="material-symbols-outlined">terminal</span>
+<span>Commands Ctrl+K</span>
+</button>
+</div>
+</header>
+<!-- Discover Control Bar -->
+<section aria-label="Discover Controls" class="w-full bg-white px-6 pt-4 pb-3 flex flex-col gap-2.5 shrink-0">
+<!-- Row 1: Search Input + Inline Filter Tokens + Save Search -->
+<div class="flex flex-wrap items-center justify-between gap-3">
+<div class="flex items-center flex-1 min-w-[320px] max-w-2xl bg-background-light px-3 py-1.5 gap-2">
+<span class="material-symbols-outlined text-slate-500">search</span>
+<input aria-label="Search query" class="bg-transparent border-0 p-0 text-sm text-slate-900 focus:ring-0 w-32 font-medium" type="text" value="train"/>
+<div class="flex items-center gap-1.5">
+<span class="inline-flex items-center gap-1 bg-white px-2 py-0.5 text-xs font-medium text-slate-800">
+            +English
+            <button aria-label="Remove English filter" class="text-slate-400 hover:text-slate-900" type="button">
+<span class="material-symbols-outlined" style="font-size: 14px;">close</span>
+</button>
+</span>
+<span class="inline-flex items-center gap-1 bg-white px-2 py-0.5 text-xs font-medium text-slate-800">
+            −Webtoon
+            <button aria-label="Remove Webtoon exclusion" class="text-slate-400 hover:text-slate-900" type="button">
+<span class="material-symbols-outlined" style="font-size: 14px;">close</span>
+</button>
+</span>
+</div>
+</div>
+<button class="bg-primary text-white px-3.5 py-1.5 text-xs font-medium hover:opacity-95 transition-opacity duration-150 flex items-center gap-1.5" type="button">
+<span class="material-symbols-outlined" style="font-size: 16px;">bookmark_add</span>
+<span>Save search</span>
+</button>
+</div>
+<!-- Row 2: Source Scope + Sort & View Toggle -->
+<div class="flex flex-wrap items-center justify-between gap-4 text-xs">
+<div class="flex items-center gap-2">
+<button class="bg-slate-900 text-white px-2.5 py-1 font-medium" type="button">
+          All (2)
+        </button>
+<button class="bg-background-light text-slate-800 hover:text-slate-900 px-2.5 py-1 font-medium" type="button">
+          Paperpress Archive
+        </button>
+<button class="bg-background-light text-slate-500 px-2.5 py-1 font-medium flex items-center gap-1.5 cursor-not-allowed" disabled="" type="button">
+<span class="material-symbols-outlined" style="font-size: 14px;">lock</span>
+<span>Northern Folio · Sign-in required</span>
+</button>
+</div>
+<div class="flex items-center gap-3">
+<div class="flex items-center gap-1.5 bg-background-light px-2.5 py-1 text-slate-800 font-medium">
+<span class="text-slate-500">Sort:</span>
+<select aria-label="Sort results" class="bg-transparent border-0 p-0 pr-5 text-xs font-medium text-slate-900 focus:ring-0 cursor-pointer">
+<option selected="">Relevance</option>
+<option>Newest</option>
+<option>Page count</option>
+</select>
+</div>
+<div aria-label="View toggle" class="flex items-center bg-background-light p-0.5" role="group">
+<button aria-label="Grid view" aria-pressed="true" class="bg-white text-slate-900 p-1" type="button">
+<span class="material-symbols-outlined" style="font-size: 16px;">grid_view</span>
+</button>
+<button aria-label="List view" aria-pressed="false" class="text-slate-500 hover:text-slate-900 p-1" type="button">
+<span class="material-symbols-outlined" style="font-size: 16px;">view_list</span>
+</button>
+</div>
+</div>
+</div>
+</section>
+<!-- Main Content: Edge-to-Edge Contact Sheet Mosaic of 6 Portrait Covers (2:3) -->
+<main class="flex-1 w-full px-6 pt-2 pb-8 bg-white">
+<div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+<!-- 01 Night Train -->
+<article class="group flex flex-col">
+<a class="block w-full aspect-[2/3] bg-background-light overflow-hidden" href="#">
+<img class="w-full h-full object-cover group-hover:opacity-95 transition-opacity duration-150" data-alt="An original illustrated landscape in flat opaque studio ink and watercolor style showing a quiet rural railway embankment at midnight under a deep indigo sky. A distant single-track line curves past dark pine silhouettes and a small timber signal box with a warm amber lantern. Clean editorial illustration, no text, no characters, crisp geometric composition." src="https://lh3.googleusercontent.com/aida-public/AB6AXuD4TF_xQlPGGFudXWMP9Pbj1ZszXCwNpeqMlZz6OVK0zOjmLIP-piUO-uE52Sdx17tluG2Qb_2sUu9mmv_wJXhGIff6GiIGSDBR_UBxNh4vyJ0BewK6aQEarHr76Fc4VoxEyF-LhXEIdNhrSV_hWy64awCJlSs-kg9U2aS1el8cipT7QCKHW8HUerlvuRJ2LV5lGOIjT1QZt6Gtb2WxsshbyzlEoLkG1tFaEbVFRdY9UAK9-a7lWPXLpV-HIElaPQ"/>
+</a>
+<div class="mt-2 flex flex-col gap-0.5">
+<div class="flex items-baseline gap-1.5">
+<span class="font-pixel text-xs font-bold text-slate-400">01</span>
+<h2 class="text-xs font-semibold text-slate-900 truncate">Night Train</h2>
+</div>
+<p class="text-[11px] text-slate-500">39 pages · Paperpress</p>
+</div>
+</article>
+<!-- 02 Blue Hours -->
+<article class="group flex flex-col">
+<a class="block w-full aspect-[2/3] bg-background-light overflow-hidden" href="#">
+<img class="w-full h-full object-cover group-hover:opacity-95 transition-opacity duration-150" data-alt="An original illustrated landscape in flat opaque studio style depicting an empty coastal train platform at dawn. Cool slate-blue mist drifts across weathered concrete and steel canopy pillars, while pale morning light touches distant harbor cranes and calm water. Minimalist architectural illustration, no text, no people, crisp lines." src="https://lh3.googleusercontent.com/aida-public/AB6AXuDKbEnU7a9XvtKxSBURDQNqOvULAOVmhgcW8xO98tANBjh5b0t_QHhuS8ceOBbf_W_5nGCo0H9BzqpRKtFp_JsIpkbxTGVDlztY1Evuf0tZTlm9qDeWl1n8wRDSChcig-WNj7AF0ndeHV4p3hEEp7Y5N4CUhrjGo-bDqYvjlbip_4mrR72S4f_OHOPd4tRmU2UW8ryiKSiOz1MSuRMlmZ2Ef7hcKL0eelpZdzFjGgjYGpQ8Zz922yvCh3zpsl6lbA"/>
+</a>
+<div class="mt-2 flex flex-col gap-0.5">
+<div class="flex items-baseline gap-1.5">
+<span class="font-pixel text-xs font-bold text-slate-400">02</span>
+<h2 class="text-xs font-semibold text-slate-900 truncate">Blue Hours</h2>
+</div>
+<p class="text-[11px] text-slate-500">28 pages · Paperpress</p>
+</div>
+</article>
+<!-- 03 Station Fog -->
+<article class="group flex flex-col">
+<a class="block w-full aspect-[2/3] bg-background-light overflow-hidden" href="#">
+<img class="w-full h-full object-cover group-hover:opacity-95 transition-opacity duration-150" data-alt="An original illustrated landscape in flat opaque studio ink and muted gouache showing a historic brick railway terminal half-veiled in morning fog. Tall arched windows glow softly against cool grey-blue air, with wet cobblestones and iron lampposts in the foreground. Clean architectural illustration, no text, no figures." src="https://lh3.googleusercontent.com/aida-public/AB6AXuAW8_uABkT-nv0c00IjwUXH5WbHaASz2QNZarhPuAYe0unXqinW2JX1t9QnoEEyobDZcetw2BpYyrKRVZSBBCPjle_AuCpwUzCDNgWARjvfW9apVZ0i2JFVOAEJNgT4zMSg8hxsET2GXR_DiGOjvRDz1_Zz7BkNTIhFrfz6laf5YSagE6WNy5HgB7upmlttjZbGgR5BY8luwt5jBEyfBI_BZYaHqpbAzYk4PFLiEbRgybhxwVV2j6KOeYLXM5eRnw"/>
+</a>
+<div class="mt-2 flex flex-col gap-0.5">
+<div class="flex items-baseline gap-1.5">
+<span class="font-pixel text-xs font-bold text-slate-400">03</span>
+<h2 class="text-xs font-semibold text-slate-900 truncate">Station Fog</h2>
+</div>
+<p class="text-[11px] text-slate-500">44 pages · Northern Folio</p>
+</div>
+</article>
+<!-- 04 Iron Viaduct -->
+<article class="group flex flex-col">
+<a class="block w-full aspect-[2/3] bg-background-light overflow-hidden" href="#">
+<img class="w-full h-full object-cover group-hover:opacity-95 transition-opacity duration-150" data-alt="An original illustrated landscape in flat opaque studio style featuring a monumental stone and iron railway viaduct spanning a deep forested gorge. Crisp afternoon sunlight casts sharp geometric shadows across the arches, with a winding river far below. Editorial landscape illustration, muted greens and slate greys, no text." src="https://lh3.googleusercontent.com/aida-public/AB6AXuBdjghctsap3I9tDduaag7EhatcgYpM0anLShpFDuReezbcHUuOl6bBiDg4FojHy-Sx3W2TQKyRfMtrsP3FtP40-OsyLG8PUu1GvZzsrZrPcopPAovO_RLD6gYLeEQljZ80sEQp5VsQjSoFkDKF6-dNsEk49A7PndUB0tb6ZYhxi6jlAUU2TijSLimOZiI3xh_Ti07XOXiidtKU4m7L1zPZSTlmf9xgHRKZZFihUyZ9WtlcUb5fRcr-64HUKur-SA"/>
+</a>
+<div class="mt-2 flex flex-col gap-0.5">
+<div class="flex items-baseline gap-1.5">
+<span class="font-pixel text-xs font-bold text-slate-400">04</span>
+<h2 class="text-xs font-semibold text-slate-900 truncate">Iron Viaduct</h2>
+</div>
+<p class="text-[11px] text-slate-500">52 pages · Paperpress</p>
+</div>
+</article>
+<!-- 05 Last Express -->
+<article class="group flex flex-col">
+<a class="block w-full aspect-[2/3] bg-background-light overflow-hidden" href="#">
+<img class="w-full h-full object-cover group-hover:opacity-95 transition-opacity duration-150" data-alt="An original illustrated landscape in flat opaque studio ink showing a long straight railway track cutting through an autumn prairie at dusk. Warm ochre grass borders the ballast, while a low horizon glows pale terracotta beneath a deepening twilight sky. Minimalist scenic illustration, no text, no people." src="https://lh3.googleusercontent.com/aida-public/AB6AXuAy-v391gRW9nC5KQxeruECn_69NLFXNLcB6eCsQsj7lgGMQz7vW1kRkELj_yQykvXLmo2IndeMKPSW70RAvCgYDUwME4IK1EBURgyAJ9P8sKvakaph_DuHy_OX1Dh-uvIiihDApO-_AFe6AMyVOT30bkqcbAkcTIORLOi0LSLOGmo_xOcHBwrvFT-CpbHdBL3WsazdZcdfYlmtWE_GeKW9sQT44mqjpJwJx_zrzEysu_-Q8JHKNjzSxE_1TY_6lQ"/>
+</a>
+<div class="mt-2 flex flex-col gap-0.5">
+<div class="flex items-baseline gap-1.5">
+<span class="font-pixel text-xs font-bold text-slate-400">05</span>
+<h2 class="text-xs font-semibold text-slate-900 truncate">Last Express</h2>
+</div>
+<p class="text-[11px] text-slate-500">31 pages · Northern Folio</p>
+</div>
+</article>
+<!-- 06 Coastal Line -->
+<article class="group flex flex-col">
+<a class="block w-full aspect-[2/3] bg-background-light overflow-hidden" href="#">
+<img class="w-full h-full object-cover group-hover:opacity-95 transition-opacity duration-150" data-alt="An original illustrated landscape in flat opaque studio style depicting a narrow-gauge railway hugging a sunlit limestone cliff above a calm sea. Whitewashed retaining walls, sparse coastal pines, and pale turquoise water stretch toward a distant headland. Clean graphic novel background art, no text, no characters." src="https://lh3.googleusercontent.com/aida-public/AB6AXuDegnqIEtNl-g1mRR46rG7gdAcJZF7uw64DYWlZASaYBWd346eoFsBvqOBIF-zARPqwllLNKGWobsDlxxKoM7MG938vbQBvdYDuIfMBQ11rqjSzQ9oyZxhO4D1CE1NIsu6GUxFUEAiCrK6aWiOfQB3ppAunIxa9hD3gztBhKixIz2HECrkwbS3QnFcexfXzfkZUDte6aoUynm-b0sj3DHKzGuks1CPamGJJxoJGzERGXLm4--ca_mVOX3YOXH_TMw"/>
+</a>
+<div class="mt-2 flex flex-col gap-0.5">
+<div class="flex items-baseline gap-1.5">
+<span class="font-pixel text-xs font-bold text-slate-400">06</span>
+<h2 class="text-xs font-semibold text-slate-900 truncate">Coastal Line</h2>
+</div>
+<p class="text-[11px] text-slate-500">47 pages · Paperpress</p>
+</div>
+</article>
+</div>
+</main>
+</body></html>

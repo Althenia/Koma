@@ -1,12 +1,13 @@
 // Adapted from GPUI 0.3.0 examples/input.rs, Apache-2.0. See docs/GPUI-LICENSE.
+use super::{AppTheme, copy_text};
 use std::ops::Range;
 
 use gpui::{
-    App, Bounds, ClipboardItem, Context, CursorStyle, ElementId, ElementInputHandler, Entity,
-    EntityInputHandler, FocusHandle, Focusable, GlobalElementId, KeyBinding, LayoutId, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ShapedLine,
-    SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window, actions, div, fill, hsla,
-    point, prelude::*, px, relative, rgb, rgba, size, white,
+    App, Bounds, Context, CursorStyle, ElementId, ElementInputHandler, Entity, EntityInputHandler,
+    FocusHandle, Focusable, GlobalElementId, KeyBinding, LayoutId, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, Role, ShapedLine, SharedString, Style,
+    TextRun, UTF16Selection, UnderlineStyle, Window, actions, div, fill, point, prelude::*, px,
+    relative, rgb, size,
 };
 use unicode_segmentation::*;
 
@@ -34,15 +35,24 @@ pub struct TextInput {
     focus_handle: FocusHandle,
     pub content: SharedString,
     placeholder: SharedString,
+    secure: bool,
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
     last_layout: Option<ShapedLine>,
     last_bounds: Option<Bounds<Pixels>>,
     is_selecting: bool,
+    scroll_x: Pixels,
 }
 
 impl TextInput {
+    fn hint(&self, cx: &App) -> SharedString {
+        cx.global::<AppTheme>()
+            .1
+            .text(&self.placeholder)
+            .map(SharedString::from)
+            .unwrap_or_else(|| self.placeholder.clone())
+    }
     fn left(&mut self, _: &Left, window: &mut Window, cx: &mut Context<Self>) {
         if self.selected_range.is_empty() {
             self.move_to(self.previous_boundary(self.cursor_offset()), window, cx);
@@ -84,7 +94,7 @@ impl TextInput {
         if self.selected_range.is_empty() {
             let prev = self.previous_boundary(self.cursor_offset());
             if self.cursor_offset() == prev {
-                window.play_system_bell();
+                cx.propagate();
                 return;
             }
             self.select_to(prev, window, cx)
@@ -96,7 +106,7 @@ impl TextInput {
         if self.selected_range.is_empty() {
             let next = self.next_boundary(self.cursor_offset());
             if self.cursor_offset() == next {
-                window.play_system_bell();
+                cx.propagate();
                 return;
             }
             self.select_to(next, window, cx)
@@ -110,6 +120,7 @@ impl TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.focus_handle.focus(window, cx);
         self.is_selecting = true;
         window.request_virtual_keyboard();
 
@@ -146,22 +157,20 @@ impl TextInput {
 
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-            self.replace_text_in_range(None, &text.replace("\n", " "), window, cx);
+            self.replace_text_in_range(None, &text.replace(['\r', '\n'], " "), window, cx);
         }
     }
 
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.selected_range.is_empty() {
-            cx.write_to_clipboard(ClipboardItem::new_string(
-                self.content[self.selected_range.clone()].to_string(),
-            ));
+        if !self.secure && !self.selected_range.is_empty() {
+            copy_text(&self.content[self.selected_range.clone()], cx);
         }
     }
     fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.selected_range.is_empty() {
-            cx.write_to_clipboard(ClipboardItem::new_string(
-                self.content[self.selected_range.clone()].to_string(),
-            ));
+        if !self.secure
+            && !self.selected_range.is_empty()
+            && copy_text(&self.content[self.selected_range.clone()], cx)
+        {
             self.replace_text_in_range(None, "", window, cx)
         }
     }
@@ -196,7 +205,22 @@ impl TextInput {
         if position.y > bounds.bottom() {
             return self.content.len();
         }
-        line.closest_index_for_x(position.x - bounds.left())
+        let index = line.closest_index_for_x(position.x - bounds.left() + self.scroll_x);
+        if self.secure {
+            self.offset_from_utf16(index)
+        } else if line.text == self.content {
+            index
+        } else {
+            self.cursor_offset()
+        }
+    }
+
+    fn painted(&self, index: usize) -> usize {
+        if self.secure {
+            self.offset_to_utf16(index)
+        } else {
+            index
+        }
     }
 
     fn select_to(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
@@ -266,9 +290,14 @@ impl TextInput {
             .unwrap_or(self.content.len())
     }
 
-    pub fn reset(&mut self, window: &Window, cx: &mut Context<Self>) {
-        self.content = "".into();
-        self.selected_range = 0..0;
+    pub fn composing(&self) -> bool {
+        self.marked_range.is_some()
+    }
+
+    pub fn set(&mut self, text: &str, window: &Window, cx: &mut Context<Self>) {
+        self.content = text.to_owned().into();
+        self.selected_range = text.len()..text.len();
+        self.scroll_x = px(0.);
         self.selection_reversed = false;
         self.marked_range = None;
         self.last_layout = None;
@@ -289,7 +318,11 @@ impl EntityInputHandler for TextInput {
     ) -> Option<String> {
         let range = self.range_from_utf16(&range_utf16);
         actual_range.replace(self.range_to_utf16(&range));
-        Some(self.content[range].to_string())
+        if self.secure {
+            Some("*".repeat(self.content[range].encode_utf16().count()))
+        } else {
+            Some(self.content[range].to_string())
+        }
     }
 
     fn selected_text_range(
@@ -409,17 +442,17 @@ impl EntityInputHandler for TextInput {
         _cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
         let last_layout = self.last_layout.as_ref()?;
-        if last_layout.text != self.content {
+        if !self.secure && last_layout.text != self.content {
             return None;
         }
         let range = self.range_from_utf16(&range_utf16);
         Some(Bounds::from_corners(
             point(
-                bounds.left() + last_layout.x_for_index(range.start),
+                bounds.left() - self.scroll_x + last_layout.x_for_index(self.painted(range.start)),
                 bounds.top(),
             ),
             point(
-                bounds.left() + last_layout.x_for_index(range.end),
+                bounds.left() - self.scroll_x + last_layout.x_for_index(self.painted(range.end)),
                 bounds.bottom(),
             ),
         ))
@@ -446,11 +479,15 @@ impl EntityInputHandler for TextInput {
         let line_point = self.last_bounds?.localize(&point)?;
         let last_layout = self.last_layout.as_ref()?;
 
-        if last_layout.text != self.content {
+        if !self.secure && last_layout.text != self.content {
             return None;
         }
-        let utf8_index = last_layout.closest_index_for_x(line_point.x);
-        Some(self.offset_to_utf16(utf8_index))
+        let utf8_index = last_layout.closest_index_for_x(line_point.x + self.scroll_x);
+        if self.secure {
+            Some(utf8_index)
+        } else {
+            Some(self.offset_to_utf16(utf8_index))
+        }
     }
 }
 
@@ -459,6 +496,7 @@ struct TextElement {
 }
 
 struct PrepaintState {
+    scroll_x: Pixels,
     line: Option<ShapedLine>,
     cursor: Option<PaintQuad>,
     selection: Option<PaintQuad>,
@@ -499,13 +537,19 @@ impl Element for TextElement {
         cx: &mut App,
     ) -> Self::PrepaintState {
         let input = self.input.read(cx);
-        let content = input.content.clone();
-        let selected_range = input.selected_range.clone();
-        let cursor = input.cursor_offset();
+        let content = if input.secure {
+            SharedString::from("*".repeat(input.content.encode_utf16().count()))
+        } else {
+            input.content.clone()
+        };
+        let selected_range =
+            input.painted(input.selected_range.start)..input.painted(input.selected_range.end);
+        let cursor = input.painted(input.cursor_offset());
         let style = window.text_style();
+        let theme = cx.global::<AppTheme>().0;
 
         let (display_text, text_color) = if content.is_empty() {
-            (input.placeholder.clone(), hsla(0., 0., 0., 0.2))
+            (input.hint(cx), rgb(theme.muted).into())
         } else {
             (content, style.color)
         };
@@ -518,7 +562,9 @@ impl Element for TextElement {
             underline: None,
             strikethrough: None,
         };
-        let runs = if let Some(marked_range) = input.marked_range.as_ref() {
+        let runs = if !input.secure
+            && let Some(marked_range) = input.marked_range.as_ref()
+        {
             vec![
                 TextRun {
                     len: marked_range.start,
@@ -551,36 +597,39 @@ impl Element for TextElement {
             .shape_line(display_text, font_size, &runs, None);
 
         let cursor_pos = line.x_for_index(cursor);
+        let width = (bounds.size.width - px(2.)).max(px(0.));
+        let scroll_x = input
+            .scroll_x
+            .min((line.width - width).max(px(0.)))
+            .min(cursor_pos)
+            .max(cursor_pos - width)
+            .max(px(0.));
+        let left = bounds.left() - scroll_x;
         let (selection, cursor) = if selected_range.is_empty() {
             (
                 None,
                 Some(fill(
                     Bounds::new(
-                        point(bounds.left() + cursor_pos, bounds.top()),
+                        point(left + cursor_pos, bounds.top()),
                         size(px(2.), bounds.bottom() - bounds.top()),
                     ),
-                    gpui::blue(),
+                    rgb(theme.focus),
                 )),
             )
         } else {
             (
                 Some(fill(
                     Bounds::from_corners(
-                        point(
-                            bounds.left() + line.x_for_index(selected_range.start),
-                            bounds.top(),
-                        ),
-                        point(
-                            bounds.left() + line.x_for_index(selected_range.end),
-                            bounds.bottom(),
-                        ),
+                        point(left + line.x_for_index(selected_range.start), bounds.top()),
+                        point(left + line.x_for_index(selected_range.end), bounds.bottom()),
                     ),
-                    rgba(0x3311ff30),
+                    rgb(theme.selection),
                 )),
                 None,
             )
         };
         PrepaintState {
+            scroll_x,
             line: Some(line),
             cursor,
             selection,
@@ -608,7 +657,7 @@ impl Element for TextElement {
         }
         let line = prepaint.line.take().unwrap();
         line.paint(
-            bounds.origin,
+            point(bounds.left() - prepaint.scroll_x, bounds.top()),
             window.line_height(),
             gpui::TextAlign::Left,
             None,
@@ -626,13 +675,28 @@ impl Element for TextElement {
         self.input.update(cx, |input, _cx| {
             input.last_layout = Some(line);
             input.last_bounds = Some(bounds);
+            input.scroll_x = prepaint.scroll_x;
         });
     }
 }
 
 impl Render for TextInput {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = cx.global::<AppTheme>().0;
+        let focus = self.focus_handle.is_focused(window);
         div()
+            .id(("field", cx.entity_id()))
+            .role(if self.secure {
+                Role::PasswordInput
+            } else {
+                Role::TextInput
+            })
+            .aria_label(self.hint(cx))
+            .aria_placeholder(self.hint(cx))
+            .when(!self.secure, |d| d.aria_value(self.content.clone()))
+            .tab_stop(true)
+            .w_full()
+            .min_w_0()
             .flex()
             .key_context("TextInput")
             .track_focus(&self.focus_handle(cx))
@@ -654,15 +718,21 @@ impl Render for TextInput {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
-            .bg(rgb(0xeeeeee))
-            .line_height(px(30.))
+            .bg(rgb(t.field))
+            .text_color(rgb(t.ink))
+            .border_2()
+            .border_color(rgb(if focus { t.focus } else { t.rule }))
+            .rounded(px(4.))
+            .line_height(px(24.))
             .text_size(px(14.))
+            .h(px(36.))
+            .px(px(8.))
+            .items_center()
             .child(
                 div()
-                    .h(px(30. + 4. * 2.))
+                    .overflow_hidden()
                     .w_full()
-                    .p(px(4.))
-                    .bg(white())
+                    .h(px(24.))
                     .child(TextElement { input: cx.entity() }),
             )
     }
@@ -674,31 +744,44 @@ impl Focusable for TextInput {
     }
 }
 
-pub fn create(cx: &mut App) -> Entity<TextInput> {
+pub fn bind(cx: &mut App) {
     cx.bind_keys([
-        KeyBinding::new("backspace", Backspace, None),
-        KeyBinding::new("delete", Delete, None),
-        KeyBinding::new("left", Left, None),
-        KeyBinding::new("right", Right, None),
-        KeyBinding::new("shift-left", SelectLeft, None),
-        KeyBinding::new("shift-right", SelectRight, None),
-        KeyBinding::new("ctrl-a", SelectAll, None),
-        KeyBinding::new("ctrl-v", Paste, None),
-        KeyBinding::new("ctrl-c", Copy, None),
-        KeyBinding::new("ctrl-x", Cut, None),
-        KeyBinding::new("home", Home, None),
-        KeyBinding::new("end", End, None),
-        KeyBinding::new("ctrl-shift-space", ShowCharacterPalette, None),
+        KeyBinding::new("backspace", Backspace, Some("TextInput")),
+        KeyBinding::new("delete", Delete, Some("TextInput")),
+        KeyBinding::new("left", Left, Some("TextInput")),
+        KeyBinding::new("right", Right, Some("TextInput")),
+        KeyBinding::new("shift-left", SelectLeft, Some("TextInput")),
+        KeyBinding::new("shift-right", SelectRight, Some("TextInput")),
+        KeyBinding::new("ctrl-a", SelectAll, Some("TextInput")),
+        KeyBinding::new("ctrl-v", Paste, Some("TextInput")),
+        KeyBinding::new("ctrl-c", Copy, Some("TextInput")),
+        KeyBinding::new("ctrl-x", Cut, Some("TextInput")),
+        KeyBinding::new("home", Home, Some("TextInput")),
+        KeyBinding::new("end", End, Some("TextInput")),
+        KeyBinding::new("ctrl-shift-space", ShowCharacterPalette, Some("TextInput")),
     ]);
+}
+
+pub fn create(cx: &mut App, placeholder: &str) -> Entity<TextInput> {
+    field(cx, placeholder, false)
+}
+
+pub fn password(cx: &mut App, placeholder: &str) -> Entity<TextInput> {
+    field(cx, placeholder, true)
+}
+
+fn field(cx: &mut App, placeholder: &str, secure: bool) -> Entity<TextInput> {
     cx.new(|cx| TextInput {
-        focus_handle: cx.focus_handle(),
+        secure,
+        focus_handle: cx.focus_handle().tab_stop(true),
         content: "".into(),
-        placeholder: "Search by title, artist or tag".into(),
+        placeholder: placeholder.to_owned().into(),
         selected_range: 0..0,
         selection_reversed: false,
         marked_range: None,
         last_layout: None,
         last_bounds: None,
         is_selecting: false,
+        scroll_x: px(0.),
     })
 }

@@ -1,0 +1,514 @@
+use super::*;
+
+mod bindings;
+mod canvas;
+mod controls;
+mod detail;
+mod enhance;
+mod export;
+#[cfg(windows)]
+mod share;
+mod tools;
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum Panel {
+    #[default]
+    Closed,
+    Jump,
+    Tools,
+    Options,
+    Strip,
+    Guide,
+    Bindings,
+    Inspect,
+}
+
+#[derive(Clone, Copy)]
+struct Drag {
+    origin: Point<Pixels>,
+    last: Point<Pixels>,
+    moved: bool,
+    double: bool,
+    zoom: Option<f32>,
+    ignore: bool,
+}
+
+pub(super) struct Reader {
+    sr: enhance::Upscaler,
+    jump: Entity<input::TextInput>,
+    panel: Panel,
+    controls: bool,
+    prior_controls: bool,
+    prior_footer: bool,
+    hide: Option<Task<()>>,
+    automatic: bool,
+    tick: Option<Task<()>>,
+    seek: Option<usize>,
+    seek_focus: FocusHandle,
+    drag: Option<Drag>,
+    preview: usize,
+    strip: usize,
+    prefetched_to: usize,
+    selected: usize,
+    tools_epoch: u64,
+    capture: Option<ReaderCommand>,
+    side_press: Option<usize>,
+    tap: Option<Task<()>>,
+    scrolled: Option<Instant>,
+    turned: Option<Instant>,
+    footer: bool,
+    #[cfg(windows)]
+    share: Option<share::PageShare>,
+    detail: String,
+    detail_scroll: ScrollHandle,
+    confirm: Option<&'static str>,
+    refreshing: bool,
+    exporting: bool,
+    notice: String,
+    zoom: f32,
+    pan: (f32, f32),
+    offset: f32,
+    wheel: f32,
+    webtoon: bool,
+    awake: bool,
+}
+
+impl Reader {
+    pub(super) fn new(cx: &mut App) -> Self {
+        Self {
+            sr: Default::default(),
+            jump: input::create(cx, "Page number"),
+            panel: Panel::Closed,
+            controls: true,
+            prior_controls: true,
+            prior_footer: true,
+            hide: None,
+            automatic: false,
+            tick: None,
+            seek: None,
+            seek_focus: cx.focus_handle(),
+            drag: None,
+            preview: 1,
+            strip: 1,
+            prefetched_to: 0,
+            selected: 1,
+            tools_epoch: 0,
+            capture: None,
+            side_press: None,
+            tap: None,
+            scrolled: None,
+            turned: None,
+            footer: true,
+            #[cfg(windows)]
+            share: None,
+            detail: String::new(),
+            detail_scroll: ScrollHandle::new(),
+            confirm: None,
+            refreshing: false,
+            exporting: false,
+            notice: String::new(),
+            zoom: 1.,
+            pan: (0., 0.),
+            offset: 0.,
+            wheel: 0.,
+            webtoon: false,
+            awake: false,
+        }
+    }
+    fn reset_position(&mut self) {
+        self.pan = (0., 0.);
+        self.offset = 0.;
+        self.wheel = 0.;
+        self.prefetched_to = 0;
+        self.tap = None;
+        self.tick = None;
+    }
+    fn toggle_controls(&mut self, visible: bool) {
+        self.controls = visible;
+        self.footer = visible;
+        self.hide = None;
+    }
+    fn play(&mut self, on: bool) {
+        self.tap = None;
+        self.automatic = on;
+        self.tick = None;
+    }
+    fn keep_awake(&mut self, enabled: bool) {
+        if self.awake == enabled {
+            return;
+        }
+        #[cfg(windows)]
+        {
+            #[link(name = "kernel32")]
+            unsafe extern "system" {
+                fn SetThreadExecutionState(flags: u32) -> u32;
+            }
+            if unsafe { SetThreadExecutionState(if enabled { 0x80000002 } else { 0x80000000 }) }
+                == 0
+            {
+                self.notice = "Windows could not change the display sleep setting.".into();
+                return;
+            }
+        }
+        self.awake = enabled;
+    }
+}
+
+impl Desk {
+    fn reader_visible(&self) -> bool {
+        self.page > 0
+            && self
+                .active
+                .as_ref()
+                .is_some_and(|g| self.image_policy(g, self.page) == ImageAccess::Open)
+    }
+    pub(super) fn suspend_reader(&mut self) {
+        self.reader.hide = None;
+        self.reader.play(false);
+        self.reader.keep_awake(false);
+        self.reader.drag = None;
+        self.reader.tap = None;
+        self.reader.side_press = None;
+        self.reader.capture = None;
+        self.reader.seek = None;
+    }
+    pub(super) fn leave_reader(&mut self) {
+        self.reader.sr.pages.cancel();
+        self.suspend_reader();
+        self.reader.scrolled = None;
+        self.reader.turned = None;
+        #[cfg(windows)]
+        {
+            self.reader.share = None;
+        }
+        self.reader.toggle_controls(true);
+        self.reader.panel = Panel::Closed;
+        self.reader.confirm = None;
+        self.reader.notice.clear();
+    }
+
+    pub(super) fn show(&mut self, g: Gallery, p: usize) {
+        if g.pages == 0 {
+            return;
+        }
+        if self.page == 0 || self.active.as_ref().is_none_or(|item| item.url != g.url) {
+            self.leave_reader();
+            self.reader.zoom = 1.;
+            if self.active.as_ref().is_none_or(|item| item.url != g.url) {
+                self.revealed = None;
+            }
+            self.reader.webtoon = self.lib.reader.webtoon(&g);
+        } else if self.lib.reader.animate_turn(self.motion) && !self.mode().continuous() {
+            self.reader.turned = Some(Instant::now());
+        }
+        self.reader.sr.pages.cancel();
+        self.page = p.clamp(1, g.pages);
+        self.reader.reset_position();
+        if self.image_policy(&g, self.page) == ImageAccess::Open {
+            self.lib.read(&g, self.page);
+        }
+        self.active = Some(g);
+        self.invalidate();
+        self.save();
+    }
+
+    fn goto_page(&mut self, p: usize) {
+        if let Some(g) = self.active.as_ref().filter(|g| g.pages > 0)
+            && p.clamp(1, g.pages) != self.page
+        {
+            self.show(g.clone(), p);
+        }
+    }
+
+    fn portrait(&self) -> bool {
+        self.lib.reader.shape.portrait(self.viewport)
+    }
+    fn mode(&self) -> ReadingMode {
+        if self.page > 0 && self.reader.webtoon {
+            ReadingMode::Vertical
+        } else {
+            self.lib.reading_mode(self.portrait())
+        }
+    }
+    fn set_mode(&mut self, m: ReadingMode) {
+        self.reader.webtoon = false;
+        self.lib.select_mode(m, self.portrait());
+        self.reader.zoom = 1.;
+        self.reader.reset_position();
+        self.save();
+    }
+    fn toggle_spread(&mut self) {
+        let m = self.mode();
+        self.set_mode(ReadingMode::paged(!m.spread(), m.rtl(), self.lib.fit));
+    }
+    fn toggle_fit(&mut self) {
+        let m = self.mode();
+        self.lib.fit = m.fit(self.lib.fit).toggle();
+        self.set_mode(ReadingMode::paged(m.spread(), m.rtl(), self.lib.fit));
+    }
+    pub(super) fn turn(&mut self, d: isize) {
+        let Some(total) = self.active.as_ref().map(|g| g.pages) else {
+            return;
+        };
+        let m = self.mode();
+        let forward = if m.rtl() { -d } else { d };
+        if self.lib.reader.turn_by != TurnBy::Image && self.screen_turn(forward) {
+            return;
+        }
+        let page = m.turn(self.page, total, d, self.lib.reader.first_alone);
+        if page != self.page {
+            self.goto_page(page);
+            if forward < 0 && self.lib.reader.turn_by != TurnBy::Image {
+                self.previous_screen_end();
+            }
+        }
+    }
+    fn logical_turn(&mut self, d: isize) {
+        self.turn(if self.mode().rtl() { -d } else { d })
+    }
+    fn change_book(&mut self, delta: isize, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(next) = self
+            .active
+            .as_ref()
+            .and_then(|g| self.lib.adjacent_book(g, delta))
+            .cloned()
+        else {
+            return;
+        };
+        let p = self.lib.progress.get(&next.url).copied().unwrap_or(1);
+        self.leave_reader();
+        self.open_reader(next, p, w, cx);
+    }
+    pub(super) fn close_reader_panel(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.reader.panel == Panel::Closed {
+            return false;
+        }
+        self.reader.side_press = None;
+        if self.reader.capture.take().is_some() {
+            self.reader.notice.clear();
+            cx.notify();
+            return true;
+        }
+        #[cfg(windows)]
+        {
+            self.reader.share = None;
+        }
+        self.reader.panel = Panel::Closed;
+        self.reader.toggle_controls(self.reader.prior_controls);
+        self.reader.footer = self.reader.prior_footer;
+        self.reader.notice.clear();
+        w.focus(&self.focus, cx);
+        cx.notify();
+        true
+    }
+    fn open_panel(&mut self, panel: Panel, w: &mut Window, cx: &mut Context<Self>) {
+        if self.reader.panel == Panel::Closed {
+            self.reader.prior_controls = self.reader.controls;
+            self.reader.prior_footer = self.reader.footer;
+        }
+        self.reader.tap = None;
+        self.reader.drag = None;
+        self.reader.side_press = None;
+        #[cfg(windows)]
+        if self.reader.panel == Panel::Tools {
+            self.reader.share = None;
+        }
+        if panel == Panel::Tools {
+            self.reader.tools_epoch = self.reader.tools_epoch.wrapping_add(1);
+            self.reader.selected = self.page;
+        }
+        self.reader.toggle_controls(false);
+        self.reader.panel = panel;
+        self.reader.play(false);
+        self.reader.notice.clear();
+        if panel == Panel::Strip {
+            self.reader.strip = self.page.saturating_sub(1) / 4 * 4 + 1;
+        }
+        if panel == Panel::Jump {
+            self.reader.jump.update(cx, |i, cx| i.set("", w, cx));
+            w.focus(&self.reader.jump.focus_handle(cx), cx);
+        } else {
+            w.focus(&self.focus, cx);
+        }
+    }
+    fn submit_page(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let total = self.active.as_ref().map_or(0, |g| g.pages);
+        if let Some(p) = read_number(&self.reader.jump.read(cx).content, total) {
+            self.close_reader_panel(w, cx);
+            self.goto_page(p);
+        } else {
+            self.reader.notice = format!("Enter a page from 1 to {total}.");
+        }
+    }
+    fn retry_visible(&mut self) {
+        if let Some(g) = self.active.clone() {
+            for p in self.visible_pages(&g) {
+                if self.image_failed(&g, p) {
+                    self.retry_image(&g, p);
+                }
+            }
+        }
+    }
+    pub(super) fn reader_key(
+        &mut self,
+        e: &KeyDownEvent,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.reader_visible() {
+            return false;
+        }
+        let Some(total) = self
+            .active
+            .as_ref()
+            .map(|g| g.pages)
+            .filter(|_| self.page > 0)
+        else {
+            return false;
+        };
+        let key = e.keystroke.key.as_str();
+        if self.reader.panel == Panel::Jump && self.reader.jump.focus_handle(cx).is_focused(w) {
+            if key != "enter" || self.reader.jump.read(cx).composing() {
+                return false;
+            }
+            self.submit_page(w, cx);
+            cx.notify();
+            return true;
+        }
+        if e.keystroke.modifiers.control
+            || e.keystroke.modifiers.platform
+            || e.keystroke.modifiers.alt
+            || self.reader.panel != Panel::Closed
+        {
+            return false;
+        }
+        if self.reader.seek_focus.is_focused(w) && matches!(key, "left" | "right" | "up" | "down") {
+            return false;
+        }
+        self.reader.tap = None;
+        match key {
+            "left" => self.turn(-1),
+            "right" => self.turn(1),
+            "up" | "pageup" => self.logical_turn(-1),
+            "down" | "pagedown" => self.logical_turn(1),
+            "space" if self.focus.is_focused(w) => {
+                self.logical_turn(if e.keystroke.modifiers.shift { -1 } else { 1 })
+            }
+            "home" => self.goto_page(1),
+            "end" => self.goto_page(total),
+            "f10" if e.keystroke.modifiers.shift => self.open_panel(Panel::Tools, w, cx),
+            _ => {
+                let Some(command) = self.lib.reader.command(key) else {
+                    return false;
+                };
+                self.run_reader_command(command, w, cx);
+            }
+        }
+        cx.notify();
+        true
+    }
+    fn schedule_reader(&mut self, w: &Window, cx: &mut Context<Self>) {
+        if !w.is_window_active() {
+            self.suspend_reader();
+            return;
+        }
+        self.reader.keep_awake(self.lib.reader.keep_awake);
+        if self.reader.panel != Panel::Closed || self.palette || self.reader.seek.is_some() {
+            return;
+        }
+        if (self.reader.controls || self.reader.footer)
+            && self.lib.reader.immersive
+            && self.reader.hide.is_none()
+        {
+            let timer = cx.background_executor().timer(Duration::from_secs(3));
+            self.reader.hide = Some(cx.spawn_in(w, async move |view, cx| {
+                timer.await;
+                let _ = view.update_in(cx, |s, w, cx| {
+                    s.reader.hide = None;
+                    if s.reader_visible()
+                        && !s.palette
+                        && s.reader.panel == Panel::Closed
+                        && s.reader.seek.is_none()
+                        && s.focus.is_focused(w)
+                        && s.lib.reader.immersive
+                    {
+                        s.reader.toggle_controls(false);
+                        cx.notify();
+                    }
+                });
+            }));
+        }
+        if self.reader.automatic && self.reader.tick.is_none() {
+            let Some(g) = self.active.as_ref() else {
+                return;
+            };
+            for p in self
+                .mode()
+                .pages(self.page, g.pages, self.lib.reader.first_alone)
+            {
+                if self.image_failed(g, p) || self.page_too_large(g, p) {
+                    self.reader.play(false);
+                    self.reader.toggle_controls(true);
+                    return;
+                }
+                if self.image(g, p).is_none() {
+                    return;
+                }
+            }
+            let scroll = self.lib.reader.auto_scroll;
+            let seconds = self.lib.reader.seconds.clamp(1, 60) as f32;
+            let interval = if scroll { 1. / 30. } else { seconds };
+            let timer = cx
+                .background_executor()
+                .timer(Duration::from_secs_f32(interval));
+            self.reader.tick = Some(cx.spawn_in(w, async move |view, cx| {
+                timer.await;
+                let _ = view.update_in(cx, |s, w, cx| {
+                    s.reader.tick = None;
+                    if !w.is_window_active()
+                        || s.palette
+                        || !s.reader_visible()
+                        || s.reader.panel != Panel::Closed
+                        || !s.reader.automatic
+                    {
+                        s.reader.play(false);
+                        cx.notify();
+                        return;
+                    }
+                    let before = (s.page, s.reader.pan, s.reader.offset, s.reader.wheel);
+                    if scroll {
+                        s.scroll_pages(s.scroll_extent() * interval / seconds);
+                    } else if let Some(g) = s.active.as_ref() {
+                        let m = s.mode();
+                        let p = m.turn(
+                            s.page,
+                            g.pages,
+                            if m.rtl() { -1 } else { 1 },
+                            s.lib.reader.first_alone,
+                        );
+                        s.goto_page(p);
+                    }
+                    if before == (s.page, s.reader.pan, s.reader.offset, s.reader.wheel)
+                        || (s.page == before.0
+                            && s.active.as_ref().is_some_and(|g| s.page == g.pages)
+                            && before.1 == s.reader.pan
+                            && before.2 == s.reader.offset)
+                    {
+                        let advance = s.lib.reader.auto_next
+                            && s.active.as_ref().is_some_and(|g| {
+                                s.page == g.pages && s.lib.adjacent_book(g, 1).is_some()
+                            });
+                        if advance {
+                            s.change_book(1, w, cx);
+                            s.reader.play(true);
+                        } else {
+                            s.reader.play(false);
+                            s.reader.toggle_controls(true);
+                        }
+                    }
+                    cx.notify();
+                });
+            }));
+        }
+    }
+}

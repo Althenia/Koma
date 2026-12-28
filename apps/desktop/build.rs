@@ -2,6 +2,25 @@ use std::process::Command;
 
 fn main() {
     println!("cargo:rerun-if-env-changed=KOMA_GIT_SHA");
+    println!("cargo:rerun-if-changed=koma.rc");
+    println!("cargo:rerun-if-changed=assets/brand/koma.ico");
+    if std::env::var_os("CARGO_CFG_WINDOWS").is_some() {
+        let version = env!("CARGO_PKG_VERSION");
+        let numeric = version.replace('.', ",");
+        let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+        std::fs::write(
+            out.join("koma-version.h"),
+            format!(
+                "#define KOMA_NUMERIC_VERSION {numeric},0\n\
+                 #define KOMA_FILE_VERSION \"{version}.0\"\n\
+                 #define KOMA_PRODUCT_VERSION \"{version}\"\n"
+            ),
+        )
+        .unwrap();
+        embed_resource::compile("koma.rc", embed_resource::NONE)
+            .manifest_required()
+            .expect("Koma requires Windows icon and version resources");
+    }
     let sha = std::env::var("KOMA_GIT_SHA")
         .ok()
         .filter(|s| !s.trim().is_empty())

@@ -1,53 +1,48 @@
-# Koma Installation, Upgrade, and Recovery Guide
+# Koma 0.2.0 for Windows x64
 
-## Requirements
+On Windows 10 or 11, only sign-in and private provider windows need .NET Framework 4.8 and Microsoft Edge WebView2 Runtime.
 
-- Windows 10 or Windows 11 (x64)
-- Microsoft Edge WebView2 Runtime (only needed for in-app ExHentai and nhentai sign-in; installed by default on Windows 11)
+## Check the candidate
 
-No Rust toolchain, Python runtime, or local server is needed.
+This build is unsigned. Obtain `SHA256SUMS.txt` through a trusted channel. In PowerShell, hash your download:
 
-## Install
+```powershell
+Get-FileHash .\Koma-Setup-0.2.0-x64.exe -Algorithm SHA256
+Get-FileHash .\Koma-x64.zip -Algorithm SHA256
+```
 
-1. Download `Koma-Setup-0.1.0-x64.exe` and `SHA256SUMS.txt` from the private `Althenia/Koma` release.
-2. Verify the download hash in PowerShell:
-   ```powershell
-   Get-FileHash .\Koma-Setup-0.1.0-x64.exe -Algorithm SHA256
-   ```
-3. Run `Koma-Setup-0.1.0-x64.exe` and follow the setup wizard. By default it installs per-user under `%LOCALAPPDATA%\Programs\Koma` without requiring administrator rights.
-4. For unattended installation:
-   ```powershell
-   .\Koma-Setup-0.1.0-x64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
-   ```
-5. Launch **Koma** from the Start menu.
+Compare the full hash with the matching filename. Stop on a mismatch. A checksum does not establish who built the file. Do not install a certificate or bypass Windows security policy.
 
-## Optional: Trusting the Self-Signed Certificate
+## Install or unpack
 
-Builds are signed with a self-signed Authenticode certificate (`CN=Koma Self-Signed, O=Althenia`, SHA1 `A620B520F0ED826B1109A289F03D6A87E691C677`). Windows SmartScreen will warn on first launch unless you trust `Koma-SelfSigned.cer`:
+Run `Koma-Setup-0.2.0-x64.exe` and choose the installation scope. The default is per user under `%LOCALAPPDATA%\Programs\Koma`. Launch Koma from Start. For unattended per-user setup:
 
-1. Right-click `Koma-SelfSigned.cer` and choose **Install Certificate**.
-2. Choose **Current User** -> **Place all certificates in the following store** -> **Trusted Root Certification Authorities**.
+```powershell
+.\Koma-Setup-0.2.0-x64.exe /CURRENTUSER /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+```
 
-## Upgrade and Recovery
+Alternatively, extract all of `Koma-x64.zip` into a fresh folder and open `Koma.exe`. Keep `login` and `docs` beside it. Both versions use the same Windows user’s `%LOCALAPPDATA%\Koma` profile. Opening it again brings its window forward. Close it before starting a different copy.
 
-- Run the newer `Koma-Setup-<version>-x64.exe` over an existing installation. Setup closes running Koma processes and preserves your library, settings, reading progress, saved searches, and downloaded archives in `%LOCALAPPDATA%\Koma`.
-- Running an older installer over a newer version is blocked automatically to prevent schema or data corruption.
-- If an upgrade is interrupted, re-run the same installer to repair binaries in place.
+The installer registers `koma-gallery:` links if the name is free. Choose **Copy Koma link** in a gallery. To open it with the portable app, use Ctrl+L or paste the link into Commands.
 
-## Uninstall and Data Removal
+## Change the download folder
 
-Uninstall Koma from **Settings -> Apps -> Installed apps** or the **Uninstall Koma** Start menu shortcut. Uninstalling removes only application binaries, shortcuts, and installer registry entries.
+Finish or cancel queued and paused jobs first. Under Settings → Storage, choose a downloads folder. **Copy and switch** checks the copies and keeps the originals. **Switch only** leaves files behind. Ctrl+Shift+R here restores the default path without deleting files.
 
-Your personal data is preserved at `%LOCALAPPDATA%\Koma`, and saved sign-in sessions remain in Windows Credential Manager. To remove all local data explicitly:
+## Upgrade and recover
 
-1. In Koma Settings, click **Forget** for each signed-in provider (or delete `koma` entries in Windows Credential Manager).
-2. Delete `%LOCALAPPDATA%\Koma`.
+1. In Settings → Backups, choose **Back up all**. Snapshots in `Backups` are readable JSON records, not copies of local books, credentials or device settings.
+2. Close Koma. Copy the entire profile and any external book and download folders to safe storage. The default download folder is `%LOCALAPPDATA%\Koma\Downloads`.
+3. Run setup in the existing scope and directory. If interrupted, rerun the same installer. Setup blocks downgrades in that scope.
+4. To recover records, choose Settings → Backups → Local backups and review the snapshot before applying changes.
 
-## Common Issues
+If the library cannot load, close Koma and preserve `library.json` before restoring a known good copy. For a newer library format, use a compatible newer Koma. For a damaged file, Settings → Storage → **Start a new library…** → **Keep damaged file and start fresh** saves the original as `library-damaged-*.json`. Downloads stay in place.
 
-| Issue | Cause | Fix |
-| --- | --- | --- |
-| SmartScreen blocks setup or launch | Self-signed certificate not yet trusted | Import `Koma-SelfSigned.cer` into Current User Trusted Root CA, or click **More info -> Run anyway** |
-| Sign-in window fails to open | Edge WebView2 Runtime missing | Install the official Evergreen WebView2 Runtime from Microsoft (`https://go.microsoft.com/fwlink/p/?LinkId=2124703`) |
-| Installer refuses to proceed | Newer version already installed | Keep the newer version, or uninstall it explicitly before installing an older build |
-| Offline gallery fails to open | Incomplete transfer or moved file | Re-download from Discover; Koma never overwrites completed ZIP archives |
+## Uninstall
+
+To remove saved access, sign out under Settings → Sources, forget saved proxy credentials under Connection and turn off app lock under Privacy before uninstalling. Uninstall Koma in Windows Settings → Apps or delete the extracted program folder. Neither action clears the profile or Windows Credential Manager. Deleting the profile permanently removes its records, backups and default downloads. Check external folders separately.
+
+| Problem | What to check |
+| --- | --- |
+| Sign-in won’t open | Check `login\SignIn.exe` and install or update WebView2 Runtime. |
+| Offline book missing | Restore the original path or choose Scan again in Storage. |

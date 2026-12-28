@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+
+<html lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Koma — Discover</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          colors: {
+            "primary": "#006948",
+            "background-light": "#f5f8f7",
+            "background-dark": "#0f231d",
+          },
+          fontFamily: {
+            "display": ["Public Sans"]
+          },
+          borderRadius: {"DEFAULT": "0.125rem", "lg": "0.25rem", "xl": "0.5rem", "full": "0.75rem"},
+        },
+      },
+    }
+  </script>
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;family=Silkscreen:wght@400;700&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<style>
+    body {
+      font-family: 'Geist', 'Public Sans', sans-serif;
+      background-color: #f8f9ff;
+      color: #0b1c30;
+    }
+    .font-pixel {
+      font-family: 'Silkscreen', monospace;
+      letter-spacing: -0.02em;
+    }
+    .material-symbols-outlined {
+      font-variation-settings: 'FILL' 0, 'wght' 300, 'GRAD' 0, 'opsz' 24;
+      font-size: 20px;
+      line-height: 1;
+    }
+    .focus-ring:focus-visible {
+      outline: 2px solid #2a67b3;
+      outline-offset: 2px;
+    }
+  </style>
+</head>
+<body class="h-screen w-screen overflow-hidden flex bg-[#f8f9ff] text-[#0b1c30] antialiased selection:bg-[#d6e5fb] selection:text-[#0b1c30]">
+<!-- Left Navigation Rail -->
+<aside class="bg-surface-container dark:bg-surface-container flex flex-col justify-between h-screen w-48 px-4 py-6 shrink-0 bg-[#eff4ff]">
+<div class="flex flex-col gap-6">
+<!-- Brand Header -->
+<div class="flex items-center gap-2.5 px-2">
+<svg aria-label="Koma K mark" class="w-7 h-7 shrink-0" fill="none" viewbox="0 0 28 28" xmlns="http://www.w3.org/2000/svg">
+<rect fill="#0b1c30" height="24" width="7" x="2" y="2"></rect>
+<polygon fill="#0b1c30" points="11,13 22,2 26,2 15,13"></polygon>
+<polygon fill="#006948" points="13,15 26,26 20,26 11,17"></polygon>
+</svg>
+<div class="flex flex-col">
+<span class="text-2xl font-headline font-bold text-on-surface dark:text-on-surface font-pixel text-[18px] leading-none text-[#0b1c30]">Koma</span>
+<span class="text-[11px] text-[#48586e] leading-tight mt-0.5">Reading Room</span>
+</div>
+</div>
+<!-- Primary Navigation -->
+<nav aria-label="Primary" class="flex flex-col gap-1">
+<a class="text-on-surface-variant dark:text-on-surface-variant hover:text-on-surface dark:hover:text-on-surface transition-colors duration-150 flex items-center gap-3 px-2 py-2 text-[13px] text-[#48586e] hover:bg-[#e5eeff] focus-ring" href="#">
+<span class="material-symbols-outlined" data-icon="home">home</span>
+<span>Home</span>
+</a>
+<a aria-current="page" class="text-primary dark:text-primary font-bold transition-colors duration-150 flex items-center gap-3 px-2 py-2 text-[13px] bg-[#d6e5fb] text-[#006948] focus-ring" href="#">
+<span class="material-symbols-outlined" data-icon="explore">explore</span>
+<span>Discover</span>
+</a>
+<a class="text-on-surface-variant dark:text-on-surface-variant hover:text-on-surface dark:hover:text-on-surface transition-colors duration-150 flex items-center gap-3 px-2 py-2 text-[13px] text-[#48586e] hover:bg-[#e5eeff] focus-ring" href="#">
+<span class="material-symbols-outlined" data-icon="local_library">local_library</span>
+<span>Library</span>
+</a>
+<a class="text-on-surface-variant dark:text-on-surface-variant hover:text-on-surface dark:hover:text-on-surface transition-colors duration-150 flex items-center gap-3 px-2 py-2 text-[13px] text-[#48586e] hover:bg-[#e5eeff] focus-ring" href="#">
+<span class="material-symbols-outlined" data-icon="download">download</span>
+<span>Downloads</span>
+</a>
+<a class="text-on-surface-variant dark:text-on-surface-variant hover:text-on-surface dark:hover:text-on-surface transition-colors duration-150 flex items-center gap-3 px-2 py-2 text-[13px] text-[#48586e] hover:bg-[#e5eeff] focus-ring" href="#">
+<span class="material-symbols-outlined" data-icon="history">history</span>
+<span>History</span>
+</a>
+<a class="text-on-surface-variant dark:text-on-surface-variant hover:text-on-surface dark:hover:text-on-surface transition-colors duration-150 flex items-center gap-3 px-2 py-2 text-[13px] text-[#48586e] hover:bg-[#e5eeff] focus-ring" href="#">
+<span class="material-symbols-outlined" data-icon="favorite">favorite</span>
+<span>Favorites</span>
+</a>
+<a class="text-on-surface-variant dark:text-on-surface-variant hover:text-on-surface dark:hover:text-on-surface transition-colors duration-150 flex items-center gap-3 px-2 py-2 text-[13px] text-[#48586e] hover:bg-[#e5eeff] focus-ring" href="#">
+<span class="material-symbols-outlined" data-icon="bookmark">bookmark</span>
+<span>Read later</span>
+</a>
+</nav>
+</div>
+<!-- Bottom Rail Actions -->
+<div class="flex flex-col gap-2">
+<button class="w-full flex items-center justify-between px-2.5 py-2 bg-[#e5eeff] text-[#0b1c30] text-[12px] font-medium hover:bg-[#d6e5fb] transition-colors duration-150 focus-ring" type="button">
+<span>Commands Ctrl+K</span>
+</button>
+<a class="text-on-surface-variant dark:text-on-surface-variant hover:text-on-surface dark:hover:text-on-surface transition-colors duration-150 flex items-center gap-3 px-2 py-2 text-[13px] text-[#48586e] hover:bg-[#e5eeff] focus-ring" href="#">
+<span class="material-symbols-outlined" data-icon="settings">settings</span>
+<span>Settings</span>
+</a>
+</div>
+</aside>
+<!-- Main Stage -->
+<main class="flex-1 h-screen overflow-y-auto bg-[#f8f9ff] px-8 py-6 flex flex-col gap-5">
+<!-- Top Header -->
+<header class="flex items-end justify-between">
+<div>
+<h1 class="font-pixel text-[24px] leading-tight text-[#0b1c30]">Discover</h1>
+<p class="text-[13px] text-[#48586e] mt-1">Catalog &amp; Illustrated Editions</p>
+</div>
+<div class="text-[12px] text-[#48586e] font-medium" id="results-count">Showing 6 results</div>
+</header>
+<!-- Search & Filter Bar -->
+<section aria-label="Search and filters" class="bg-[#e5eeff] p-2.5 flex items-center justify-between gap-3">
+<div class="flex items-center gap-2 flex-1">
+<div class="flex items-center gap-2 bg-[#f8f9ff] px-3 py-1.5 w-72">
+<span class="material-symbols-outlined text-[#48586e]" data-icon="search">search</span>
+<input aria-label="Search catalog" class="bg-transparent border-0 p-0 text-[13px] text-[#0b1c30] w-full focus:ring-0 focus:outline-none" id="search-input" type="text" value="train"/>
+</div>
+<!-- Filter Tokens -->
+<div class="flex items-center gap-1.5">
+<button class="flex items-center gap-1.5 bg-[#d6e5fb] text-[#0b1c30] px-2.5 py-1.5 text-[12px] font-medium hover:bg-[#c6daf7] transition-colors focus-ring" type="button">
+<span>+English</span>
+<span class="material-symbols-outlined !text-[14px] text-[#48586e]" data-icon="close">close</span>
+</button>
+<button class="flex items-center gap-1.5 bg-[#d6e5fb] text-[#0b1c30] px-2.5 py-1.5 text-[12px] font-medium hover:bg-[#c6daf7] transition-colors focus-ring" type="button">
+<span>-Webtoon</span>
+<span class="material-symbols-outlined !text-[14px] text-[#48586e]" data-icon="close">close</span>
+</button>
+</div>
+</div>
+<button class="bg-primary text-white px-4 py-1.5 text-[12px] font-medium hover:opacity-95 transition-opacity focus-ring" id="save-search-btn" type="button">
+        Save search
+      </button>
+</section>
+<!-- Source Scope & Sort Row -->
+<section aria-label="Source scope and sorting" class="flex items-center justify-between">
+<div class="flex items-center gap-1.5" role="tablist">
+<button aria-selected="true" class="scope-tab bg-[#d6e5fb] text-[#0b1c30] px-3 py-1.5 text-[12px] font-semibold focus-ring" role="tab" type="button">
+          All (2)
+        </button>
+<button aria-selected="false" class="scope-tab bg-transparent text-[#48586e] hover:bg-[#e5eeff] px-3 py-1.5 text-[12px] font-medium transition-colors focus-ring" role="tab" type="button">
+          Paperpress Archive
+        </button>
+<button aria-selected="false" class="scope-tab flex items-center gap-1.5 bg-transparent text-[#48586e] hover:bg-[#e5eeff] px-3 py-1.5 text-[12px] font-medium transition-colors focus-ring" role="tab" type="button">
+<span class="material-symbols-outlined !text-[15px]" data-icon="lock">lock</span>
+<span>Northern Folio · Sign-in required</span>
+</button>
+</div>
+<div class="flex items-center gap-3">
+<div class="flex items-center gap-1.5 text-[12px] text-[#48586e]">
+<span>Sort:</span>
+<button class="flex items-center gap-1 bg-[#e5eeff] text-[#0b1c30] px-2.5 py-1.5 font-medium hover:bg-[#d6e5fb] transition-colors focus-ring" type="button">
+<span>Relevance</span>
+<span class="material-symbols-outlined !text-[16px]" data-icon="expand_more">expand_more</span>
+</button>
+</div>
+<div class="flex items-center bg-[#e5eeff] p-0.5">
+<button aria-label="Grid view" class="p-1.5 bg-[#d6e5fb] text-[#0b1c30] focus-ring" id="view-grid" type="button">
+<span class="material-symbols-outlined !text-[18px]" data-icon="grid_view">grid_view</span>
+</button>
+<button aria-label="List view" class="p-1.5 text-[#48586e] hover:text-[#0b1c30] focus-ring" id="view-list" type="button">
+<span class="material-symbols-outlined !text-[18px]" data-icon="view_list">view_list</span>
+</button>
+</div>
+</div>
+</section>
+<!-- Six-Column Illustrated Book Cover Grid -->
+<section aria-label="Illustrated editions" class="grid grid-cols-6 gap-5 pb-6" id="catalog-grid">
+<!-- 1. Night Train -->
+<article class="group cursor-pointer focus-ring" tabindex="0">
+<div class="aspect-[2/3] w-full bg-[#e5eeff] overflow-hidden">
+<img alt="Night Train cover" class="w-full h-full object-cover" data-alt="An illustrated graphic novel cover showing a sleek vintage steam locomotive crossing a high stone railway bridge under a deep indigo night sky. Crisp ink linework, flat cel-shaded gouache colors in slate blue, cool mist white, and warm amber carriage windows. Quiet, atmospheric Studio Core aesthetic, no text, no photography." src="https://lh3.googleusercontent.com/aida-public/AB6AXuBZSL_eUiX-i9OVao-o0Fv9sEa7CiVrkyUoBoOzND3N7p-ZkDQl6Pn64qZoOZOfXnMqmPYIZcuNzfCRdP0MspbAKZBJqT3rM5HmFyELLYxSn9VTJAWDnyEG8vSpNPTtFK5Ro-Q_HXe9nBJioiy2rwsctQ2l8aA1zQ_uLM_Taomeb-i6WUYqg2PE-IhfGZcthcBRzVHtr70gn_UumWMVCRJyRDRwSgdZnTQit3ZaU4V5uZsaTz9YH_iuvKBboXWdGw"/>
+</div>
+<h2 class="mt-2.5 text-[14px] font-semibold text-[#0b1c30] leading-snug group-hover:text-[#006948] transition-colors">Night Train</h2>
+<p class="text-[12px] text-[#48586e] mt-0.5">39 pages · Paperpress</p>
+</article>
+<!-- 2. Blue Hours -->
+<article class="group cursor-pointer focus-ring" tabindex="0">
+<div class="aspect-[2/3] w-full bg-[#e5eeff] overflow-hidden">
+<img alt="Blue Hours cover" class="w-full h-full object-cover" data-alt="An illustrated landscape book cover depicting an empty coastal train platform at twilight, with pale blue sky reflections on wet concrete and distant pine silhouettes. Clean architectural line art, flat opaque Studio Core palette of cobalt, pale ice blue, and deep navy ink. Serene, minimal editorial illustration." src="https://lh3.googleusercontent.com/aida-public/AB6AXuAtnznYWaBe85jvTgCenhkY_TL74GNEbW_f47skKCDEAt0Q1ev1j9FTr9Ob4sQTilwjFyROgvEo9R_7ULbtF8ofDvm0DU1KlB1VdST-BQS4EoHYMV-UIeUGWRVMRcIRydj6Zt_Xk58i5X5xyziG1Jz28sinvzgcFRwpH2plTlbUyBNZIFfC60ODt_CDXePVt00egBXTzItPlvOMV9J21Xi8bwYWAXKzT4xpo3AZJFOHukuNNfN1RK87_fNoyjW-sw"/>
+</div>
+<h2 class="mt-2.5 text-[14px] font-semibold text-[#0b1c30] leading-snug group-hover:text-[#006948] transition-colors">Blue Hours</h2>
+<p class="text-[12px] text-[#48586e] mt-0.5">28 pages · Paperpress</p>
+</article>
+<!-- 3. Station Fog -->
+<article class="group cursor-pointer focus-ring" tabindex="0">
+<div class="aspect-[2/3] w-full bg-[#e5eeff] overflow-hidden">
+<img alt="Station Fog cover" class="w-full h-full object-cover" data-alt="An illustrated architectural cover of an old glass-and-iron railway terminus shrouded in morning mist, with a single parked passenger car. Crisp pen-and-ink linework paired with flat muted tones of cool grey, slate blue, and soft off-white. Calm, contemplative Studio Core graphic novel style." src="https://lh3.googleusercontent.com/aida-public/AB6AXuDZ3B-jI_TcAQo1TEBp5if6F0on2UevEPXrpVrH7m_UPcNdoqsoo6CB_WFb3Z3I659QbnFZvmkCezUfl7ganktCouqOFQtzfM_WpQE7_EVrhKv7BidntgUb6ILjY6k90Xv8X4jmbcBIEP_C-e9fWCaeXcAzpS0zQRDUY6fQAcjDrQRaYEgOIdTHLpBcROTX9uzwrRjLfluGCqdYSAqs-GTRugqKeNAVg4TiN37Q79ezhP6IWxDZL02-LjPaWiUpKQ"/>
+</div>
+<h2 class="mt-2.5 text-[14px] font-semibold text-[#0b1c30] leading-snug group-hover:text-[#006948] transition-colors">Station Fog</h2>
+<p class="text-[12px] text-[#48586e] mt-0.5">44 pages · Northern Folio</p>
+</article>
+<!-- 4. Iron Viaduct -->
+<article class="group cursor-pointer focus-ring" tabindex="0">
+<div class="aspect-[2/3] w-full bg-[#e5eeff] overflow-hidden">
+<img alt="Iron Viaduct cover" class="w-full h-full object-cover" data-alt="An illustrated landscape cover featuring a towering steel truss viaduct spanning a quiet mountain valley with terraced hills below. Fine technical ink lines and flat opaque color blocks in deep forest green, slate, and crisp sky blue. Clean Studio Core illustrated edition aesthetic, no text." src="https://lh3.googleusercontent.com/aida-public/AB6AXuCDc9UFSbsWzzw4DUAfcbu6N-bDhodaoiR0VcwmsxxmTMMwDnYqQQJNtSNjk4icpwxcIyfQwDlTRg1VrCFfxeJOsXyVI7OqjBqdYyP4adaltlfaPzqTgTOlgbZiXivLs81DNbku4Do4Fr6kSXSzd1QaRkLQdxhjj2N0wZ-vswNruxr4KFClc1oBp4naA_utqtbuHboQdsUXF00opWm16-9gHTpo-olYWb3PVWOkHileRXCDONXR03Gv4BqcARsHKg"/>
+</div>
+<h2 class="mt-2.5 text-[14px] font-semibold text-[#0b1c30] leading-snug group-hover:text-[#006948] transition-colors">Iron Viaduct</h2>
+<p class="text-[12px] text-[#48586e] mt-0.5">52 pages · Paperpress</p>
+</article>
+<!-- 5. Last Express -->
+<article class="group cursor-pointer focus-ring" tabindex="0">
+<div class="aspect-[2/3] w-full bg-[#e5eeff] overflow-hidden">
+<img alt="Last Express cover" class="w-full h-full object-cover" data-alt="An illustrated journey cover showing a streamlined express train curving along a snowy mountain pass at dusk. Bold ink contours, flat opaque Studio Core palette of deep navy, pale lavender-blue snow, and a subtle emerald signal light. Crisp, modern manga-inspired architectural illustration." src="https://lh3.googleusercontent.com/aida-public/AB6AXuD1XcdOSJBwQZWD_llDV3QkbZzrlHLyBA5RzPG6SMJynk2pTLNYvN40zhVBy48IiEGO5Aro1PTbVaChYNJkbmVg0ItoRXqyVENOKdbn6WnzGeH4-UAwh_8KHMfQPbmZ0gBNOGXd42CyaVqL-yq1n3rayroGPjt7p77L79vFF161ieuzE5E3qD1916nqHxjf4IQzhHjE-0xJtINIB1wIV5cnmH6XNmR73_TnF0onX0VxCD8yiaN0iQvIWzVMaT_DnQ"/>
+</div>
+<h2 class="mt-2.5 text-[14px] font-semibold text-[#0b1c30] leading-snug group-hover:text-[#006948] transition-colors">Last Express</h2>
+<p class="text-[12px] text-[#48586e] mt-0.5">31 pages · Northern Folio</p>
+</article>
+<!-- 6. Coastal Line -->
+<article class="group cursor-pointer focus-ring" tabindex="0">
+<div class="aspect-[2/3] w-full bg-[#e5eeff] overflow-hidden">
+<img alt="Coastal Line cover" class="w-full h-full object-cover" data-alt="An illustrated landscape cover of a single-track commuter railway hugging a dramatic seaside cliffside above calm geometric ocean waves. Clean line art and flat opaque colors in pale sky blue, slate ink, and muted seafoam green. Bright, airy Studio Core reading room aesthetic." src="https://lh3.googleusercontent.com/aida-public/AB6AXuD_uU3-8_eI1NfcOlajSZzW6JX1hebh-4OLE8I9eT_L-wGqJdK5XcJ37Ke9yxMo3WOvCC6340uT5fLSmMwB6jOkbey6_3EEREG4WYSTKx1YchGf5DKe-7JOOZK7wmZT8sn9Fj-KaRgHKenA0bSsmhEnMlzEnY5lcN2DKcm_PeoGUwepj6o9nEzFx5f3PVrZgLxhgHgOwou02cBMwQEl_sAHZVq5MdcD_lpxFGz3iSfuHvW23cQj35iGBx3OJ8PRuQ"/>
+</div>
+<h2 class="mt-2.5 text-[14px] font-semibold text-[#0b1c30] leading-snug group-hover:text-[#006948] transition-colors">Coastal Line</h2>
+<p class="text-[12px] text-[#48586e] mt-0.5">47 pages · Paperpress</p>
+</article>
+</section>
+</main>
+<script>
+    // Scope tab switching
+    const scopeTabs = document.querySelectorAll('.scope-tab');
+    scopeTabs.forEach(tab => {
+      tab.addEventListener('click', () => {
+        scopeTabs.forEach(t => {
+          t.classList.remove('bg-[#d6e5fb]', 'text-[#0b1c30]', 'font-semibold');
+          t.classList.add('bg-transparent', 'text-[#48586e]', 'font-medium');
+          t.setAttribute('aria-selected', 'false');
+        });
+        tab.classList.remove('bg-transparent', 'text-[#48586e]', 'font-medium');
+        tab.classList.add('bg-[#d6e5fb]', 'text-[#0b1c30]', 'font-semibold');
+        tab.setAttribute('aria-selected', 'true');
+      });
+    });
+
+    // Save search feedback
+    const saveBtn = document.getElementById('save-search-btn');
+    saveBtn.addEventListener('click', () => {
+      saveBtn.textContent = 'Saved';
+      setTimeout(() => {
+        saveBtn.textContent = 'Save search';
+      }, 1500);
+    });
+
+    // Grid / List view toggle
+    const gridBtn = document.getElementById('view-grid');
+    const listBtn = document.getElementById('view-list');
+    const catalogGrid = document.getElementById('catalog-grid');
+
+    gridBtn.addEventListener('click', () => {
+      gridBtn.classList.add('bg-[#d6e5fb]', 'text-[#0b1c30]');
+      gridBtn.classList.remove('text-[#48586e]');
+      listBtn.classList.remove('bg-[#d6e5fb]', 'text-[#0b1c30]');
+      listBtn.classList.add('text-[#48586e]');
+      catalogGrid.classList.remove('grid-cols-2');
+      catalogGrid.classList.add('grid-cols-6');
+    });
+
+    listBtn.addEventListener('click', () => {
+      listBtn.classList.add('bg-[#d6e5fb]', 'text-[#0b1c30]');
+      listBtn.classList.remove('text-[#48586e]');
+      gridBtn.classList.remove('bg-[#d6e5fb]', 'text-[#0b1c30]');
+      gridBtn.classList.add('text-[#48586e]');
+      catalogGrid.classList.remove('grid-cols-6');
+      catalogGrid.classList.add('grid-cols-2');
+    });
+  </script>
+</body></html>

@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+
+<html lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Koma — Reading Room</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          colors: {
+            "primary": "#006948",
+            "background-light": "#f5f8f7",
+            "background-dark": "#0f231d",
+          },
+          fontFamily: {
+            "display": ["Public Sans"]
+          },
+          borderRadius: {"DEFAULT": "0.125rem", "lg": "0.25rem", "xl": "0.5rem", "full": "0.75rem"},
+        },
+      },
+    }
+  </script>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600;700&amp;family=Geist:wght@400;500;600;700&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<style>
+    :root {
+      --studio-stage: #f8f9ff;
+      --studio-rail: #eff4ff;
+      --studio-tools: #e5eeff;
+      --studio-ink: #0b1c30;
+      --studio-secondary: #48586e;
+      --studio-selected: #d6e5fb;
+      --studio-focus: #2a67b3;
+      --studio-affirmative: #006948;
+    }
+    body {
+      background-color: var(--studio-stage);
+      color: var(--studio-ink);
+      font-family: 'Geist', 'Public Sans', sans-serif;
+    }
+    .font-headline {
+      font-family: 'Geist Mono', monospace;
+      letter-spacing: -0.02em;
+    }
+    .bg-surface-container {
+      background-color: var(--studio-rail);
+    }
+    .bg-tools {
+      background-color: var(--studio-tools);
+    }
+    .bg-selected {
+      background-color: var(--studio-selected);
+    }
+    .text-on-surface {
+      color: var(--studio-ink);
+    }
+    .text-on-surface-variant {
+      color: var(--studio-secondary);
+    }
+    .material-symbols-outlined {
+      font-variation-settings: 'FILL' 0, 'wght' 300, 'GRAD' 0, 'opsz' 24;
+      font-size: 20px;
+      line-height: 1;
+    }
+  </style>
+</head>
+<body class="h-screen w-screen overflow-hidden flex select-none">
+<!-- Left Navigation Rail (SideNavBar) -->
+<aside class="bg-surface-container dark:bg-surface-container flex flex-col justify-between h-screen w-48 px-4 py-6 shrink-0">
+<div>
+<!-- Brand Header -->
+<div class="flex items-center gap-3 mb-8">
+<div aria-label="Koma K mark" class="w-8 h-8 bg-primary flex items-center justify-center shrink-0">
+<svg fill="none" height="18" viewbox="0 0 18 18" width="18" xmlns="http://www.w3.org/2000/svg">
+<path d="M3 2H6.5V8.2L12.2 2H16L9.8 8.8L16.2 16H12.3L7.5 10.4L6.5 11.5V16H3V2Z" fill="#ffffff"></path>
+</svg>
+</div>
+<div>
+<div class="text-2xl font-headline font-bold text-on-surface dark:text-on-surface leading-none">Koma</div>
+<div class="text-xs text-on-surface-variant dark:text-on-surface-variant mt-0.5">Reading Room</div>
+</div>
+</div>
+<!-- Primary Navigation -->
+<nav class="flex flex-col gap-1">
+<a class="flex items-center gap-3 px-2 py-2 text-sm text-primary dark:text-primary font-bold hover:text-on-surface dark:hover:text-on-surface transition-colors duration-150" href="#">
+<span class="material-symbols-outlined">home</span>
+<span>Home</span>
+</a>
+<a class="flex items-center gap-3 px-2 py-2 text-sm text-on-surface-variant dark:text-on-surface-variant hover:text-on-surface dark:hover:text-on-surface transition-colors duration-150" href="#">
+<span class="material-symbols-outlined">explore</span>
+<span>Discover</span>
+</a>
+<a class="flex items-center gap-3 px-2 py-2 text-sm text-on-surface-variant dark:text-on-surface-variant hover:text-on-surface dark:hover:text-on-surface transition-colors duration-150" href="#">
+<span class="material-symbols-outlined">local_library</span>
+<span>Library</span>
+</a>
+<a class="flex items-center gap-3 px-2 py-2 text-sm text-on-surface-variant dark:text-on-surface-variant hover:text-on-surface dark:hover:text-on-surface transition-colors duration-150" href="#">
+<span class="material-symbols-outlined">download</span>
+<span>Downloads</span>
+</a>
+<a class="flex items-center gap-3 px-2 py-2 text-sm text-on-surface-variant dark:text-on-surface-variant hover:text-on-surface dark:hover:text-on-surface transition-colors duration-150" href="#">
+<span class="material-symbols-outlined">history</span>
+<span>History</span>
+</a>
+<a class="flex items-center gap-3 px-2 py-2 text-sm text-on-surface-variant dark:text-on-surface-variant hover:text-on-surface dark:hover:text-on-surface transition-colors duration-150" href="#">
+<span class="material-symbols-outlined">favorite</span>
+<span>Favorites</span>
+</a>
+<a class="flex items-center gap-3 px-2 py-2 text-sm text-on-surface-variant dark:text-on-surface-variant hover:text-on-surface dark:hover:text-on-surface transition-colors duration-150" href="#">
+<span class="material-symbols-outlined">bookmark</span>
+<span>Read later</span>
+</a>
+</nav>
+</div>
+<!-- Bottom Actions -->
+<div class="flex flex-col gap-2">
+<button class="w-full bg-tools text-on-surface text-xs font-medium px-3 py-2 text-left hover:bg-selected transition-colors duration-150" type="button">
+        Commands Ctrl+K
+      </button>
+<a class="flex items-center gap-3 px-2 py-2 text-sm text-on-surface-variant dark:text-on-surface-variant hover:text-on-surface dark:hover:text-on-surface transition-colors duration-150" href="#">
+<span class="material-symbols-outlined">settings</span>
+<span>Settings</span>
+</a>
+</div>
+</aside>
+<!-- Main Content: Dense Single-Line Ledger -->
+<main class="flex-1 h-screen overflow-y-auto px-8 py-6">
+<!-- Top Header -->
+<header class="flex items-baseline justify-between mb-6">
+<div class="flex items-baseline gap-4">
+<h1 class="font-headline text-2xl font-bold text-on-surface">Index</h1>
+<span class="text-xs text-on-surface-variant">8 volumes</span>
+</div>
+<div class="flex items-center gap-6 text-xs text-on-surface-variant">
+<span>Sort: Recent</span>
+<span>View: Ledger</span>
+</div>
+</header>
+<!-- Section: Continue reading -->
+<section class="mb-8">
+<h2 class="font-headline text-lg font-bold text-on-surface mb-3">Continue reading</h2>
+<div class="flex flex-col">
+<!-- Selected Row: Night Train -->
+<div class="bg-selected flex items-center justify-between px-3 py-2 cursor-pointer">
+<div class="flex items-center gap-4 min-w-0 flex-1">
+<img class="w-14 h-[84px] object-cover shrink-0" data-alt="A flat, clean architectural illustration of a sleek passenger train crossing a quiet, moonlit coastal viaduct. Crisp ink linework, muted slate blues, cool off-white highlights, and deep navy shadows. Minimalist Japanese studio aesthetic, no gradients, square-edged 2:3 book cover composition." src="https://lh3.googleusercontent.com/aida-public/AB6AXuDE5QKSdHKsX7hyieBW8PxoOpntQVrIUaPd4uuYZaF_98izdyPkFOlElubSBndzo-Bwea6zLjs9To_pK1yQnlr_5u0GJJXtvVg6VSbtW9peMtp5b_7FwDQWrst9z6-7-hu9Ge4VneFhj--v-xKhkfez3p6--ycFo5MepmULpd6wMHN2g0lOKnWuDDtuuTkIsuvfoBX2lnpppBRl3iqV1aefkS4pRTmuUa-kt71k77RaU9CorbA83q_psrzzibh21w"/>
+<div class="grid grid-cols-12 items-center gap-4 flex-1 min-w-0">
+<div class="col-span-4 font-medium text-sm text-on-surface truncate">Night Train</div>
+<div class="col-span-3 text-xs text-on-surface-variant truncate">Coastal Viaduct Series</div>
+<div class="col-span-2 text-xs text-on-surface tabular-nums">p.17 of 39</div>
+<div class="col-span-3 text-xs text-on-surface-variant truncate">Continue reading</div>
+</div>
+</div>
+<button class="bg-primary text-white text-xs font-medium px-4 py-1.5 ml-4 shrink-0" type="button">
+            Resume
+          </button>
+</div>
+<!-- Row: Blue Hours -->
+<div class="flex items-center justify-between px-3 py-2 hover:bg-tools transition-colors duration-150 cursor-pointer">
+<div class="flex items-center gap-4 min-w-0 flex-1">
+<img class="w-14 h-[84px] object-cover shrink-0" data-alt="A serene illustrated landscape of an empty city plaza at twilight with tall modernist concrete arches and long diagonal shadows. Flat opaque Studio Core palette of pale periwinkle, slate blue, and deep ink. Clean 2:3 book cover illustration, crisp line art." src="https://lh3.googleusercontent.com/aida-public/AB6AXuARi_CBqcPYMdrfl1eiPCPT_R-7iLO-2HpTvf1LhsK5Rc3D0Sj6TDyQppuq4oWDyzwV2UepJT3cEVvbiolhFvLOAwlOL8fNRAA4n8w-ED49EWNdWJ6hVv2mCMRZ0j3K1mFnvj4Vo7azTtpTWhDuLoVjZdso5fUzDYpLIWSZj5DhSAIy1DcONha9-bZj-3vERj1o56jD-V0PfSv7w8Cez-EiBTWQgjJ9KqRaNIbIq-JSup8DM5wH-hBP7kw_qFBMMg"/>
+<div class="grid grid-cols-12 items-center gap-4 flex-1 min-w-0">
+<div class="col-span-4 font-medium text-sm text-on-surface truncate">Blue Hours</div>
+<div class="col-span-3 text-xs text-on-surface-variant truncate">Twilight Studies</div>
+<div class="col-span-2 text-xs text-on-surface-variant tabular-nums">p.3 of 28</div>
+<div class="col-span-3 text-xs text-on-surface-variant truncate">Continue reading</div>
+</div>
+</div>
+<span class="text-xs text-on-surface-variant ml-4 shrink-0">CBZ</span>
+</div>
+</div>
+</section>
+<!-- Section: Recently added -->
+<section>
+<h2 class="font-headline text-lg font-bold text-on-surface mb-3">Recently added</h2>
+<div class="flex flex-col">
+<!-- Orchard -->
+<div class="flex items-center justify-between px-3 py-2 hover:bg-tools transition-colors duration-150 cursor-pointer">
+<div class="flex items-center gap-4 min-w-0 flex-1">
+<img class="w-14 h-[84px] object-cover shrink-0" data-alt="A quiet illustrated countryside orchard in early morning light, featuring neat rows of geometric fruit trees and a small wooden shed. Flat opaque colors, soft sage green, pale sky blue, and crisp dark ink outlines. Minimalist 2:3 book cover." src="https://lh3.googleusercontent.com/aida-public/AB6AXuBW3JB3J8FmZIgcY3t88UP77HalZVU7HMWAr7qtXT5JWFFHlDeXS_sgEPcAgTGU12yKx3b1YXcvz8PHazZYY5T-KvkyQn0iNIK3sjqFjnzrhGKDEKDasVyThEzjg7kAx4BfhivDEivRXNU61WMU3ACMBZ7GVU1OeY6j6cEu4udUwvcAPZLNcro6h7k18onyRsHcC9au_gaCJt_Y6XLcCM914p8JmHdMTD6vasyK-HF1z2_rMYaNTAoq9-swPJbhaw"/>
+<div class="grid grid-cols-12 items-center gap-4 flex-1 min-w-0">
+<div class="col-span-4 font-medium text-sm text-on-surface truncate">Orchard</div>
+<div class="col-span-3 text-xs text-on-surface-variant truncate">Rural Sketchbook</div>
+<div class="col-span-2 text-xs text-on-surface-variant tabular-nums">44 pages</div>
+<div class="col-span-3 text-xs text-on-surface-variant truncate">Recently added</div>
+</div>
+</div>
+<span class="text-xs text-on-surface-variant ml-4 shrink-0">CBZ</span>
+</div>
+<!-- Paper Cranes -->
+<div class="flex items-center justify-between px-3 py-2 hover:bg-tools transition-colors duration-150 cursor-pointer">
+<div class="flex items-center gap-4 min-w-0 flex-1">
+<img class="w-14 h-[84px] object-cover shrink-0" data-alt="An illustrated interior of a sunlit wooden studio desk with folded geometric paper cranes resting beside a window overlooking rooftops. Clean flat ink lines, warm cream and cool slate blue palette. Minimalist 2:3 book cover illustration." src="https://lh3.googleusercontent.com/aida-public/AB6AXuB1SSaAwjNDiYHy6MJ9epXeLiCDO7dJTnHX6ZHQ23M-lUEF5cw9PTmdfucq3RssTW2kdEDb2h6tdqykkqv5U9N3_SuV9tx378CPPC-ynYPxZZ7Tk_w5P3WjIVIbME_Bu0kP9lCcSfJa0-bkQ_w_iXkEy24HFvyMUlAsartd0KosdrV7p6SZAVNfrIa6SqPQD1nf1bKLWcYJnJY83NuE4dflg_NvqISKDUhhH7W-UA39ExEgFfW8cuzsKqCr0qPKyA"/>
+<div class="grid grid-cols-12 items-center gap-4 flex-1 min-w-0">
+<div class="col-span-4 font-medium text-sm text-on-surface truncate">Paper Cranes</div>
+<div class="col-span-3 text-xs text-on-surface-variant truncate">Studio Notes</div>
+<div class="col-span-2 text-xs text-on-surface-variant tabular-nums">32 pages</div>
+<div class="col-span-3 text-xs text-on-surface-variant truncate">Recently added</div>
+</div>
+</div>
+<span class="text-xs text-on-surface-variant ml-4 shrink-0">CBZ</span>
+</div>
+<!-- After Rain -->
+<div class="flex items-center justify-between px-3 py-2 hover:bg-tools transition-colors duration-150 cursor-pointer">
+<div class="flex items-center gap-4 min-w-0 flex-1">
+<img class="w-14 h-[84px] object-cover shrink-0" data-alt="A calm illustrated alleyway after a rainstorm, with wet cobblestones reflecting pale blue sky and neat tiled eaves. Flat opaque Studio Core palette, crisp dark ink linework, no gradients. Minimalist 2:3 book cover." src="https://lh3.googleusercontent.com/aida-public/AB6AXuBFMwCvH3sOjqxKuqlrEhAsmRHu1813qLPsUs6YmuIBeYcyPXuVS2osYY-AM-T7Y4PjW5q3EM9R-McDWn7qRBp-Xh8oEdluBU6DnPEMLB_HRsDeiSRH712Y5VbamI0456fJISn-huM-3fc4Kj1dQa2ol_srDR6Ou8b-pze4EIriCeK_iu-0k5P_GBuLbrAuDfjvkLxh0VLmbJBn-MsJ3DELd_NG6zUpF05uHWBE4GpgT3F_6j8nUbd6GGV70L4eng"/>
+<div class="grid grid-cols-12 items-center gap-4 flex-1 min-w-0">
+<div class="col-span-4 font-medium text-sm text-on-surface truncate">After Rain</div>
+<div class="col-span-3 text-xs text-on-surface-variant truncate">Townscape Vol. 2</div>
+<div class="col-span-2 text-xs text-on-surface-variant tabular-nums">52 pages</div>
+<div class="col-span-3 text-xs text-on-surface-variant truncate">Recently added</div>
+</div>
+</div>
+<span class="text-xs text-on-surface-variant ml-4 shrink-0">CBZ</span>
+</div>
+<!-- Stone Bridge -->
+<div class="flex items-center justify-between px-3 py-2 hover:bg-tools transition-colors duration-150 cursor-pointer">
+<div class="flex items-center gap-4 min-w-0 flex-1">
+<img class="w-14 h-[84px] object-cover shrink-0" data-alt="An illustrated single-arch stone bridge spanning a still mountain river framed by pine silhouettes. Flat opaque colors in slate gray, deep navy, and crisp off-white. Clean architectural line art, 2:3 book cover." src="https://lh3.googleusercontent.com/aida-public/AB6AXuANEtdSl27zA9vygW_g3MtaoE_pty3zTvgidBZtXgDrT_kET5PUm1ybAEeKi7-866Ay3OgL7Y7wB6df6-x8IbmVL82qp8pIihyu8-ZY3kp7mFo9WqAyzo0NxAAYSFhovL8C66sHTp6VBwdwuNevtRUyGVck-YwadaEw3eUSo0CqUb5BJTCpXC4iVsXxDKW6FzZqrOiGR13VLubOptruRn1If6A8L1ly_qiTRUhUQF4gyccVviMaY7WHaC-P4qKWMA"/>
+<div class="grid grid-cols-12 items-center gap-4 flex-1 min-w-0">
+<div class="col-span-4 font-medium text-sm text-on-surface truncate">Stone Bridge</div>
+<div class="col-span-3 text-xs text-on-surface-variant truncate">Mountain Pass</div>
+<div class="col-span-2 text-xs text-on-surface-variant tabular-nums">36 pages</div>
+<div class="col-span-3 text-xs text-on-surface-variant truncate">Recently added</div>
+</div>
+</div>
+<span class="text-xs text-on-surface-variant ml-4 shrink-0">CBZ</span>
+</div>
+<!-- Winter Greenhouse -->
+<div class="flex items-center justify-between px-3 py-2 hover:bg-tools transition-colors duration-150 cursor-pointer">
+<div class="flex items-center gap-4 min-w-0 flex-1">
+<img class="w-14 h-[84px] object-cover shrink-0" data-alt="An illustrated glass conservatory filled with potted ferns and palms surrounded by snow-covered garden paths outside. Flat opaque pale blue, forest green, and dark ink linework. Minimalist 2:3 book cover." src="https://lh3.googleusercontent.com/aida-public/AB6AXuA_hvYqy0X_che07ac_fcCFxUYaD9sfPOp9YLPgC78OXbB0x_J4yFgWrm3mFaTMJ7DQAaADM0kNWUqN1PSmcqgQVlKZcJLInGcGVKz6UX71snHj92Ql7gncxhQaUOw9-7GZfGWqBC0dB4gWabPS49x5n4SeXFm-QDw0Aueg-kUKPicVXGffy7bW8wEzE6j-P2_1ckztjuvg3wlAl9TcVvk5eYnjrYLlMc_2rvOp8gShTkKvhI_ndyiW0zuU6iBHgA"/>
+<div class="grid grid-cols-12 items-center gap-4 flex-1 min-w-0">
+<div class="col-span-4 font-medium text-sm text-on-surface truncate">Winter Greenhouse</div>
+<div class="col-span-3 text-xs text-on-surface-variant truncate">Botanical Folio</div>
+<div class="col-span-2 text-xs text-on-surface-variant tabular-nums">40 pages</div>
+<div class="col-span-3 text-xs text-on-surface-variant truncate">Recently added</div>
+</div>
+</div>
+<span class="text-xs text-on-surface-variant ml-4 shrink-0">CBZ</span>
+</div>
+<!-- Harbor Fog -->
+<div class="flex items-center justify-between px-3 py-2 hover:bg-tools transition-colors duration-150 cursor-pointer">
+<div class="flex items-center gap-4 min-w-0 flex-1">
+<img class="w-14 h-[84px] object-cover shrink-0" data-alt="An illustrated quiet fishing harbor in morning mist with moored wooden boats and a distant lighthouse silhouette. Flat opaque cool gray-blue and dark ink linework, no gradients. Minimalist 2:3 book cover." src="https://lh3.googleusercontent.com/aida-public/AB6AXuCuG0P5ha9eBHBAHLHNkFgBP21ZVJ8--CLkyAADokYH4Y4x12gKoi7k9UBx2mG1F1LyIxLnaw2kQOjvR9P0J0UYtsSsQ6c6glxK2IyDuuVV5ViamQMZ_ABFYFAkjGJKrj-a2d9wPFBJ87XIN6bxQs0e0AnR5pQfQlAI2XlWTIE3UIqVeIzjO10mc8MsR-s3t5ytXmMRe9buZX2AU_AczQNXwpf1yOjuCoo_RbyxMvD2YAivLaxORirmwUm40WTwfA"/>
+<div class="grid grid-cols-12 items-center gap-4 flex-1 min-w-0">
+<div class="col-span-4 font-medium text-sm text-on-surface truncate">Harbor Fog</div>
+<div class="col-span-3 text-xs text-on-surface-variant truncate">Coastal Viaduct Series</div>
+<div class="col-span-2 text-xs text-on-surface-variant tabular-nums">48 pages</div>
+<div class="col-span-3 text-xs text-on-surface-variant truncate">Recently added</div>
+</div>
+</div>
+<span class="text-xs text-on-surface-variant ml-4 shrink-0">CBZ</span>
+</div>
+</div>
+</section>
+</main>
+<!-- Right Fixed Selected-Cover Inspector -->
+<aside class="w-80 bg-surface-container h-screen p-6 flex flex-col justify-between shrink-0">
+<div>
+<!-- Large 2:3 Illustrated Cover -->
+<div class="w-full aspect-[2/3] mb-5">
+<img class="w-full h-full object-cover" data-alt="A flat, clean architectural illustration of a sleek passenger train crossing a quiet, moonlit coastal viaduct. Crisp ink linework, muted slate blues, cool off-white highlights, and deep navy shadows. Minimalist Japanese studio aesthetic, no gradients, square-edged 2:3 book cover composition." src="https://lh3.googleusercontent.com/aida-public/AB6AXuCPDlFRRc__3pqfUzogq3dOkbndMhLWYgZ0FICqqEYyY19WbLP0BX-f8Z0PeJK-Q_rXLaK0ivO0TLC0uGeN2M0sx6loyhE2shBiQUL9rAzxdTJK2dElTMhg5kQ2QZ5t0JxWnYVL1wRTa1WghEg0QtRcS1xoMXiUmqvgeM7g0Zs25DT3iDN6JMoLglpeDsIuQdqG-1G92bl3-PDGvJEAFWKA96jkG6zL7bxUHbwayoZqYc8F-X6CXpmFcsHMuI1JXQ"/>
+</div>
+<!-- Title & Progress -->
+<h2 class="font-headline text-lg font-bold text-on-surface">Night Train</h2>
+<p class="text-xs text-on-surface-variant mt-0.5 mb-4">Coastal Viaduct Series</p>
+<!-- Reading Progress Bar -->
+<div class="mb-5">
+<div class="flex justify-between text-xs mb-1.5">
+<span class="text-on-surface-variant">Progress</span>
+<span class="text-on-surface font-medium tabular-nums">p.17 of 39 (44%)</span>
+</div>
+<div class="w-full h-1.5 bg-tools">
+<div class="h-full bg-primary" style="width: 44%;"></div>
+</div>
+</div>
+<!-- Metadata Grid -->
+<dl class="grid grid-cols-2 gap-y-2.5 text-xs">
+<dt class="text-on-surface-variant">Format</dt>
+<dd class="text-on-surface text-right font-medium">CBZ 2:3</dd>
+<dt class="text-on-surface-variant">Shelf</dt>
+<dd class="text-on-surface text-right font-medium">Continue reading</dd>
+<dt class="text-on-surface-variant">Dimensions</dt>
+<dd class="text-on-surface text-right font-medium tabular-nums">1600x2400</dd>
+<dt class="text-on-surface-variant">Added</dt>
+<dd class="text-on-surface text-right font-medium">Oct 14</dd>
+</dl>
+</div>
+<!-- Full-Width Resume Button -->
+<button class="w-full bg-primary text-white text-sm font-medium py-2.5 mt-4" type="button">
+      Resume
+    </button>
+</aside>
+</body></html>

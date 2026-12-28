@@ -1,1518 +1,756 @@
+mod advanced;
+mod collections;
+mod community;
+mod components;
+mod connection;
+mod discover;
+mod downloads;
 #[path = "input.rs"]
 mod input;
+mod lock;
+mod maintenance;
+mod media;
+mod motion;
+mod persist;
+mod platform;
+mod provider_view;
+mod reader;
+mod records;
+mod settings;
+mod shell;
+mod sources;
+mod storage;
+mod usage;
+
 use async_channel::Sender;
+use components::*;
 use gpui::{prelude::*, *};
-use koma_domain::{
-    Gallery, Library, LibraryView, Query, ReaderFit, Site, SortOrder, Tag, interleave_results,
-    rank_suggestions, spread_pages, step_page, toggle,
+use koma_desktop::{
+    caption::Caption,
+    catalog::{Catalog, Request, Results, SourceState},
+    profile::Profile,
+    theme::{self, Theme},
 };
+use koma_domain::*;
 use koma_provider as net;
+use net::connection::ReadControl;
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
     path::PathBuf,
-    sync::{
-        Arc,
-        atomic::{AtomicU8, Ordering},
-    },
+    sync::Arc,
     thread,
+    time::{Duration, Instant},
 };
 
-const NAV: [&str; 8] = [
-    "Home",
-    "Discover",
-    "Library",
-    "Downloads",
-    "History",
-    "Favorites",
-    "Read later",
-    "Settings",
+const NAV: [(&str, Icon); 8] = [
+    ("Home", Icon::Home),
+    ("Discover", Icon::Discover),
+    ("Library", Icon::Library),
+    ("Downloads", Icon::Download),
+    ("History", Icon::Clock),
+    ("Favorites", Icon::Heart),
+    ("Read later", Icon::Bookmark),
+    ("Settings", Icon::Settings),
 ];
 
-const MAX_CONCURRENT_DOWNLOADS: usize = 2;
-const MAX_CACHED_IMAGES: usize = 120;
+struct AppTheme(Theme, koma_desktop::locale::Locale);
+impl Global for AppTheme {}
 
-#[derive(Clone, Copy)]
-struct Theme {
-    stage: u32,
-    surface: u32,
-    surface_1: u32,
-    surface_2: u32,
-    selection: u32,
-    selection_edge: u32,
-    ink: u32,
-    ink_muted: u32,
-    rule: u32,
-    trace: u32,
-    on_trace: u32,
-    attention: u32,
-    attention_subtle: u32,
-    danger: u32,
-    danger_subtle: u32,
-    info: u32,
+const CLIPBOARD_BUSY: &str = "Couldn't copy to the clipboard. Try again.";
+
+fn copy_item(item: ClipboardItem, cx: &App) -> bool {
+    cx.active_window().is_some() && gpui_platform_windows::try_write_to_clipboard(item).is_ok()
 }
-
-impl Theme {
-    fn for_mode(dark: bool) -> Self {
-        if dark {
-            Self {
-                stage: 0x141a23,
-                surface: 0x0b0e13,
-                surface_1: 0x18202b,
-                surface_2: 0x1f2833,
-                selection: 0x1b2a3d,
-                selection_edge: 0x62a2e7,
-                ink: 0xdce6f8,
-                ink_muted: 0xa8b4c8,
-                rule: 0x677384,
-                trace: 0x6bdba8,
-                on_trace: 0x0b0e13,
-                attention: 0xf0be62,
-                attention_subtle: 0x1c0e00,
-                danger: 0xef7d84,
-                danger_subtle: 0x280207,
-                info: 0x62a2e7,
-            }
-        } else {
-            Self {
-                stage: 0xf8f9ff,
-                surface: 0xeff4ff,
-                surface_1: 0xeff4ff,
-                surface_2: 0xe5eeff,
-                selection: 0xd6e5fb,
-                selection_edge: 0x2a67b3,
-                ink: 0x0b1c30,
-                ink_muted: 0x48586e,
-                rule: 0x647387,
-                trace: 0x006948,
-                on_trace: 0xffffff,
-                attention: 0x976821,
-                attention_subtle: 0xfef3e7,
-                danger: 0xd1383d,
-                danger_subtle: 0xfff2f0,
-                info: 0x2a67b3,
-            }
-        }
-    }
+fn copy_text(text: &str, cx: &App) -> bool {
+    !text.is_empty()
+        && !text.contains('\0')
+        && copy_item(ClipboardItem::new_string(text.to_string()), cx)
 }
 
 fn root() -> PathBuf {
-    PathBuf::from(std::env::var_os("LOCALAPPDATA").expect("Windows user profile")).join("Koma")
+    PathBuf::from(std::env::var_os("LOCALAPPDATA").expect("Koma requires a Windows user profile"))
+        .join("Koma")
 }
-
 fn state() -> PathBuf {
     root().join("library.json")
 }
 
-fn row() -> Div {
-    div().flex().items_center().gap_2().flex_wrap()
-}
-
 enum Event {
-    Results(u64, Site, Result<Vec<Gallery>, String>),
-    Photo(String, Vec<u8>),
-    Notice(String),
-    Progress(String, usize),
-    Finished(String, String),
-}
-
-#[derive(Clone, PartialEq, Eq)]
-enum SiteState {
-    Loading,
-    Ready(usize),
-    Error(String),
-}
-
-struct Transfer {
-    gallery: Gallery,
-    control: Arc<AtomicU8>,
-    done: usize,
-    status: String,
-    started: bool,
+    Results(Request, Results, Option<koma_domain::ResultCount>),
+    Hints(u64, Site, Vec<Tag>),
+    Photo(media::Photo),
+    Transfer(downloads::TransferEvent),
+    Offline(u64, HashSet<String>),
+    Account(settings::AccountEvent),
+    SaveFailed,
+    Link(u64, Result<(Gallery, usize), String>),
 }
 
 struct Desk {
     focus: FocusHandle,
     input: Entity<input::TextInput>,
+    fields: [Entity<input::TextInput>; 8],
+    commands: Entity<input::TextInput>,
+    palette: bool,
+    command_index: usize,
+    prior_focus: Option<FocusHandle>,
+    source_focus: Option<FocusHandle>,
     tab: usize,
     lib: Library,
+    writer: persist::Writer,
+    protected: bool,
+    save_error: bool,
     query: Query,
-    site_rows: Vec<(Site, Vec<Gallery>)>,
-    site_states: Vec<(Site, SiteState)>,
-    items: Vec<Gallery>,
-    tags: Vec<Tag>,
+    queries: [Query; 8],
+    catalog: Catalog,
+    search_pool: discover::SearchPool,
+    feed: net::Feed,
+    search_tools: discover::Tools,
+    suggestion_tags: Vec<(Site, Tag)>,
+    vocabulary: Vec<Tag>,
+    hint: Option<usize>,
+    hint_open: bool,
+    advanced: advanced::Panel,
+    shelves: [collections::Shelf; 8],
     active: Option<Gallery>,
     page: usize,
-    images: HashMap<String, Arc<Image>>,
-    inflight_covers: HashSet<String>,
-    jobs: Vec<Transfer>,
+    reader: reader::Reader,
+    media: media::Media,
+    transfers: downloads::Transfers,
+    storage: storage::Storage,
+    records: records::Records,
+    community: community::Community,
+    settings: settings::Settings,
+    connection: connection::Panel,
+    sources: sources::Sources,
+    lock: lock::Lock,
+    usage: usage::Usage,
+    maintenance: maintenance::Maintenance,
+    started: bool,
+    clipboard_link: Option<String>,
     status: String,
     tx: Sender<Event>,
-    epoch: u64,
-    palette: bool,
-    hint: Option<usize>,
-    preview: usize,
-}
-
-fn photo(tx: &Sender<Event>, g: &Gallery, n: usize) {
-    match net::read_page(g, n, &root().join("Downloads")) {
-        Ok(data) => {
-            let _ = tx.send_blocking(Event::Photo(format!("{}:{n}", g.url), data));
-        }
-        Err(_) if n > 0 => {
-            let _ = tx.send_blocking(Event::Notice(format!(
-                "Page {n} unavailable. Select Retry."
-            )));
-        }
-        _ => {}
-    }
+    motion: bool,
+    viewport: (f32, f32),
+    available: f32,
+    compact_override: Option<bool>,
+    cover_origin: Option<Bounds<Pixels>>,
+    lift: Option<motion::Lift>,
+    layer_start: Instant,
+    colors: Theme,
+    chrome: Option<platform::Frame>,
+    window_icons: [Option<platform::WindowIcon>; 2],
+    revealed: Option<String>,
+    color_input: Entity<input::TextInput>,
+    history_tabs: Vec<usize>,
+    exit_prompt: Option<Instant>,
+    swipe_start: Option<Point<Pixels>>,
+    link_epoch: u64,
+    link_queue: Sender<(u64, String, ReadControl)>,
+    link_control: Option<ReadControl>,
+    opening_link: Option<String>,
+    after_unlock: Option<String>,
 }
 
 impl Desk {
+    fn new(
+        lib: Library,
+        protected: bool,
+        incoming: async_channel::Receiver<Option<String>>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let focus = cx.focus_handle();
+        focus.focus(w, cx);
+        let (tx, rx) = async_channel::bounded(64);
+        let fields = std::array::from_fn(|tab| {
+            let field = input::create(
+                cx,
+                if tab == 1 {
+                    "Search by title, artist or tag"
+                } else {
+                    "Filter by title, artist or tag"
+                },
+            );
+            cx.observe(&field, move |s: &mut Self, entry, c| {
+                if s.tab != tab {
+                    return;
+                }
+                let new = &entry.read(c).content;
+                if s.query.text != new.as_str() {
+                    s.query.text = new.to_string();
+                    s.query_changed();
+                    s.hint_open = !s.query.text.is_empty();
+                    s.search_tools = discover::Tools::Closed;
+                    s.request_hints(c);
+                    c.notify();
+                }
+            })
+            .detach();
+            field
+        });
+        let commands = input::create(cx, "Find a command or paste a gallery link");
+        cx.observe(&commands, |s: &mut Self, _, c| {
+            s.command_index = 0;
+            c.notify()
+        })
+        .detach();
+        let tab = lib.startup.min(7);
+        let input = fields[tab].clone();
+        let motion = !cx.reduce_motion();
+        let color_input = input::create(cx, "Hex color · #006948");
+        cx.observe(&color_input, |_: &mut Desk, _, c| c.notify())
+            .detach();
+        let (link_queue, jobs) = async_channel::bounded::<(u64, String, ReadControl)>(1);
+        let answers = tx.clone();
+        thread::spawn(move || {
+            while let Ok((epoch, url, control)) = jobs.recv_blocking() {
+                let result = control.run(|| net::open_link(&url)).map_err(|_| {
+                    "Cannot open this gallery link. Check the address and source access.".into()
+                });
+                if answers.send_blocking(Event::Link(epoch, result)).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut desk = Self {
+            colors: platform::colors(&lib),
+            chrome: None,
+            window_icons: [None, None],
+            revealed: None,
+            history_tabs: vec![],
+            color_input,
+            exit_prompt: None,
+            swipe_start: None,
+            focus,
+            input,
+            fields,
+            commands,
+            palette: false,
+            command_index: 0,
+            prior_focus: None,
+            source_focus: None,
+            tab,
+            lib,
+            writer: persist::Writer::start(tx.clone()),
+            protected,
+            save_error: false,
+            query: Query::default(),
+            queries: Default::default(),
+            catalog: Catalog::default(),
+            search_pool: discover::SearchPool::new(&tx),
+            feed: net::Feed::Newest,
+            search_tools: Default::default(),
+            suggestion_tags: vec![],
+            vocabulary: vec![],
+            hint: None,
+            hint_open: false,
+            advanced: advanced::Panel::new(cx),
+            shelves: Default::default(),
+            active: None,
+            page: 0,
+            reader: reader::Reader::new(cx),
+            media: media::Media::new(&tx),
+            transfers: downloads::Transfers::new(cx),
+            storage: Default::default(),
+            records: records::Records::new(cx),
+            community: community::Community::new(cx),
+            settings: Default::default(),
+            connection: connection::Panel::new(cx),
+            sources: Default::default(),
+            lock: lock::Lock::new(cx),
+            usage: Default::default(),
+            maintenance: Default::default(),
+            started: false,
+            clipboard_link: None,
+            status: String::new(),
+            tx,
+            motion,
+            viewport: (1200., 820.),
+            available: 944.,
+            compact_override: None,
+            cover_origin: None,
+            lift: None,
+            layer_start: Instant::now() - Duration::from_secs(1),
+            link_epoch: 0,
+            link_queue,
+            link_control: None,
+            opening_link: None,
+            after_unlock: None,
+        };
+        desk.guard_session(w, cx);
+        if !desk.lock.locked() {
+            desk.unlocked(w, cx);
+        }
+        cx.spawn_in(w, async move |this, c| {
+            while let Ok(link) = incoming.recv().await {
+                if this
+                    .update_in(c, |s, w, c| {
+                        w.activate_window();
+                        if let Some(url) = link {
+                            if s.lock.locked() {
+                                s.after_unlock = Some(url);
+                            } else {
+                                s.open_link(url);
+                            }
+                        }
+                        c.notify();
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+        cx.spawn_in(w, async move |this, c| {
+            while let Ok(e) = rx.recv().await {
+                if this
+                    .update_in(c, |s, w, c| {
+                        s.receive(e, w, c);
+                        for _ in 0..15 {
+                            let Ok(next) = rx.try_recv() else {
+                                break;
+                            };
+                            s.receive(next, w, c);
+                        }
+                        c.notify();
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+        cx.observe_window_activation(w, |s, w, c| {
+            s.follow_appearance(w, c);
+            if !w.is_window_active() {
+                s.revealed = None;
+                s.lift = None;
+                s.swipe_start = None;
+                s.suspend_reader();
+                s.hint_open = false;
+                s.lock_background(w, c);
+            } else if !s.lock.locked() && s.lib.clipboard {
+                s.detect_link(c);
+            }
+            c.notify();
+        })
+        .detach();
+        cx.observe_window_appearance(w, |s, w, c| {
+            s.follow_appearance(w, c);
+            c.notify();
+        })
+        .detach();
+        cx.observe_window_bounds(w, |s, w, c| platform::remember(&mut s.lib, w, c))
+            .detach();
+        let view = cx.weak_entity();
+        w.on_window_should_close(cx, move |w, cx| {
+            view.update(cx, |s, c| s.prepare_close(w, c))
+                .unwrap_or(true)
+        });
+        desk
+    }
+    fn unlocked(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.focus.focus(w, cx);
+        if !self.started {
+            self.started = true;
+            self.restore_connection(w, cx);
+            self.start_maintenance(cx);
+            self.init_vocabulary();
+            self.restore_downloads();
+            self.refresh_offline();
+            self.account_status();
+        }
+        self.schedule_usage(cx);
+        if let Some(link) = self.after_unlock.take() {
+            self.open_link(link);
+        }
+    }
+    fn cancel_link(&mut self) {
+        if let Some(control) = self.link_control.take() {
+            control.cancel();
+        }
+        self.opening_link = None;
+        self.link_epoch = self.link_epoch.wrapping_add(1);
+    }
+    fn detect_link(&mut self, cx: &mut App) {
+        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+            self.clipboard_link = None;
+            return;
+        };
+        self.clipboard_link = koma_desktop::instance::open_address(&text).ok();
+    }
+    fn prepare_close(&mut self, w: &Window, cx: &mut Context<Self>) -> bool {
+        platform::remember(&mut self.lib, w, cx);
+        self.save();
+        if self.writer.finish() || platform::discard_changes(w) {
+            return true;
+        }
+        self.writer = persist::Writer::start(self.tx.clone());
+        self.save_error = true;
+        self.leave_reader();
+        self.page = 0;
+        cx.notify();
+        false
+    }
     fn save(&mut self) {
-        if state().exists()
-            && std::fs::read(state())
-                .ok()
-                .and_then(|b| serde_json::from_slice::<Library>(&b).ok())
-                .is_none()
-        {
-            self.status = "Existing library unreadable. Saving disabled to preserve it.".into();
+        if !self.protected {
+            self.lib.schema = 1;
+            self.writer.save(&self.lib);
+        }
+    }
+    fn theme(&self) -> Theme {
+        self.colors
+    }
+    fn apply_preferences(&mut self, cx: &mut App) {
+        self.colors = platform::colors(&self.lib);
+        self.motion = !self.lib.reduced_motion && motion::enabled();
+        cx.set_reduce_motion(!self.motion);
+        if !self.motion {
+            self.lift = None;
+        }
+        let locale = koma_desktop::locale::Locale::from_code(&self.lib.locale);
+        if cx.global::<AppTheme>().0 != self.theme() || cx.global::<AppTheme>().1 != locale {
+            cx.set_global(AppTheme(self.theme(), locale));
+            cx.refresh_windows();
+        }
+    }
+    fn downloads_dir(&self) -> PathBuf {
+        let dir = PathBuf::from(&self.lib.directory);
+        if dir.is_absolute() {
+            dir
+        } else {
+            root().join("Downloads")
+        }
+    }
+    fn receive(&mut self, e: Event, w: &mut Window, cx: &mut Context<Self>) {
+        match e {
+            Event::Photo(photo) => self.media.store(photo, cx),
+            Event::Transfer(event) => self.receive_transfer(event, cx),
+            Event::Offline(id, urls) => self.media.scanned(id, urls),
+            Event::Account(event) => self.receive_account(event, w, cx),
+            Event::Results(job, result, count) => {
+                if self.catalog.finish_counted(job, result, count) {
+                    self.shelves[1].dirty = true;
+                    self.init_vocabulary();
+                }
+            }
+            Event::Hints(id, site, tags) => {
+                if id == self.search_pool.serial() && self.tab == 1 {
+                    self.suggestion_tags.retain(|(source, _)| *source != site);
+                    self.suggestion_tags
+                        .extend(tags.into_iter().map(|tag| (site, tag)));
+                }
+            }
+            Event::SaveFailed => {
+                self.save_error = true;
+                self.note_save_failure();
+            }
+            Event::Link(epoch, result) if epoch == self.link_epoch => {
+                self.link_control = None;
+                let link = self.opening_link.take();
+                if self.lock.locked() {
+                    self.after_unlock = link;
+                    return;
+                }
+                match result {
+                    Ok((g, _)) if self.lib.blocking.gallery(&g) => {
+                        self.status = "This gallery is hidden by your rules.".into()
+                    }
+                    Ok((g, p)) => {
+                        self.palette = false;
+                        self.status.clear();
+                        self.leave_reader();
+                        self.reset_detail();
+                        self.cover_origin = None;
+                        if p > 0 {
+                            self.open_reader(g, p, w, cx);
+                        } else {
+                            self.details(g, w, cx);
+                        }
+                    }
+                    Err(message) => self.status = message,
+                }
+            }
+            Event::Link(..) => {}
+        }
+    }
+    fn open_link(&mut self, url: String) {
+        let Ok(url) = koma_desktop::instance::open_address(&url).and_then(|link| {
+            net::gallery_link(&link, self.lib.forum_links)
+                .map_err(|_| std::io::ErrorKind::InvalidInput.into())
+        }) else {
+            self.status = "Copy a full HTTPS gallery or page link from a supported source.".into();
+            return;
+        };
+        if self.opening_link.as_ref() == Some(&url) {
             return;
         }
-        let tmp = state().with_extension("tmp");
-        if std::fs::create_dir_all(root())
-            .and_then(|_| std::fs::write(&tmp, serde_json::to_vec(&self.lib)?))
-            .and_then(|_| std::fs::rename(tmp, state()))
+        self.cancel_link();
+        let control = ReadControl::default();
+        self.status = "Opening gallery…".into();
+        if self
+            .link_queue
+            .force_send((self.link_epoch, url.clone(), control.clone()))
             .is_err()
         {
-            self.status = "Could not save library".into()
-        }
-    }
-
-    fn request_covers(&mut self, galleries: &[Gallery]) {
-        let mut to_fetch = Vec::new();
-        for g in galleries {
-            let key = format!("{}:0", g.url);
-            if !self.images.contains_key(&key) && self.inflight_covers.insert(g.url.clone()) {
-                to_fetch.push(g.clone());
-            }
-        }
-        if to_fetch.is_empty() {
-            return;
-        }
-        let tx = self.tx.clone();
-        thread::spawn(move || {
-            for g in to_fetch {
-                photo(&tx, &g, 0);
-            }
-        });
-    }
-
-    fn pump_downloads(&mut self) {
-        let active_count = self
-            .jobs
-            .iter()
-            .filter(|j| j.started && j.control.load(Ordering::Acquire) < 2)
-            .count();
-        if active_count >= MAX_CONCURRENT_DOWNLOADS {
-            return;
-        }
-        let slots = MAX_CONCURRENT_DOWNLOADS - active_count;
-        let mut launched = 0;
-        for job in &mut self.jobs {
-            if launched >= slots {
-                break;
-            }
-            if !job.started && job.control.load(Ordering::Acquire) == 0 {
-                job.started = true;
-                job.status = "Downloading".into();
-                let g = job.gallery.clone();
-                let control = job.control.clone();
-                let tx = self.tx.clone();
-                let png = self.lib.png;
-                thread::spawn(move || {
-                    let dir = root().join("Downloads");
-                    let result = net::archive(&g, &dir, png, |n| {
-                        let _ = tx.send_blocking(Event::Progress(g.url.clone(), n));
-                        while control.load(Ordering::Acquire) == 1 {
-                            thread::sleep(std::time::Duration::from_millis(150))
-                        }
-                        anyhow::ensure!(control.load(Ordering::Acquire) != 2, "Canceled");
-                        Ok(())
-                    });
-                    if control.load(Ordering::Acquire) == 2 {
-                        net::cleanup_part(&g, &dir);
-                    }
-                    let s = match result {
-                        Ok(()) => "Complete".into(),
-                        Err(e) => format!("Stopped · {e}"),
-                    };
-                    let _ = tx.send_blocking(Event::Finished(g.url, s));
-                });
-                launched += 1;
-            }
-        }
-    }
-
-    fn receive(&mut self, e: Event) {
-        match e {
-            Event::Results(id, site, result) if id == self.epoch => match result {
-                Ok(data) => {
-                    for t in data.iter().flat_map(|g| g.tags.iter()) {
-                        if !self.tags.contains(t) {
-                            self.tags.push(t.clone())
-                        }
-                    }
-                    if let Some((_, st)) = self.site_states.iter_mut().find(|(s, _)| *s == site) {
-                        *st = SiteState::Ready(data.len());
-                    }
-                    self.site_rows.retain(|(s, _)| *s != site);
-                    self.site_rows.push((site, data.clone()));
-                    self.items = interleave_results(&self.site_rows);
-                    self.request_covers(&data);
-                }
-                Err(msg) => {
-                    if let Some((_, st)) = self.site_states.iter_mut().find(|(s, _)| *s == site) {
-                        *st = SiteState::Error(msg);
-                    }
-                }
-            },
-            Event::Results(..) => {}
-            Event::Photo(key, data) => {
-                if let Some(url) = key.strip_suffix(":0") {
-                    self.inflight_covers.remove(url);
-                }
-                let f = if data.starts_with(b"RIFF") {
-                    ImageFormat::Webp
-                } else if data.starts_with(b"GIF") {
-                    ImageFormat::Gif
-                } else if data.starts_with(b"\x89PNG") {
-                    ImageFormat::Png
-                } else {
-                    ImageFormat::Jpeg
-                };
-                if self.images.len() >= MAX_CACHED_IMAGES {
-                    let active_url = self.active.as_ref().map(|g| g.url.as_str());
-                    self.images.retain(|k, _| {
-                        active_url.is_some_and(|u| k.starts_with(u))
-                            || (k.ends_with(":0")
-                                && self.items.iter().any(|g| k.starts_with(&g.url)))
-                    });
-                }
-                self.images
-                    .insert(key, Arc::new(Image::from_bytes(f, data)));
-            }
-            Event::Notice(s) => self.status = s,
-            Event::Progress(id, n) => {
-                if let Some(job) = self.jobs.iter_mut().find(|j| j.gallery.url == id) {
-                    job.done = n
-                }
-            }
-            Event::Finished(id, s) => {
-                if let Some(job) = self.jobs.iter_mut().find(|j| j.gallery.url == id) {
-                    job.status = s;
-                    job.control.store(3, Ordering::Release);
-                }
-                self.pump_downloads();
-            }
-        }
-    }
-
-    fn hints(&self) -> Vec<Tag> {
-        rank_suggestions(&self.tags, &self.query, 8)
-    }
-
-    fn previews(&mut self, start: usize) {
-        let Some(g) = self.active.clone() else { return };
-        self.preview = start;
-        let tx = self.tx.clone();
-        let missing: Vec<_> = (start..=(start + 3).min(g.pages))
-            .filter(|p| !self.images.contains_key(&format!("{}:{p}", g.url)))
-            .collect();
-        thread::spawn(move || {
-            for p in missing {
-                photo(&tx, &g, p)
-            }
-        });
-    }
-
-    fn search(&mut self) {
-        if self.query.is_empty() {
-            self.status = "Enter a title or choose a tag".into();
-            return;
-        }
-        self.epoch += 1;
-        self.tab = 1;
-        self.active = None;
-        self.items.clear();
-        self.site_rows.clear();
-        self.site_states.clear();
-        self.status.clear();
-        for site in Site::ALL {
-            if self.query.source.is_some_and(|s| s != site) {
-                continue;
-            }
-            self.site_states.push((site, SiteState::Loading));
-            let (id, tx, q) = (self.epoch, self.tx.clone(), self.query.clone());
-            thread::spawn(move || {
-                let r = net::search(site, &q).map_err(|e| e.to_string());
-                let _ = tx.send_blocking(Event::Results(id, site, r));
-            });
-        }
-    }
-
-    fn show(&mut self, g: Gallery, p: usize) {
-        self.active = Some(g.clone());
-        self.page = p;
-        if p == 0 {
-            self.preview = 1;
-        }
-        self.status.clear();
-        let tx = self.tx.clone();
-        let spread = self.lib.spread;
-        if p > 0 {
-            self.lib.read(&g, p);
-            self.save();
-        }
-        let pages = if p == 0 {
-            vec![0]
+            self.status = "Could not start opening this gallery. Try again.".into();
         } else {
-            spread_pages(p, g.pages, spread)
-        };
-        thread::spawn(move || {
-            for target in pages {
-                photo(&tx, &g, target);
-            }
-        });
-    }
-
-    fn turn(&mut self, d: isize) {
-        if let Some(g) = self.active.clone().filter(|g| g.pages > 0) {
-            let p = step_page(self.page, g.pages, d, self.lib.spread, self.lib.rtl);
-            self.show(g, p)
+            self.link_control = Some(control);
+            self.opening_link = Some(url);
         }
     }
-
-    fn download(&mut self, g: Gallery) {
-        self.lib.keep(&g);
-        self.tab = 3;
+    fn navigate(&mut self, tab: usize) {
+        if tab != self.tab {
+            self.history_tabs.retain(|t| *t != self.tab);
+            self.history_tabs.push(self.tab);
+        }
+        self.close_shelf_overlay();
+        self.exit_prompt = None;
+        self.revealed = None;
+        self.leave_reader();
+        self.reset_detail();
+        self.cancel_link();
         self.active = None;
-        if self.jobs.iter().any(|j| j.gallery.url == g.url) {
+        self.page = 0;
+        self.source_focus = None;
+        self.cover_origin = None;
+        self.lift = None;
+        self.hint = None;
+        self.hint_open = false;
+        self.status.clear();
+        self.palette = false;
+        self.search_tools = discover::Tools::Closed;
+        if tab != self.tab {
+            self.queries[self.tab] = std::mem::take(&mut self.query);
+            self.tab = tab;
+            self.query = std::mem::take(&mut self.queries[tab]);
+            self.input = self.fields[tab].clone();
+        }
+        if tab == 3 {
+            self.refresh_offline();
+        }
+    }
+    fn invalidate(&mut self) {
+        for shelf in &mut self.shelves {
+            shelf.dirty = true;
+        }
+    }
+    fn details(&mut self, g: Gallery, w: &mut Window, cx: &mut Context<Self>) {
+        if self.active.is_none() {
+            self.reset_detail();
+            self.source_focus = w.focused(cx);
+        }
+        self.cancel_link();
+        self.hint_open = false;
+        self.status.clear();
+        self.page = 0;
+        if self.active.as_ref().is_none_or(|prior| prior.url != g.url) {
+            self.revealed = None;
+        }
+        self.lift(&g, false);
+        self.active = Some(g);
+        self.focus.focus(w, cx);
+    }
+    fn open_reader(&mut self, g: Gallery, p: usize, w: &mut Window, cx: &mut Context<Self>) {
+        if g.pages == 0 {
+            self.status = "Page count unavailable. Refresh details and try again.".into();
             return;
         }
-        let control = Arc::new(AtomicU8::new(0));
-        self.jobs.push(Transfer {
-            gallery: g,
-            done: 0,
-            status: "Queued".into(),
-            control,
-            started: false,
-        });
-        self.pump_downloads();
-    }
-
-    fn button(
-        &self,
-        cx: &Context<Self>,
-        label: impl Into<String>,
-        f: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
-    ) -> AnyElement {
-        let theme = Theme::for_mode(self.lib.dark);
-        let label = label.into();
-        let primary = label == "Search" || label == "Read";
-        div()
-            .id(ElementId::Name(SharedString::from(label.clone())))
-            .px_3()
-            .py_1()
-            .rounded_sm()
-            .cursor_pointer()
-            .border_1()
-            .border_color(rgb(if primary { theme.trace } else { theme.rule }))
-            .bg(rgb(if primary {
-                theme.trace
-            } else {
-                theme.surface_2
-            }))
-            .text_color(rgb(if primary { theme.on_trace } else { theme.ink }))
-            .hover(move |d| d.bg(rgb(theme.selection)).border_color(rgb(theme.info)))
-            .child(label)
-            .on_click(cx.listener(move |s, _, w, c| {
-                f(s, w, c);
-                s.save();
-                c.notify()
-            }))
-            .into_any_element()
-    }
-
-    fn navigate(&mut self, i: usize) {
-        if matches!(i, 0 | 2 | 4 | 5 | 6) {
-            let entries = self.lib.entries.clone();
-            self.request_covers(&entries);
+        if self.active.is_none() {
+            self.reset_detail();
+            self.source_focus = w.focused(cx);
         }
-        self.tab = i;
-        self.active = None;
-        self.palette = false;
-        self.status.clear()
+        self.cancel_link();
+        self.hint_open = false;
+        self.lift = None;
+        self.focus.focus(w, cx);
+        self.show(g, p);
+    }
+    fn back(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.status.clear();
+        if self.page > 0 {
+            self.leave_reader();
+            self.page = 0;
+            self.focus.focus(w, cx);
+        } else if self.active.is_some() && self.detail_back(w, cx) {
+            self.focus.focus(w, cx);
+        } else if let Some(book) = self.active.take() {
+            self.revealed = None;
+            self.lift(&book, true);
+            self.cover_origin = None;
+            self.focus.focus(w, cx);
+            if let Some(handle) = self.source_focus.take() {
+                cx.on_next_frame(w, move |s, w, cx| {
+                    if s.active.is_none() && !s.palette && s.focus.is_focused(w) {
+                        handle.focus(w, cx);
+                    }
+                });
+            }
+        }
+    }
+    fn search_tag(&mut self, t: Tag, w: &mut Window, cx: &mut Context<Self>) {
+        if t.kind == "local" || self.active.as_ref().is_some_and(|g| g.site == Site::Local) {
+            self.navigate(2);
+            let mut query = Query {
+                source: (t.kind != "local").then_some(Site::Local),
+                ..Default::default()
+            };
+            query.add(t, false);
+            self.restore_query(query, w, cx);
+        } else {
+            self.follow_tag(t, w, cx);
+        }
+    }
+    fn related(&mut self, g: &Gallery, w: &mut Window, cx: &mut Context<Self>) {
+        if g.site == Site::Nh
+            && let Some(id) = g
+                .url
+                .trim_end_matches('/')
+                .rsplit('/')
+                .next()
+                .and_then(|id| id.parse().ok())
+        {
+            self.follow_related(g.clone(), id, w, cx);
+        }
     }
 }
 
 impl Render for Desk {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = Theme::for_mode(self.lib.dark);
-        let active_jobs = self
-            .jobs
-            .iter()
-            .filter(|j| j.control.load(Ordering::Acquire) < 2)
-            .count();
-
-        let mut nav = div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .w(px(184.))
-            .h_full()
-            .bg(rgb(theme.surface))
-            .border_r_1()
-            .border_color(rgb(theme.surface_2))
-            .p_3()
-            .child(
-                div()
-                    .text_xl()
-                    .font_family("Consolas")
-                    .text_color(rgb(theme.trace))
-                    .p_2()
-                    .child("Koma"),
-            );
-        for (i, n) in NAV.iter().enumerate() {
-            let selected = self.tab == i && self.active.is_none();
-            let suffix = match i {
-                2 if !self.lib.entries.is_empty() => format!(" ({})", self.lib.entries.len()),
-                3 if active_jobs > 0 => format!(" ({active_jobs})"),
-                5 if !self.lib.favorites.is_empty() => format!(" ({})", self.lib.favorites.len()),
-                6 if !self.lib.later.is_empty() => format!(" ({})", self.lib.later.len()),
-                _ => String::new(),
-            };
-            nav = nav.child(
-                div()
-                    .id(("nav", i))
-                    .px_3()
-                    .py_2()
-                    .rounded_sm()
-                    .cursor_pointer()
-                    .when(selected, |d| {
-                        d.bg(rgb(theme.selection))
-                            .border_l_2()
-                            .border_color(rgb(theme.selection_edge))
-                            .text_color(rgb(theme.info))
-                    })
-                    .when(!selected, |d| {
-                        d.text_color(rgb(theme.ink))
-                            .hover(move |h| h.bg(rgb(theme.surface_2)))
-                    })
-                    .child(format!("{n}{suffix}"))
-                    .on_click(cx.listener(move |s, _, _, c| {
-                        s.navigate(i);
-                        c.notify()
-                    })),
-            );
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.frame_style(w);
+        let size = w.viewport_size();
+        self.viewport = (f32::from(size.width), f32::from(size.height));
+        self.available = (self.viewport.0 - self.rail_width() - 2. * self.margin()).max(180.);
+        let t = self.theme();
+        let mut base = div()
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .font(self.settings.font.clone())
+            .text_size(px(13.))
+            .line_height(px(20.))
+            .text_color(rgb(t.ink))
+            .bg(rgb(t.stage))
+            .track_focus(&self.focus)
+            .capture_key_down(cx.listener(Self::handle_key))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::begin_swipe))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::finish_swipe));
+        if self.lock.locked() {
+            self.suspend_reader();
+            return base.child(self.render_lock(cx));
         }
-
-        let mut body = div()
-            .id("workspace")
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .overflow_y_scroll()
-            .p_5()
-            .flex()
-            .flex_col()
-            .gap_3();
-        body = body.child(
-            row()
-                .justify_between()
-                .child(div().text_xl().child(NAV[self.tab]))
-                .child(self.button(cx, "Go to   Ctrl K", |s, _, _| s.palette = !s.palette)),
-        );
-        if self.palette {
-            let mut bar = row()
-                .id("commands")
-                .p_2()
-                .rounded_sm()
-                .bg(rgb(theme.surface_1))
-                .border_1()
-                .border_color(rgb(theme.info));
-            for (i, n) in NAV.iter().enumerate() {
-                bar = bar.child(self.button(cx, *n, move |s, _, _| s.navigate(i)))
-            }
-            bar = bar.child(self.button(
-                cx,
-                if self.lib.dark {
-                    "Switch to Light"
-                } else {
-                    "Switch to Dark"
-                },
-                |s, _, _| {
-                    s.lib.dark = !s.lib.dark;
-                    s.palette = false;
-                },
+        self.media
+            .expire(u64::from(self.lib.connection.image_minutes), cx);
+        if self.lib.privacy && !w.is_window_active() {
+            self.suspend_reader();
+            return base.flex().items_center().justify_center().child(mark(
+                self.lib.dark,
+                128.,
+                false,
             ));
-            body = body.child(bar)
         }
-        if !self.status.is_empty() {
-            body = body.child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(theme.ink_muted))
-                    .child(self.status.clone()),
-            );
-        }
-
-        if let Some(g) = self.active.clone() {
-            let current = self.page;
-            body = body.child(
-                row()
-                    .child(self.button(cx, "Back", |s, _, _| {
-                        if s.page > 0 {
-                            s.page = 0
-                        } else {
-                            s.active = None
-                        }
-                    }))
-                    .child(g.title.clone()),
-            );
-            if current == 0 {
-                let mut meta = vec![g.site.host().to_owned(), format!("{} pages", g.pages)];
-                if let Some(a) = g.artist() {
-                    meta.push(format!("Artist: {a}"));
-                }
-                if let Some(l) = g.language() {
-                    meta.push(format!("Language: {l}"));
-                }
-                let mut info = row().child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(theme.ink_muted))
-                        .child(meta.join(" · ")),
-                );
-                if let Some(pic) = self.images.get(&format!("{}:0", g.url)) {
-                    info = info.child(
-                        img(pic.clone())
-                            .w(px(145.))
-                            .h(px(210.))
-                            .object_fit(ObjectFit::Contain),
-                    )
-                }
-                if g.pages > 0 {
-                    info = info
-                        .child(self.button(cx, "Read", |s, w, c| {
-                            let g = s.active.clone().unwrap();
-                            let p = *s.lib.progress.get(&g.url).unwrap_or(&1);
-                            w.focus(&s.focus, c);
-                            s.show(g, p)
-                        }))
-                        .child(self.button(cx, "Download", |s, _, _| {
-                            s.download(s.active.clone().unwrap())
-                        }))
-                }
-                for (i, (label, selected)) in [
-                    ("Favorites", self.lib.favorites.contains(&g.url)),
-                    ("Read later", self.lib.later.contains(&g.url)),
-                    ("Library", self.lib.entries.iter().any(|e| e.url == g.url)),
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    info = info.child(self.button(
-                        cx,
-                        format!(
-                            "{} {label}",
-                            if selected { "Remove from" } else { "Add to" }
-                        ),
-                        move |s, _, _| {
-                            let url = s.active.as_ref().unwrap().url.clone();
-                            if i == 2 && selected {
-                                s.lib.remove(&url);
-                                return;
-                            }
-                            let g = s.active.clone().unwrap();
-                            s.lib.keep(&g);
-                            match i {
-                                0 => toggle(&mut s.lib.favorites, url),
-                                1 => toggle(&mut s.lib.later, url),
-                                _ => (),
-                            }
-                        },
-                    ))
-                }
-                body = body.child(info);
-                let mut tags = row();
-                for t in g.tags.clone() {
-                    tags = tags.child(self.button(
-                        cx,
-                        format!("{} · {}", t.kind, t.name),
-                        move |s, w, c| {
-                            s.input.update(c, |i, c| i.reset(w, c));
-                            s.query = Query::default();
-                            s.query.add(t.clone(), false);
-                            s.search()
-                        },
-                    ))
-                }
-                body = body.child(tags);
-                let mut jump =
-                    row().child(self.button(cx, "Preview pages", |s, _, _| s.previews(s.preview)));
-                if self.preview > 1 {
-                    jump = jump.child(self.button(cx, "Previous four", |s, _, _| {
-                        s.previews(s.preview.saturating_sub(4).max(1))
-                    }))
-                }
-                for p in self.preview..=(self.preview + 3).min(g.pages) {
-                    let mut tile = div().flex().flex_col().gap_1();
-                    if let Some(pic) = self.images.get(&format!("{}:{p}", g.url)) {
-                        tile = tile.child(
-                            img(pic.clone())
-                                .w(px(94.))
-                                .h(px(124.))
-                                .object_fit(ObjectFit::Contain),
-                        )
-                    }
-                    jump = jump.child(tile.child(self.button(
-                        cx,
-                        format!("Page {p}"),
-                        move |s, w, c| {
-                            w.focus(&s.focus, c);
-                            s.show(s.active.clone().unwrap(), p)
-                        },
-                    )))
-                }
-                if self.preview + 3 < g.pages {
-                    jump = jump
-                        .child(self.button(cx, "Next four", |s, _, _| s.previews(s.preview + 4)))
-                }
-                body = body.child(jump)
+        self.observe_display(w);
+        if self.active.is_some() && self.page > 0 {
+            let policy = self.image_policy(self.active.as_ref().unwrap(), self.page);
+            if policy == ImageAccess::Open {
+                base = base.child(self.render_reader(w, cx));
             } else {
-                body = body.child(
-                    row()
-                        .child(self.button(cx, "←", |s, _, _| s.turn(-1)))
-                        .child(
-                            div()
-                                .font_family("Consolas")
-                                .child(format!("{current} / {}", g.pages)),
-                        )
-                        .child(self.button(cx, "→", |s, _, _| s.turn(1)))
-                        .child(self.button(
-                            cx,
-                            if self.lib.spread {
-                                "Single page"
-                            } else {
-                                "Two pages"
-                            },
-                            |s, _, _| {
-                                s.lib.spread = !s.lib.spread;
-                                s.turn(0)
-                            },
-                        ))
-                        .child(self.button(
-                            cx,
-                            if self.lib.rtl { "RTL" } else { "LTR" },
-                            |s, _, _| s.lib.rtl = !s.lib.rtl,
-                        ))
-                        .child(self.button(cx, self.lib.fit.label(), |s, _, _| {
-                            s.lib.fit = s.lib.fit.toggle();
-                        }))
-                        .child(self.button(cx, "Retry", |s, _, _| s.turn(0))),
-                );
-
-                let visible_pages = spread_pages(current, g.pages, self.lib.spread);
-                let mut pics = div()
-                    .id("reader-canvas")
-                    .flex()
-                    .w_full()
-                    .h(px(if self.lib.fit == ReaderFit::Width {
-                        920.
-                    } else {
-                        620.
-                    }))
-                    .flex_shrink_0()
-                    .when(self.lib.rtl, |d| d.flex_row_reverse());
-                for (idx, p) in visible_pages.iter().copied().enumerate() {
-                    let step_dir: isize = if visible_pages.len() == 2 {
-                        if (idx == 0) ^ self.lib.rtl { -1 } else { 1 }
-                    } else {
-                        1
-                    };
-                    let mut pane = div()
-                        .id(("reader-pane", idx))
-                        .flex_1()
-                        .h_full()
-                        .flex()
-                        .items_center()
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |s, _, _, c| {
-                            s.turn(step_dir);
-                            c.notify();
-                        }));
-                    if let Some(pic) = self.images.get(&format!("{}:{p}", g.url)) {
-                        pane = pane.child(
-                            img(pic.clone())
-                                .w_full()
-                                .h_full()
-                                .object_fit(ObjectFit::Contain),
-                        );
-                    } else {
-                        pane = pane.child(format!("Page {p}…"));
-                    }
-                    pics = pics.child(pane);
-                }
-                body = body.child(pics);
-
-                if g.pages > 1 {
-                    let mut scrubber = row()
-                        .child(self.button(cx, "First", |s, _, _| {
-                            if let Some(g) = s.active.clone() {
-                                s.show(g, 1)
-                            }
-                        }))
-                        .child(self.button(cx, "−10", |s, _, _| {
-                            if let Some(g) = s.active.clone() {
-                                s.show(g, s.page.saturating_sub(10).max(1))
-                            }
-                        }));
-                    let stops = g.pages.min(18);
-                    for i in 0..stops {
-                        let target = if stops == 1 {
-                            1
-                        } else {
-                            1 + i * (g.pages - 1) / (stops - 1)
-                        };
-                        let active_stop = target == current;
-                        scrubber = scrubber.child(
-                            div()
-                                .id(("scrub", i))
-                                .px_2()
-                                .py_1()
-                                .rounded_sm()
-                                .cursor_pointer()
-                                .font_family("Consolas")
-                                .text_xs()
-                                .bg(rgb(if active_stop {
-                                    theme.info
-                                } else {
-                                    theme.surface_2
-                                }))
-                                .text_color(rgb(if active_stop {
-                                    theme.on_trace
-                                } else {
-                                    theme.ink
-                                }))
-                                .child(target.to_string())
-                                .on_click(cx.listener(move |s, _, _, c| {
-                                    if let Some(g) = s.active.clone() {
-                                        s.show(g, target);
-                                    }
-                                    c.notify();
-                                })),
-                        );
-                    }
-                    scrubber = scrubber
-                        .child(self.button(cx, "+10", |s, _, _| {
-                            if let Some(g) = s.active.clone() {
-                                let target = (s.page + 10).min(g.pages);
-                                s.show(g, target)
-                            }
-                        }))
-                        .child(self.button(cx, "Last", |s, _, _| {
-                            if let Some(g) = s.active.clone() {
-                                let last = g.pages;
-                                s.show(g, last)
-                            }
-                        }));
-                    body = body.child(scrubber);
-                }
-            }
-        } else if self.tab == 7 {
-            body = body.child(self.button(
-                cx,
-                if self.lib.dark {
-                    "Theme · Dark"
-                } else {
-                    "Theme · Light"
-                },
-                |s, _, _| s.lib.dark = !s.lib.dark,
-            ));
-            body = body.child(self.button(
-                cx,
-                format!(
-                    "Convert WebP to PNG · {}",
-                    if self.lib.png { "On" } else { "Off" }
-                ),
-                |s, _, _| s.lib.png = !s.lib.png,
-            ));
-            body = body.child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(theme.ink_muted))
-                    .child("Accounts · Windows Credential Manager"),
-            );
-            for site in [Site::Ex, Site::Nh] {
-                let mut bar = row()
-                    .id(site.host())
-                    .p_2()
-                    .rounded_sm()
-                    .bg(rgb(theme.surface_1))
-                    .child(site.host());
-                for (name, op) in [
-                    (
-                        "Sign in and remember",
-                        net::account::login as fn(Site) -> anyhow::Result<()>,
-                    ),
-                    ("Sign in once", net::account::once),
-                    ("Check access", net::account::check),
-                    ("Forget", net::account::forget),
-                ] {
-                    bar = bar.child(self.button(cx, name, move |s, _, _| {
-                        let tx = s.tx.clone();
-                        s.status = format!("{} · {name}…", site.host());
-                        thread::spawn(move || {
-                            let r = op(site);
-                            let _ = tx.send_blocking(Event::Notice(format!(
-                                "{} · {name} · {}",
-                                site.host(),
-                                if r.is_ok() {
-                                    "Done"
-                                } else {
-                                    "Unable to complete. Check access and the sign-in helper."
-                                }
-                            )));
-                        });
-                    }))
-                }
-                body = body.child(bar)
-            }
-            body = body.child(
-                div()
-                    .pt_2()
-                    .text_xs()
-                    .text_color(rgb(theme.ink_muted))
-                    .child(format!(
-                        "About · Koma {} ({}) · {} · Data: {}",
-                        env!("CARGO_PKG_VERSION"),
-                        env!("KOMA_GIT_SHA"),
-                        env!("KOMA_TARGET"),
-                        root().display()
-                    )),
-            );
-        } else if self.tab == 3 {
-            let mut has_offline = false;
-            for g in &self.lib.entries {
-                if net::archive_path(g, &root().join("Downloads")).is_ok_and(|p| p.is_file()) {
-                    has_offline = true;
-                    let book = g.clone();
-                    body = body.child(self.button(
-                        cx,
-                        format!("Read offline · {} · {}", g.title, g.site.host()),
-                        move |s, w, c| {
-                            let p = s.lib.progress.get(&book.url).copied().unwrap_or(1);
-                            w.focus(&s.focus, c);
-                            s.show(book.clone(), p)
-                        },
-                    ));
-                }
-            }
-            if !has_offline && self.jobs.is_empty() {
-                body = body.child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(theme.ink_muted))
-                        .child("No active downloads or offline archives."),
-                );
-            }
-            for (i, j) in self.jobs.iter().enumerate() {
-                let state = j.control.load(Ordering::Acquire);
-                let (badge_bg, badge_fg) = if j.status == "Complete" {
-                    (theme.selection, theme.trace)
-                } else if j.status.starts_with("Stopped") {
-                    (theme.danger_subtle, theme.danger)
-                } else {
-                    (theme.attention_subtle, theme.attention)
-                };
-                let mut bar = row()
-                    .id(("job", i))
-                    .p_2()
-                    .rounded_sm()
-                    .bg(rgb(theme.surface_1))
-                    .child(j.gallery.title.clone())
-                    .child(
-                        div()
-                            .px_2()
-                            .py_1()
-                            .rounded_sm()
-                            .font_family("Consolas")
-                            .text_xs()
-                            .bg(rgb(badge_bg))
-                            .text_color(rgb(badge_fg))
-                            .child(format!(
-                                "{} / {} · {}",
-                                if j.status == "Complete" {
-                                    j.gallery.pages
-                                } else {
-                                    j.done
-                                },
-                                j.gallery.pages,
-                                j.status
-                            )),
-                    );
-                if state < 2 {
-                    bar = bar
-                        .child(self.button(
-                            cx,
-                            if state == 0 { "Pause" } else { "Resume" },
-                            move |s, _, _| {
-                                let next = 1 - state;
-                                s.jobs[i].control.store(next, Ordering::Release);
-                                s.jobs[i].status = if next == 1 {
-                                    "Paused".into()
-                                } else if s.jobs[i].started {
-                                    "Downloading".into()
-                                } else {
-                                    "Queued".into()
-                                };
-                            },
-                        ))
-                        .child(self.button(cx, "Cancel", move |s, _, _| {
-                            s.jobs[i].control.store(2, Ordering::Release);
-                            if !s.jobs[i].started {
-                                s.jobs[i].status = "Stopped · Canceled".into();
-                                s.jobs[i].control.store(3, Ordering::Release);
-                            }
-                        }))
-                }
-                if state == 3 {
-                    if j.status != "Complete" {
-                        bar = bar.child(self.button(cx, "Retry", move |s, _, _| {
-                            let j = s.jobs.remove(i);
-                            net::cleanup_part(&j.gallery, &root().join("Downloads"));
-                            s.download(j.gallery)
-                        }))
-                    }
-                    bar = bar.child(self.button(cx, "Dismiss", move |s, _, _| {
-                        s.jobs.remove(i);
-                    }));
-                }
-                body = body.child(bar)
+                self.suspend_reader();
+                base = base.child(self.image_curtain(policy, cx));
             }
         } else {
-            let bar = row()
-                .child(
-                    div()
-                        .flex_1()
-                        .rounded_sm()
-                        .bg(rgb(theme.surface_2))
-                        .border_1()
-                        .border_color(rgb(theme.rule))
-                        .text_color(black())
-                        .child(self.input.clone()),
-                )
-                .when(self.tab == 1, |d| {
-                    d.child(self.button(cx, "Search", |s, _, _| s.search()))
-                })
-                .child(self.button(cx, "Reset", |s, w, c| {
-                    s.input.update(c, |i, c| i.reset(w, c));
-                    s.query = Query::default();
-                    if s.tab == 1 {
-                        s.items.clear();
-                        s.site_rows.clear();
-                        s.site_states.clear();
-                        s.epoch += 1;
-                    }
-                    s.status.clear()
-                }));
-            body = body.child(bar);
-
-            let mut sites = row();
-            for choice in [None, Some(Site::Eh), Some(Site::Ex), Some(Site::Nh)] {
-                let name = choice.map_or("All sources", Site::host);
-                let active_site = self.query.source == choice;
-                sites = sites.child(
-                    div()
-                        .id(ElementId::Name(SharedString::from(format!("src-{name}"))))
-                        .px_3()
-                        .py_1()
-                        .rounded_sm()
-                        .cursor_pointer()
-                        .border_1()
-                        .border_color(rgb(if active_site {
-                            theme.selection_edge
-                        } else {
-                            theme.rule
-                        }))
-                        .bg(rgb(if active_site {
-                            theme.selection
-                        } else {
-                            theme.surface_2
-                        }))
-                        .text_color(rgb(if active_site { theme.info } else { theme.ink }))
-                        .child(format!("{}{name}", if active_site { "✓ " } else { "" }))
-                        .on_click(cx.listener(move |s, _, _, c| {
-                            s.query.source = choice;
-                            c.notify();
-                        })),
-                );
-            }
-            body = body.child(sites);
-
-            if !self.query.chips.is_empty() {
-                let mut chips = row();
-                for (i, (tag, no)) in self.query.chips.iter().enumerate() {
-                    let (bg, border, fg) = if *no {
-                        (theme.danger_subtle, theme.danger, theme.danger)
-                    } else {
-                        (theme.selection, theme.selection_edge, theme.info)
-                    };
-                    chips = chips.child(
-                        row()
-                            .id(("chip", i))
-                            .px_2()
-                            .py_1()
-                            .rounded_sm()
-                            .border_1()
-                            .border_color(rgb(border))
-                            .bg(rgb(bg))
-                            .text_color(rgb(fg))
-                            .child(
-                                div()
-                                    .id(("chip-toggle", i))
-                                    .cursor_pointer()
-                                    .child(format!("{} {}", if *no { "−" } else { "+" }, tag.name))
-                                    .on_click(cx.listener(move |s, _, _, c| {
-                                        s.query.chips[i].1 ^= true;
-                                        c.notify();
-                                    })),
-                            )
-                            .child(
-                                div()
-                                    .id(("chip-rm", i))
-                                    .px_2()
-                                    .cursor_pointer()
-                                    .child("×")
-                                    .on_click(cx.listener(move |s, _, _, c| {
-                                        s.query.chips.remove(i);
-                                        c.notify();
-                                    })),
-                            ),
-                    )
-                }
-                body = body.child(chips);
-            }
-
-            let suggestions = self.hints();
-            if !suggestions.is_empty() && (self.tab == 1 || !self.query.text.trim().is_empty()) {
-                let mut hints = row();
-                for (i, t) in suggestions.into_iter().enumerate() {
-                    let t_inc = t.clone();
-                    let t_exc = t.clone();
-                    let hint = row()
-                        .id(("suggest", i))
-                        .px_2()
-                        .py_1()
-                        .rounded_sm()
-                        .bg(rgb(theme.surface_1))
-                        .border_1()
-                        .border_color(rgb(if self.hint == Some(i) {
-                            theme.selection_edge
-                        } else {
-                            theme.surface_2
-                        }))
-                        .child(format!("{} · {}", t.kind, t.name))
-                        .child(self.button(cx, "+", move |s, w, c| {
-                            s.query.add(t_inc.clone(), false);
-                            s.input.update(c, |inp, c| inp.reset(w, c));
-                            s.query.text.clear();
-                        }))
-                        .child(self.button(cx, "−", move |s, w, c| {
-                            s.query.add(t_exc.clone(), true);
-                            s.input.update(c, |inp, c| inp.reset(w, c));
-                            s.query.text.clear();
-                        }));
-                    hints = hints.child(hint)
-                }
-                body = body.child(hints);
-            }
-
-            if self.tab == 1 {
-                if !self.site_states.is_empty() {
-                    let mut pills = row();
-                    for (site, st) in &self.site_states {
-                        let (bg, fg, label) = match st {
-                            SiteState::Loading => (
-                                theme.attention_subtle,
-                                theme.attention,
-                                format!("{} · Loading…", site.host()),
-                            ),
-                            SiteState::Ready(n) => (
-                                theme.selection,
-                                theme.trace,
-                                format!("{} · {n}", site.host()),
-                            ),
-                            SiteState::Error(msg) => (
-                                theme.danger_subtle,
-                                theme.danger,
-                                format!("{} · {msg}", site.host()),
-                            ),
-                        };
-                        pills = pills.child(
-                            div()
-                                .px_2()
-                                .py_1()
-                                .rounded_sm()
-                                .font_family("Consolas")
-                                .text_xs()
-                                .bg(rgb(bg))
-                                .text_color(rgb(fg))
-                                .child(label),
-                        );
-                    }
-                    body = body.child(pills);
-                }
-
-                let mut searches = row().child(self.button(cx, "Save search", |s, _, _| {
-                    if !s.lib.searches.contains(&s.query) {
-                        s.lib.searches.push(s.query.clone())
-                    }
-                }));
-                for (i, q) in self.lib.searches.iter().enumerate() {
-                    searches = searches.child(
-                        row()
-                            .id(("saved", i))
-                            .child(self.button(cx, q.label(), move |s, w, c| {
-                                s.query = s.lib.searches[i].clone();
-                                let v = s.query.text.clone();
-                                s.input.update(c, |t, c| {
-                                    t.reset(w, c);
-                                    t.content = v.into()
-                                });
-                                s.search()
-                            }))
-                            .child(self.button(cx, "×", move |s, _, _| {
-                                s.lib.searches.remove(i);
-                            })),
-                    )
-                }
-                body = body.child(searches);
-            }
-
-            body = body.child(
-                row()
-                    .child(self.button(
-                        cx,
-                        if self.lib.list { "Grid" } else { "List" },
-                        |s, _, _| s.lib.list = !s.lib.list,
-                    ))
-                    .child(self.button(cx, self.lib.sort.label(), |s, _, _| {
-                        s.lib.sort = s.lib.sort.next()
-                    })),
-            );
-
-            if self.tab == 0
-                && let Some(g) = self
-                    .lib
-                    .history
-                    .first()
-                    .and_then(|url| self.lib.entries.iter().find(|e| e.url == *url))
-                    .cloned()
-            {
-                let p = self.lib.progress.get(&g.url).copied().unwrap_or(1);
-                body = body.child(self.button(
-                    cx,
-                    format!("Continue reading · {} · Page {p}", g.title),
-                    move |s, w, c| {
-                        w.focus(&s.focus, c);
-                        s.show(g.clone(), p)
-                    },
-                ));
-            }
-
-            let mut items: Vec<&Gallery> = match self.tab {
-                1 => {
-                    let mut v: Vec<&Gallery> = self.items.iter().collect();
-                    match self.lib.sort {
-                        SortOrder::Recent => {}
-                        SortOrder::TitleAsc => v.sort_by_key(|g| g.title.to_lowercase()),
-                        SortOrder::PagesDesc => v.sort_by(|a, b| {
-                            b.pages.cmp(&a.pages).then_with(|| a.title.cmp(&b.title))
-                        }),
-                    }
-                    v
-                }
-                0 => self
-                    .lib
-                    .filtered(LibraryView::Home, &self.query, self.lib.sort),
-                2 => self
-                    .lib
-                    .filtered(LibraryView::Library, &self.query, self.lib.sort),
-                4 => self
-                    .lib
-                    .filtered(LibraryView::History, &self.query, self.lib.sort),
-                5 => self
-                    .lib
-                    .filtered(LibraryView::Favorites, &self.query, self.lib.sort),
-                _ => self
-                    .lib
-                    .filtered(LibraryView::Later, &self.query, self.lib.sort),
-            };
-
-            if items.is_empty() && self.tab != 1 {
-                body = body.child(self.button(cx, "Discover galleries", |s, _, _| s.navigate(1)))
-            }
-            let mut cards = row().flex_shrink_0();
-            for (i, g) in items.drain(..).enumerate() {
-                let gallery = g.clone();
-                let mut card = div()
-                    .id(("book", i))
-                    .bg(rgb(theme.surface_1))
-                    .border_1()
-                    .border_color(rgb(theme.surface_2))
-                    .rounded_sm()
-                    .p_3()
+            let stage = self.render_stage(w, cx);
+            base = base.child(
+                div()
+                    .size_full()
                     .flex()
-                    .gap_2()
-                    .cursor_pointer()
-                    .when(self.lib.list, |d| d.w_full().items_center())
-                    .when(!self.lib.list, |d| d.w(px(212.)).flex_col())
-                    .hover(move |d| d.border_color(rgb(theme.selection_edge)))
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        s.show(gallery.clone(), 0);
-                        cx.notify()
-                    }));
-                if let Some(pic) = self.images.get(&format!("{}:0", g.url)) {
-                    card = card.child(
-                        img(pic.clone())
-                            .w(px(if self.lib.list { 72. } else { 185. }))
-                            .h(px(if self.lib.list { 98. } else { 245. }))
-                            .object_fit(ObjectFit::Contain),
-                    )
-                }
-                cards = cards.child(
-                    card.child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(g.title.clone())
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_family("Consolas")
-                                    .text_color(rgb(theme.trace))
-                                    .child(format!(
-                                        "{} · {} / {} pages",
-                                        g.site.host(),
-                                        self.lib.progress.get(&g.url).unwrap_or(&0),
-                                        g.pages
-                                    )),
-                            )
-                            .child(
-                                div().text_xs().text_color(rgb(theme.ink_muted)).child(
-                                    g.tags
-                                        .iter()
-                                        .take(4)
-                                        .map(|t| t.name.clone())
-                                        .collect::<Vec<_>>()
-                                        .join(" · "),
-                                ),
-                            ),
-                    ),
-                )
-            }
-            body = body.child(cards)
+                    .child(self.navigation(cx))
+                    .child(stage),
+            );
         }
+        if let Some(lift) = self.flying_cover(w, cx) {
+            base = base.child(lift);
+        }
+        let opacity = self.layer_opacity(w, cx);
+        if self.palette || opacity > 0. {
+            base = base.child(self.render_palette(opacity, cx));
+        }
+        base
+    }
+}
 
-        div()
-            .size_full()
-            .bg(rgb(theme.stage))
-            .text_color(rgb(theme.ink))
-            .font_family("Segoe UI")
-            .text_size(px(13.))
-            .flex()
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(|s, e: &KeyDownEvent, w, c| {
-                let ctrl = e.keystroke.modifiers.control;
-                match e.keystroke.key.as_str() {
-                    "k" if ctrl => s.palette = !s.palette,
-                    "f" if ctrl => {
-                        if matches!(s.tab, 3 | 7) {
-                            s.navigate(1);
-                        }
-                        w.focus(&s.input.focus_handle(c), c)
-                    }
-                    "1" if ctrl => s.navigate(0),
-                    "2" if ctrl => s.navigate(1),
-                    "3" if ctrl => s.navigate(2),
-                    "4" if ctrl => s.navigate(3),
-                    "5" if ctrl => s.navigate(4),
-                    "6" if ctrl => s.navigate(5),
-                    "7" if ctrl => s.navigate(6),
-                    "8" if ctrl => s.navigate(7),
-                    "backspace"
-                        if s.active.is_none()
-                            && s.query.text.is_empty()
-                            && !s.query.chips.is_empty() =>
-                    {
-                        s.query.chips.pop();
-                    }
-                    "down" | "up" if s.active.is_none() && !matches!(s.tab, 3 | 7) => {
-                        let count = s.hints().len();
-                        if count > 0 {
-                            s.hint = Some(if e.keystroke.key == "down" {
-                                s.hint.map_or(0, |i| (i + 1) % count)
-                            } else {
-                                s.hint.map_or(count - 1, |i| (i + count - 1) % count)
-                            })
-                        }
-                    }
-                    "enter"
-                        if s.active.is_none() && !matches!(s.tab, 3 | 7) && s.hint.is_some() =>
-                    {
-                        if let Some(t) = s.hints().get(s.hint.take().unwrap()) {
-                            s.query.add(t.clone(), e.keystroke.modifiers.shift);
-                            s.input.update(c, |i, c| i.reset(w, c));
-                            s.query.text.clear();
-                            s.save();
-                        }
-                    }
-                    "enter" if s.tab == 1 && s.active.is_none() => s.search(),
-                    "escape" => {
-                        if s.palette {
-                            s.palette = false
-                        } else if s.hint.is_some() {
-                            s.hint = None
-                        } else if s.page > 0 {
-                            s.page = 0
-                        } else {
-                            s.active = None
-                        }
-                    }
-                    "left" if s.active.is_some() && s.page > 0 => s.turn(-1),
-                    "right" if s.active.is_some() && s.page > 0 => s.turn(1),
-                    "home" if s.active.is_some() && s.page > 0 => {
-                        if let Some(g) = s.active.clone() {
-                            s.show(g, 1)
-                        }
-                    }
-                    "end" if s.active.is_some() && s.page > 0 => {
-                        if let Some(g) = s.active.clone() {
-                            let last = g.pages;
-                            s.show(g, last)
-                        }
-                    }
-                    "r" if s.active.is_some() && s.page > 0 => {
-                        s.lib.rtl = !s.lib.rtl;
-                        s.save();
-                    }
-                    "s" if s.active.is_some() && s.page > 0 => {
-                        s.lib.spread = !s.lib.spread;
-                        s.save();
-                        s.turn(0);
-                    }
-                    "f" if s.active.is_some() && s.page > 0 => {
-                        s.lib.fit = s.lib.fit.toggle();
-                        s.save();
-                    }
-                    _ => return,
-                }
-                c.notify()
-            }))
-            .child(nav)
-            .child(body)
+fn startup_error(text: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MessageBoxW};
+    let message: Vec<_> = text.encode_utf16().chain([0]).collect();
+    let title: Vec<_> = "Koma\0".encode_utf16().collect();
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            message.as_ptr(),
+            title.as_ptr(),
+            MB_ICONERROR,
+        );
     }
 }
 
 pub fn run() {
-    gpui_platform::application().run(|cx| {
-        let bounds = Bounds::centered(None, size(px(1200.), px(820.)), cx);
-        cx.open_window(
+    let primary = match koma_desktop::instance::launch(&root(), std::env::args_os().skip(1)) {
+        Ok(Some(primary)) => primary,
+        Ok(None) => return,
+        Err(_) => {
+            startup_error(
+                "Cannot open Koma. Check the gallery link or close the other copy of Koma and try again.",
+            );
+            return;
+        }
+    };
+    let incoming = primary.incoming();
+    let result = Profile::load(&state());
+    let protected = result.is_err();
+    let mut lib = result.unwrap_or_default();
+    gpui_platform::application().run(move |cx| {
+        cx.set_app_identity("Althenia.Koma", "Koma");
+        cx.text_system()
+            .add_fonts(theme::bundled_fonts())
+            .expect("Koma's bundled fonts could not be loaded");
+        if !lib.manual_theme {lib.dark=platform::dark(cx.window_appearance());}
+        cx.set_global(AppTheme(platform::colors(&lib),koma_desktop::locale::Locale::from_code(&lib.locale)));
+        cx.set_reduce_motion(lib.reduced_motion || !motion::enabled());
+        input::bind(cx);
+        let (window_bounds,display_id)=platform::restore(&lib,cx);
+        cx.on_window_closed(|cx, _| {
+            if cx.windows().is_empty() {
+                cx.quit()
+            }
+        })
+        .detach();
+        let window = cx.open_window(
             WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_bounds: Some(window_bounds),
+                display_id,
+                window_min_size: Some(gpui::size(px(theme::MIN_WIDTH), px(theme::MIN_HEIGHT))),
+                app_id: Some("Althenia.Koma".into()),
+                titlebar: Some(TitlebarOptions {
+                    title: Some("Koma".into()),
+                    ..Default::default()
+                }),
                 ..Default::default()
             },
-            |w, cx| {
-                let input = input::create(cx);
-                cx.new(|cx| {
-                    let focus = cx.focus_handle();
-                    w.focus(&focus, cx);
-                    let (tx, rx) = async_channel::bounded(40);
-                    cx.spawn(async move |this, cx| {
-                        while let Ok(event) = rx.recv().await {
-                            if this
-                                .update(cx, |s: &mut Desk, c| {
-                                    s.receive(event);
-                                    c.notify()
-                                })
-                                .is_err()
-                            {
-                                break;
-                            }
-                        }
-                    })
-                    .detach();
-                    cx.observe(&input, |s: &mut Desk, i, c| {
-                        s.query.text = i.read(c).content.to_string();
-                        s.hint = None;
-                        c.notify()
-                    })
-                    .detach();
-                    let lib: Library = std::fs::read(state())
-                        .ok()
-                        .and_then(|b| serde_json::from_slice(&b).ok())
-                        .unwrap_or_default();
-                    let mut tags: Vec<Tag> = [
-                        "full color",
-                        "story arc",
-                        "webtoon",
-                        "rough translation",
-                        "multi-work series",
-                    ]
-                    .into_iter()
-                    .map(|t| Tag::new("tag", t))
-                    .chain(
-                        ["english", "japanese", "chinese", "spanish"]
-                            .into_iter()
-                            .map(|t| Tag::new("language", t)),
-                    )
-                    .collect();
-                    for t in lib.entries.iter().flat_map(|g| g.tags.iter()) {
-                        if !tags.contains(t) {
-                            tags.push(t.clone());
-                        }
-                    }
-                    let mut desk = Desk {
-                        focus,
-                        input,
-                        lib,
-                        tx,
-                        tags,
-                        query: Query::default(),
-                        tab: 0,
-                        site_rows: vec![],
-                        site_states: vec![],
-                        items: vec![],
-                        active: None,
-                        page: 0,
-                        images: HashMap::new(),
-                        inflight_covers: HashSet::new(),
-                        jobs: vec![],
-                        status: "Choose a tag or type a title".into(),
-                        epoch: 0,
-                        palette: false,
-                        hint: None,
-                        preview: 1,
-                    };
-                    let entries = desk.lib.entries.clone();
-                    desk.request_covers(&entries);
-                    desk
-                })
+            move |w, cx| {
+                w.set_window_title("Koma");
+                cx.new(|cx| Desk::new(lib, protected, incoming, w, cx))
             },
-        )
-        .detach_and_log_err(cx);
+        );
+        cx.spawn(async move |c| {
+            if window.await.is_err() {
+                startup_error("Koma could not open a window. Start it in an interactive Windows desktop with Direct3D 11 available.");
+                c.update(|cx|cx.quit());
+            }
+        }).detach();
         cx.activate(true);
     });
 }
