@@ -1,6 +1,6 @@
-# Folio
+# Koma
 
-A Windows x64 gallery library and reader built with Rust and GPUI. This is a development snapshot. The first Windows build and interactive acceptance run are pending.
+A Windows x64 gallery library and reader built with Rust and GPUI.
 
 ## Build on Windows
 
@@ -11,24 +11,26 @@ rustup component add rustfmt clippy
 ./scripts/windows.ps1
 ```
 
-Extract `target/Folio-x64.zip` and run `folio-desktop.exe` with the adjacent login folder. The script builds a separate C# WebView2 sign-in window from source with the Windows framework compiler. It verifies the Microsoft SDK download by SHA-256. The rest of the app uses Rust. There is no Python server, HTML renderer for the main UI, or Python build requirement.
+Extract `target/Koma-x64.zip` and run `koma-desktop.exe` with the adjacent `login` folder. The script builds a separate C# WebView2 sign-in window from source with the Windows framework compiler and verifies the Microsoft SDK download by SHA-256. The rest of the app is Rust with no Python dependency.
 
 ## Use
 
-Discover accepts a title or an artist, language or tag suggestion. Select + or −, or use the arrow keys followed by Enter or Shift+Enter. Click Search to send terms to selected providers. All sources includes E-Hentai, ExHentai and nhentai. Availability and sign-in requirements vary. Remote galleries can contain adult material. Only access and download authorized works.
+Discover accepts a title, artist, language, or tag suggestion. Pick `+` or `−`, or use Up/Down with Enter or Shift+Enter. Backspace on an empty input removes the last chip. Click Search to query selected sources (E-Hentai, ExHentai, nhentai) with interleaved results and per-source status.
 
-Select a result for details, page previews, library actions, reading or downloading. Use Left and Right in the reader. Ctrl+F focuses Discover and Ctrl+K opens navigation. Settings controls appearance, PNG conversion for new ZIP downloads and provider sign-in. Sign in once keeps the new session in process memory and replaces a previous remembered session. Sign in and remember uses Windows Credential Manager.
+Select a result for details, clickable tags, page previews, library actions, reading, or downloading. In the reader use Left/Right, Home/End, `r` (RTL/LTR), `s` (single/two-page spread), `f` (page/width fit), or the page scrubber. `Ctrl+F` focuses search, `Ctrl+K` opens command navigation, and `Ctrl+1`–`Ctrl+8` jump between views.
 
-The app saves library metadata, history, settings and saved searches in plain JSON under %LOCALAPPDATA%\Folio. ZIPs in its Downloads directory open offline. Quitting stops transfers. Pause is effective at page boundaries. Retry begins again. Completed archives are never silently replaced. Failed transfers can leave a .part file.
+Settings controls light/dark appearance, WebP-to-PNG conversion for new ZIP downloads, and provider sign-in. Sign in once keeps the session in process memory; Sign in and remember stores it in Windows Credential Manager.
+
+Library metadata, history, progress, settings, and saved searches are stored as JSON under `%LOCALAPPDATA%\Koma`. Completed ZIPs in `%LOCALAPPDATA%\Koma\Downloads` open offline, including covers. Downloads run up to two concurrently; Pause stops at page boundaries, Cancel removes incomplete `.part` files, and completed archives are never overwritten.
 
 ## Development
 
-- `apps/desktop` holds the GPUI presentation and Windows sign-in helper.
-- `crates/domain` owns typed queries, provider syntax and library state.
-- `crates/provider` owns requests, credential storage, gallery parsing, reading and archive export.
-- `docs/prototype.html` preserves the original interaction reference. It includes adult catalog metadata and can request remote covers. Its Python companion is intentionally absent. No production code loads it.
-- `docs/ACCEPTANCE.md` records evidence and open work.
+- `apps/desktop` — GPUI desktop presentation and Windows WebView2 sign-in helper.
+- `crates/domain` — typed queries, alias ranking, local filtering/sorting, interleaving, and reader pagination.
+- `crates/provider` — HTTP requests, Windows Credential Manager sessions, HTML/API parsing, bounded image validation, and ZIP archive export.
+- `docs/prototype.html` — original interaction reference (unused by production code).
+- `docs/ACCEPTANCE.md` — verification record and remaining Windows-host checks.
 
-Run `cargo test --locked -p folio-domain -p folio-provider` on macOS or Linux for portable tests. The optional command `cargo run --locked -p folio-provider --example verify_public` contacts both public providers, downloads short galleries into a temporary directory and checks the archives. It is excluded from automated test execution.
+Run `cargo test --locked -p koma-domain -p koma-provider` on macOS or Linux for portable tests. Run `cargo run --locked -p koma-provider --example verify_public` for opt-in live public provider checks.
 
-The text input adapts the GPUI 0.3.0 input example under Apache 2.0. See docs/GPUI-LICENSE.
+The text input adapts the GPUI 0.3.0 input example under Apache 2.0 (`docs/GPUI-LICENSE`).

@@ -7,6 +7,6 @@ fn main() {
 }
 #[cfg(not(windows))]
 fn main() {
-    eprintln!("Folio requires Windows x64.");
+    eprintln!("Koma requires Windows x64.");
     std::process::exit(1)
 }

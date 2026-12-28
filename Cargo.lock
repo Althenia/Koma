@@ -1264,43 +1264,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
-name = "folio-desktop"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-channel",
- "folio-domain",
- "folio-provider",
- "gpui",
- "gpui_platform",
- "serde_json",
- "unicode-segmentation",
-]
-
-[[package]]
-name = "folio-domain"
-version = "0.1.0"
-dependencies = [
- "serde",
-]
-
-[[package]]
-name = "folio-provider"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "folio-domain",
- "image",
- "keyring",
- "scraper",
- "serde_json",
- "tempfile",
- "ureq",
- "url",
- "zip",
-]
-
-[[package]]
 name = "font-types"
 version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2606,6 +2569,43 @@ name = "khronos_api"
 version = "3.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
+
+[[package]]
+name = "koma-desktop"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-channel",
+ "gpui",
+ "gpui_platform",
+ "koma-domain",
+ "koma-provider",
+ "serde_json",
+ "unicode-segmentation",
+]
+
+[[package]]
+name = "koma-domain"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "koma-provider"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "image",
+ "keyring",
+ "koma-domain",
+ "scraper",
+ "serde_json",
+ "tempfile",
+ "ureq",
+ "url",
+ "zip",
+]
 
 [[package]]
 name = "kurbo"

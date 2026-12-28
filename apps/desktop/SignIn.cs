@@ -19,14 +19,14 @@ class SignIn : Form {
     }
     public SignIn(bool useNh) {
         nh=useNh;
-        Text="Folio  |  "+(nh?"nhentai":"ExHentai")+" sign-in";
+        Text="Koma  |  "+(nh?"nhentai":"ExHentai")+" sign-in";
         Width=930; Height=780; StartPosition=FormStartPosition.CenterScreen;
         Controls.Add(browser); Controls.Add(label); Controls.Add(finish);
         label.Text="Opening a private Microsoft Edge window…";
         finish.Text=nh?"Complete sign-in above":"After forum sign-in, continue to ExHentai";
         Shown+=async (s,e)=>{
             try {
-                var folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Folio","PrivateView");
+                var folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Koma","PrivateView");
                 var env=await CoreWebView2Environment.CreateAsync(null,folder);
                 var options=env.CreateCoreWebView2ControllerOptions();
                 options.IsInPrivateModeEnabled=true;
@@ -54,9 +54,9 @@ class SignIn : Form {
                             var refresh=body["refresh_token"] as string;
                             if(String.IsNullOrEmpty(access)||String.IsNullOrEmpty(refresh))return;
                             session=new Dictionary<string,string>{{"access_token",access},{"refresh_token",refresh}};
-                            finish.Text="Use this nhentai account in Folio"; finish.Enabled=true;
+                            finish.Text="Use this nhentai account in Koma"; finish.Enabled=true;
                         }
-                    } catch {label.Text="Folio could not confirm the login response. Close and try again.";}
+                    } catch {label.Text="Koma could not confirm the login response. Close and try again.";}
                 };
                 finish.Enabled=!nh;
                 finish.Click+=async(o,a)=>{
@@ -82,7 +82,7 @@ class SignIn : Form {
                     } catch {label.Text="Could not confirm the session. Close and try again.";}
                 };
                 core.NavigationCompleted+=(o,a)=>{
-                    if(!nh && new Uri(core.Source).Host=="exhentai.org")finish.Text="Use this ExHentai account in Folio";
+                    if(!nh && new Uri(core.Source).Host=="exhentai.org")finish.Text="Use this ExHentai account in Koma";
                 };
                 core.Navigate(nh?"https://nhentai.net/login":"https://forums.e-hentai.org/index.php?act=Login");
             } catch {MessageBox.Show("Install or update Microsoft Edge WebView2 Runtime, then try again.");Environment.ExitCode=2;Close();}

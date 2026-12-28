@@ -1,7 +1,7 @@
 //! Explicit opt-in network verification. Temporary media is deleted on drop.
 use anyhow::{Result, ensure};
-use folio_domain::*;
-use folio_provider::*;
+use koma_domain::*;
+use koma_provider::*;
 use std::io::Read;
 fn main() -> Result<()> {
     let temp = tempfile::tempdir()?;

@@ -1,9 +1,9 @@
 use anyhow::{Context, Result, ensure};
-use folio_domain::*;
+use koma_domain::*;
 use scraper::{Html, Selector};
 use serde_json::Value;
 use std::{
-    io::{Cursor, Write},
+    io::{Cursor, Read, Write},
     path::Path,
     time::Duration,
 };
@@ -12,12 +12,18 @@ use ureq::{
     tls::{RootCerts, TlsConfig, TlsProvider},
 };
 use url::Url;
+
 pub mod account;
+
+const MAX_IMAGE_BYTES: u64 = 40_000_000;
+const MAX_IMAGE_DIMENSION: u32 = 16_384;
+const MAX_IMAGE_PIXELS: u64 = 100_000_000;
+
 fn agent() -> Agent {
     Agent::config_builder()
         .max_redirects(0)
         .timeout_global(Some(Duration::from_secs(25)))
-        .user_agent("Folio/0.1 (Windows desktop reader)")
+        .user_agent("Koma/0.1 (Windows desktop reader)")
         .tls_config(
             TlsConfig::builder()
                 .provider(TlsProvider::NativeTls)
@@ -27,6 +33,22 @@ fn agent() -> Agent {
         .build()
         .into()
 }
+
+fn validate_image(bytes: &[u8]) -> Result<image::ImageFormat> {
+    let reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
+    let format = reader.format().context("Unsupported image format")?;
+    let (w, h) = reader.into_dimensions()?;
+    ensure!(
+        w > 0
+            && h > 0
+            && w <= MAX_IMAGE_DIMENSION
+            && h <= MAX_IMAGE_DIMENSION
+            && u64::from(w) * u64::from(h) <= MAX_IMAGE_PIXELS,
+        "Image dimensions out of bounds"
+    );
+    Ok(format)
+}
+
 fn request(site: Site, path: &str) -> Result<String> {
     let url = format!("https://{}{path}", site.host());
     let client = agent();
@@ -54,18 +76,22 @@ fn request(site: Site, path: &str) -> Result<String> {
     }
     anyhow::bail!("Session expired")
 }
+
 fn nh(path: &str) -> Result<Value> {
     Ok(serde_json::from_str(&request(
         Site::Nh,
         &format!("/api/v2/{path}"),
     )?)?)
 }
+
 fn css(s: &str) -> Selector {
     Selector::parse(s).expect("static selector")
 }
+
 fn text(v: &Value) -> &str {
     v.as_str().unwrap_or_default()
 }
+
 fn eh(site: Site, raw: &str) -> Result<Vec<Gallery>> {
     let html = Html::parse_document(raw);
     let mut rows = vec![];
@@ -112,6 +138,7 @@ fn eh(site: Site, raw: &str) -> Result<Vec<Gallery>> {
     );
     Ok(rows)
 }
+
 pub fn search(site: Site, q: &Query) -> Result<Vec<Gallery>> {
     let term = q.compile(site);
     let encoded: String = url::form_urlencoded::byte_serialize(term.as_bytes()).collect();
@@ -167,6 +194,7 @@ pub fn search(site: Site, q: &Query) -> Result<Vec<Gallery>> {
         })
         .collect())
 }
+
 fn media(url: &str) -> Result<Vec<u8>> {
     let parsed = Url::parse(url)?;
     let host = parsed.host_str().context("Missing host")?;
@@ -191,11 +219,12 @@ fn media(url: &str) -> Result<Vec<u8>> {
     let data = res
         .body_mut()
         .with_config()
-        .limit(40_000_000)
+        .limit(MAX_IMAGE_BYTES)
         .read_to_vec()?;
-    image::guess_format(&data)?;
+    validate_image(&data)?;
     Ok(data)
 }
+
 pub fn page(g: &Gallery, n: usize) -> Result<Vec<u8>> {
     if n == 0 {
         return media(&g.cover);
@@ -243,6 +272,7 @@ pub fn page(g: &Gallery, n: usize) -> Result<Vec<u8>> {
             .context("Image missing")?,
     )
 }
+
 pub fn archive_path(g: &Gallery, folder: &Path) -> Result<std::path::PathBuf> {
     let id = Url::parse(&g.url)?
         .path()
@@ -253,25 +283,34 @@ pub fn archive_path(g: &Gallery, folder: &Path) -> Result<std::path::PathBuf> {
     let target = folder.join(format!("{}-{id}.zip", g.site.host()));
     Ok(target)
 }
+
+pub fn cleanup_part(g: &Gallery, folder: &Path) {
+    if let Ok(target) = archive_path(g, folder) {
+        let _ = std::fs::remove_file(target.with_extension("part"));
+    }
+}
+
 pub fn read_page(g: &Gallery, n: usize, folder: &Path) -> Result<Vec<u8>> {
-    use std::io::Read;
     let path = archive_path(g, folder)?;
     if !path.exists() {
         return page(g, n);
     }
     let mut zip = zip::ZipArchive::new(std::fs::File::open(path)?)?;
     ensure!(zip.len() == g.pages, "Incomplete archive");
-    let mut entry = zip.by_index(n.max(1) - 1)?;
-    ensure!(entry.size() <= 100_000_000, "Page too large");
+    let entry = zip.by_index(n.max(1) - 1)?;
+    ensure!(entry.size() <= MAX_IMAGE_BYTES, "Page too large");
     let mut bytes = Vec::new();
-    entry.read_to_end(&mut bytes)?;
-    image::guess_format(&bytes)?;
+    entry.take(MAX_IMAGE_BYTES + 1).read_to_end(&mut bytes)?;
+    ensure!((bytes.len() as u64) <= MAX_IMAGE_BYTES, "Page too large");
+    validate_image(&bytes)?;
     Ok(bytes)
 }
-pub fn archive(
+
+pub fn archive_from_pages(
     g: &Gallery,
     folder: &Path,
     png: bool,
+    mut fetch: impl FnMut(usize) -> Result<Vec<u8>>,
     mut progress: impl FnMut(usize) -> Result<()>,
 ) -> Result<()> {
     ensure!(g.pages > 0, "No pages");
@@ -282,8 +321,8 @@ pub fn archive(
     let mut z = zip::ZipWriter::new(std::fs::File::create(&part)?);
     for n in 1..=g.pages {
         progress(n - 1)?;
-        let mut bytes = page(g, n)?;
-        let mut format = image::guess_format(&bytes)?;
+        let mut bytes = fetch(n)?;
+        let mut format = validate_image(&bytes)?;
         if png && format == image::ImageFormat::WebP {
             let im = image::load_from_memory(&bytes)?;
             let mut out = Cursor::new(Vec::new());
@@ -297,6 +336,7 @@ pub fn archive(
         )?;
         z.write_all(&bytes)?;
     }
+    progress(g.pages)?;
     z.finish()?.sync_all()?;
     let mut check = zip::ZipArchive::new(std::fs::File::open(&part)?)?;
     ensure!(check.len() == g.pages, "Incomplete archive");
@@ -308,16 +348,32 @@ pub fn archive(
     std::fs::rename(part, target)?;
     Ok(())
 }
+
+pub fn archive(
+    g: &Gallery,
+    folder: &Path,
+    png: bool,
+    progress: impl FnMut(usize) -> Result<()>,
+) -> Result<()> {
+    archive_from_pages(g, folder, png, |n| page(g, n), progress)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn listing() {
-        let r=eh(Site::Eh,r#"<table><tr><td><img data-src="https://ehgt.org/example"><a href="https://e-hentai.org/g/42/test/"><div class="glink">Coast</div></a><div title="other:full color">color</div><div>12 pages</div></td></tr></table>"#).unwrap();
+        let r = eh(
+            Site::Eh,
+            r#"<table><tr><td><img data-src="https://ehgt.org/example"><a href="https://e-hentai.org/g/42/test/"><div class="glink">Coast</div></a><div title="other:full color">color</div><div>12 pages</div></td></tr></table>"#,
+        )
+        .unwrap();
         assert_eq!(r[0].pages, 12);
         assert_eq!(r[0].tags[0].name, "full color");
         assert!(eh(Site::Ex, "Login").is_err())
     }
+
     #[test]
     fn offline_pages_use_only_complete_archives() -> Result<()> {
         let folder = tempfile::tempdir()?;
@@ -341,8 +397,116 @@ mod tests {
         assert!(read_page(&g, 1, folder.path()).is_err());
         Ok(())
     }
+
     #[test]
     fn rejects_unrelated_origin() {
-        assert!(media("https://nhentai.net.example.org/x").is_err())
+        assert!(media("https://nhentai.net.example.org/x").is_err());
+        assert!(media("http://nhentai.net/x").is_err());
+    }
+
+    #[test]
+    fn archive_webp_conversion_dedup_cancel_and_offline_cover() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let mut webp = Cursor::new(Vec::new());
+        image::DynamicImage::new_rgba8(4, 4).write_to(&mut webp, image::ImageFormat::WebP)?;
+        let webp_bytes = webp.into_inner();
+
+        let g1 = Gallery {
+            site: Site::Eh,
+            url: "https://e-hentai.org/g/101/abc/".into(),
+            title: "Same Title".into(),
+            cover: String::new(),
+            pages: 2,
+            tags: vec![],
+        };
+        let g2 = Gallery {
+            site: Site::Nh,
+            url: "https://nhentai.net/g/202/".into(),
+            title: "Same Title".into(),
+            cover: String::new(),
+            pages: 2,
+            tags: vec![],
+        };
+
+        assert_ne!(
+            archive_path(&g1, folder.path())?,
+            archive_path(&g2, folder.path())?
+        );
+
+        archive_from_pages(
+            &g1,
+            folder.path(),
+            false,
+            |_| Ok(webp_bytes.clone()),
+            |_| Ok(()),
+        )?;
+        let raw_p1 = read_page(&g1, 1, folder.path())?;
+        assert_eq!(image::guess_format(&raw_p1)?, image::ImageFormat::WebP);
+        let offline_cover = read_page(&g1, 0, folder.path())?;
+        assert_eq!(offline_cover, raw_p1);
+        assert!(
+            archive_from_pages(
+                &g1,
+                folder.path(),
+                false,
+                |_| Ok(webp_bytes.clone()),
+                |_| Ok(())
+            )
+            .is_err()
+        );
+
+        archive_from_pages(
+            &g2,
+            folder.path(),
+            true,
+            |_| Ok(webp_bytes.clone()),
+            |_| Ok(()),
+        )?;
+        let png_p1 = read_page(&g2, 1, folder.path())?;
+        assert_eq!(image::guess_format(&png_p1)?, image::ImageFormat::Png);
+
+        let g3 = Gallery {
+            site: Site::Nh,
+            url: "https://nhentai.net/g/303/".into(),
+            title: "Cancel Last".into(),
+            cover: String::new(),
+            pages: 2,
+            tags: vec![],
+        };
+        let canceled = archive_from_pages(
+            &g3,
+            folder.path(),
+            false,
+            |_| Ok(webp_bytes.clone()),
+            |done| {
+                ensure!(done < 2, "Canceled");
+                Ok(())
+            },
+        );
+        assert!(canceled.is_err());
+        assert!(!archive_path(&g3, folder.path())?.exists());
+        cleanup_part(&g3, folder.path());
+        assert!(
+            !archive_path(&g3, folder.path())?
+                .with_extension("part")
+                .exists()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn credential_headers_are_isolated_per_site() {
+        let nh_tok = serde_json::json!({"access_token": "tok123", "cookie": "bad=1"});
+        let ex_tok = serde_json::json!({"cookie": "ipb_member_id=1; ipb_pass_hash=x", "access_token": "bad"});
+        assert_eq!(
+            account::header(Site::Nh, &nh_tok),
+            Some(("Authorization", "User tok123".into()))
+        );
+        assert_eq!(
+            account::header(Site::Ex, &ex_tok),
+            Some(("Cookie", "ipb_member_id=1; ipb_pass_hash=x".into()))
+        );
+        assert_eq!(account::header(Site::Eh, &nh_tok), None);
+        assert_eq!(account::header(Site::Eh, &ex_tok), None);
     }
 }

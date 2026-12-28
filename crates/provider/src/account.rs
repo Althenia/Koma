@@ -5,7 +5,7 @@ static TEMP: Mutex<Vec<(Site, Value)>> = Mutex::new(Vec::new());
 static ROTATION: Mutex<()> = Mutex::new(());
 #[cfg(windows)]
 fn store(site: Site) -> Result<keyring::Entry> {
-    Ok(keyring::Entry::new("Folio", site.host())?)
+    Ok(keyring::Entry::new("Koma", site.host())?)
 }
 #[cfg(windows)]
 pub fn session(site: Site) -> Result<Value> {

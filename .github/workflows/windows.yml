@@ -15,6 +15,6 @@ jobs:
         run: ./scripts/windows.ps1
       - uses: actions/upload-artifact@v4
         with:
-          name: Folio-windows-x64
-          path: target/Folio-x64.zip
+          name: Koma-windows-x64
+          path: target/Koma-x64.zip
           if-no-files-found: error

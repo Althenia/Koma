@@ -9,7 +9,7 @@ function Invoke-Cargo {
 Invoke-Cargo fmt --all -- --check
 Invoke-Cargo clippy --workspace --all-targets --target $target --locked -- -D warnings
 Invoke-Cargo test --workspace --target $target --locked
-Invoke-Cargo build --release --target $target --locked -p folio-desktop
+Invoke-Cargo build --release --target $target --locked -p koma-desktop
 $dir = Join-Path (Get-Location) "target/$target/release"
 $login = Join-Path $dir 'login'
 New-Item $login -ItemType Directory -Force | Out-Null
@@ -22,4 +22,4 @@ Copy-Item target/sdk/lib/net462/Microsoft.Web.WebView2.Core.dll,target/sdk/lib/n
 $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 & $compiler /nologo /target:winexe /platform:x64 "/out:$login/SignIn.exe" "/lib:$login" /reference:System.Web.Extensions.dll,System.Windows.Forms.dll,System.Drawing.dll,Microsoft.Web.WebView2.Core.dll,Microsoft.Web.WebView2.WinForms.dll apps/desktop/SignIn.cs
 if ($LASTEXITCODE -ne 0) { throw 'Sign-in helper compilation failed' }
-Compress-Archive -Path "$dir/folio-desktop.exe",$login,docs/GPUI-LICENSE -DestinationPath target/Folio-x64.zip -Force
+Compress-Archive -Path "$dir/koma-desktop.exe",$login,docs/GPUI-LICENSE -DestinationPath target/Koma-x64.zip -Force
