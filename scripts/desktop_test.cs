@@ -141,7 +141,10 @@ sealed class DesktopTest : IDisposable {
         CheckWindow();
         var root = AutomationElement.FromHandle(window);
         Require(root.Current.ProcessId == child.Id, "UI Automation process mismatch.");
-        return root.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.HasKeyboardFocusProperty, true));
+        // Windows can report the caption's system menu as focused next to Koma's own control.
+        return root.FindFirst(TreeScope.Descendants, new AndCondition(
+            new PropertyCondition(AutomationElement.HasKeyboardFocusProperty, true),
+            new NotCondition(new PropertyCondition(AutomationElement.AutomationIdProperty, "SystemMenuBar"))));
     }
 
     void EnterOnButton(string id, string label) {
@@ -213,6 +216,12 @@ sealed class DesktopTest : IDisposable {
             PostMessage(window, 0x202, IntPtr.Zero, point), "Cannot click " + id);
     }
 
+    void Wheel(int notches) {
+        var client = Client();
+        var point = (IntPtr)(((client.Top + client.Height / 2) << 16) | (client.Left + client.Width / 2));
+        Require(PostMessage(window, 0x20a, (IntPtr)(notches * 120 << 16), point), "Cannot scroll.");
+    }
+
     void Exercise(string book) {
         Card(book, "Far Shore");
         IntPtr small, large;
@@ -274,7 +283,17 @@ sealed class DesktopTest : IDisposable {
                     word.Left >= 0 && word.Right <= client.Width && !word.IntersectsWith(input);
             }, "Kind filters must sit under the site query line at " + size.Width);
             Snapshot("kind-options-" + size.Width, 8);
-            if (narrow) Invoke("narrow-done", "");
+            if (narrow) {
+                Resize(size.Width, 720);
+                for (int press = 0; press < 6; ++press) {
+                    if (press > 0) Invoke("narrow-filters", "");
+                    Invoke("narrow-done", "");
+                    Until(() => Find("narrow-done") == null, "The filters stayed open.");
+                    // Each pressed button left the page, and the keyboard must still work.
+                    Key(0x09);
+                    Until(() => FocusedButtonOrField() != null, "No key works after the filters closed.");
+                }
+            }
         }
         var query = ClientBounds(Field(), Client());
         Require(Find("kind-1") == null, "A closed menu must not expose its kinds.");
@@ -295,6 +314,8 @@ sealed class DesktopTest : IDisposable {
         Control("more-kinds", "1 chosen");
         Key('F', true);
         Until(() => Find("kind-512") == null, "Ctrl+F left the kind menu open.");
+        // The suggestions of the focused field cover the filters.
+        Key(0x1b);
         Invoke("more-kinds", "1 chosen");
         Invoke("kind-1", "Misc");
         Key(0x1b);
@@ -349,21 +370,32 @@ sealed class DesktopTest : IDisposable {
         Control("detail-copy", "Copy to Downloads");
         Snapshot("details", 2, Sky[0]);
         foreach (var size in new[] { new Size(640, 360), largest }) {
+            // Opened at this size, and scrolled to when the window is shorter than the opened book.
+            Key(0x1b);
+            Until(() => Find("detail-read") == null, "The opened book did not close.");
             Resize(size.Width, size.Height);
+            Key(0x24);
+            Key(0x0d);
             Until(delegate {
                 var previous = Find("strip-previous");
                 var next = Find("strip-next");
                 if (previous == null || next == null) return false;
                 var client = Client();
                 var bounds = new Rectangle(0, 0, client.Width, client.Height);
+                if (ClientBounds(next, client).Bottom > client.Height) {
+                    Wheel(-1);
+                    Thread.Sleep(150);
+                    return false;
+                }
                 return bounds.Contains(ClientBounds(previous, client)) && bounds.Contains(ClientBounds(next, client));
             }, "The covers strip under the opened book is clipped at " + size.Width);
         }
         Snapshot("covers-strip", 2, Sky[0]);
         Reachable("opened book");
         Invoke("strip-previous", "Previous book");
-        Until(() => Find("detail-read") != null && Named("Quiet Bay", ControlType.Button) != null, "Previous book did not turn.");
+        Control("detail-title", "Grey Point");
         Invoke("strip-next", "Next book");
+        Control("detail-title", "Far Shore");
         Control("detail-read", "Read");
         Key(0x1b);
         Card(book, "Far Shore");
@@ -391,6 +423,7 @@ sealed class DesktopTest : IDisposable {
 
     void Reconnect(string pages) {
         ShelfTitle("Coast");
+        Key(0x24);
         Key(0x0d);
         Control("detail-cover-retry", "Try again");
         Key(0x0d);
@@ -410,6 +443,7 @@ sealed class DesktopTest : IDisposable {
 
     void Recovery(string pages) {
         ShelfTitle("Coast");
+        Key(0x24);
         Key(0x20);
         At(1);
         WaitForArt(Sky[0]);

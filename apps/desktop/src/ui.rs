@@ -685,6 +685,14 @@ impl Desk {
 
 impl Render for Desk {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // GPUI misses a focused button that leaves right after another one did, and then no key
+        // arrives. Look again once this frame is drawn.
+        let drawn = w.focused(cx);
+        cx.defer_in(w, move |s, w, c| {
+            if w.focused(c) == drawn && !s.focus.contains_focused(w, c) {
+                s.focus.focus(w, c);
+            }
+        });
         self.settle_bar(w, cx);
         self.frame_style(w);
         let size = w.viewport_size();
