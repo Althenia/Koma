@@ -9,8 +9,8 @@ from app import KEYS, SIZES, DeadRoute, Releases, Sites, World, bundle, end, pic
 
 ALL = []
 DEBUG = None
-VERSION = "0.4.0-alpha.1"
-NEWER = "0.4.0-alpha.2"
+VERSION = "0.4.0-alpha.2"
+NEWER = "0.4.0-alpha.3"
 TITLE = 32
 BAR = 68
 NARROW = 1000
@@ -415,11 +415,13 @@ def refreshing_home_loads_failed_covers_again(work, binary, views):
             world.write()
             world.start()
             world.key("cmd+1")
-            world.until(lambda: "No cover" in world.texts(), "Home does not say that the cover failed", 15)
+            time.sleep(2)
+            assert not world.coloured(views / "home-failed.png"), "a damaged book has a cover"
             path.write_bytes(sound)
+            time.sleep(2)
+            assert not world.coloured(views / "home-failed.png"), "the cover came back without a refresh"
             refresh(world)
-            world.until(lambda: "No cover" not in world.texts(), "refreshing Home leaves the cover failed", 15)
-            world.capture(views / "home-refreshed.png")
+            world.until(lambda: world.coloured(views / "home-refreshed.png"), "refreshing Home leaves the cover failed", 15)
 
 
 @flow
@@ -429,15 +431,22 @@ def the_top_bar_hides_and_comes_back_as_chosen(work, binary, views):
         world.call(op="scroll", x=left + width / 2, y=top + height * 0.8, dy=dy)
         world.settle()
 
+    def buttons(world):
+        return world.call(op="buttons")["frame"][0] >= world.window[0]
+
     def shown(world):
-        node = world.find("wall-view")[0]
-        return inside(world, node)[1] > BAR
+        moved = top - inside(world, world.find("wall-view")[0])[1]
+        assert abs(moved) < 2 or abs(moved - BAR) < 2, f"the list moved by {moved} px"
+        there = moved < 2
+        assert buttons(world) == there, "the window buttons did not go with the bar"
+        return there
 
     for mode, hides, shows in (("HideDown", -240, 120), ("HideUp", 120, -240), ("Off", -240, 120), ("Always", -240, 120)):
         with opened(work, binary, shelf_options={"bar": mode}) as (world, _):
             world.resize(1000, 600)
             world.key("cmd+4")
-            assert shown(world), f"{mode}: the bar is not there at first"
+            top = inside(world, world.find("wall-view")[0])[1]
+            assert buttons(world), f"{mode}: the window buttons are not there at first"
             if mode == "HideUp":
                 wheel(world, shows)
                 assert shown(world), f"{mode}: scrolling down hid the bar"
@@ -452,6 +461,11 @@ def the_top_bar_hides_and_comes_back_as_chosen(work, binary, views):
             wheel(world, hides)
             world.tab_to("nav-*")
             assert shown(world), f"{mode}: focus in the bar did not bring it back"
+            world.key("cmd+1")
+            wheel(world, shows)
+            assert buttons(world), f"{mode}: the bar is not there on Home"
+            wheel(world, hides)
+            assert not buttons(world), f"{mode}: the bar did not follow the choice on Home"
 
 
 @flow

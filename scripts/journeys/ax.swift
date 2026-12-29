@@ -130,6 +130,10 @@ func run(_ command: [String: Any]) -> [String: Any] {
         AXUIElementSetAttributeValue(root, "AXPosition" as CFString, AXValueCreate(.cgPoint, &origin)!)
         AXUIElementSetAttributeValue(root, "AXSize" as CFString, AXValueCreate(.cgSize, &size)!)
         return ["window": frame(root)]
+    case "buttons":
+        // The window's own close, minimize and zoom buttons move together.
+        guard let root = window(), let close = value(root, "AXCloseButton") else { return ["ok": false] }
+        return ["frame": frame(close as! AXUIElement)]
     case "measure":
         // The width a label needs in the app's own font, at 14 points.
         let data = NSData(contentsOfFile: command["font"] as! String)!

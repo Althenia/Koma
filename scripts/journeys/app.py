@@ -586,3 +586,14 @@ class World:
         path.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run(["screencapture", "-x", "-o", "-l", str(ids[0]), str(path)], check=True)
         assert path.stat().st_size > 1000, f"{path.name} is empty"
+
+    def coloured(self, path):
+        """Whether the middle of the window shows a picture. Koma's own surfaces there are grey."""
+        self.capture(path)
+        middle = self.root / "middle.bmp"
+        subprocess.run(["sips", "-c", "80", "80", "-s", "format", "bmp", str(path), "--out", str(middle)],
+                       check=True, capture_output=True)
+        data = middle.read_bytes()
+        start, step = struct.unpack_from("<I", data, 10)[0], struct.unpack_from("<H", data, 28)[0] // 8
+        spread = [max(data[i:i + 3]) - min(data[i:i + 3]) for i in range(start, len(data) - step + 1, step)]
+        return sum(spread) / len(spread) > 25

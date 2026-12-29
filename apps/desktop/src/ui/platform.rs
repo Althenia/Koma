@@ -195,6 +195,18 @@ impl Desk {
             hidden: self.lib.privacy || self.lock.enabled(),
             reader: self.active.is_some() && self.page > 0,
         };
+        // The bar comes and goes while the rest of the frame stays the same.
+        #[cfg(target_os = "macos")]
+        let away = frame.reader || self.bar_away;
+        #[cfg(target_os = "macos")]
+        if self.chrome.is_none() || self.lights_away != away {
+            self.lights_away = away;
+            w.set_traffic_light_position(if away {
+                point(px(-100.), LIGHTS.y)
+            } else {
+                LIGHTS
+            });
+        }
         if self.chrome == Some(frame) {
             return;
         }
@@ -235,17 +247,6 @@ impl Desk {
                     );
                 }
             }
-        }
-        #[cfg(target_os = "macos")]
-        let away = frame.reader || self.bar_away;
-        #[cfg(target_os = "macos")]
-        if self.chrome.is_none() || self.lights_away != away {
-            self.lights_away = away;
-            w.set_traffic_light_position(if away {
-                point(px(-100.), LIGHTS.y)
-            } else {
-                LIGHTS
-            });
         }
         self.chrome = Some(frame);
     }

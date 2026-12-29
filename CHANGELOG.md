@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.4.0-alpha.2](docs/releases/v0.4.0-alpha.2.md) (pre-release)
+
+- macOS: The window buttons hide together with the top bar.
+
 ## [0.4.0-alpha.1](docs/releases/v0.4.0-alpha.1.md) (pre-release)
 
 - New layout with a top bar and books that open in place.
