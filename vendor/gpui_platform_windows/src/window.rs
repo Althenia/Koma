@@ -1166,7 +1166,15 @@ impl accesskit::ActivationHandler for A11yActivationHandler {
 struct A11yActionHandler(Box<dyn Fn(accesskit::ActionRequest) + Send + 'static>);
 
 impl accesskit::ActionHandler for A11yActionHandler {
-    fn do_action(&mut self, request: accesskit::ActionRequest) {
+    fn do_action(&mut self, mut request: accesskit::ActionRequest) {
+        // UI Automation opens and closes a menu button with its own actions, which GPUI drops.
+        // The adapter only sends the one that changes the state, so both are a press.
+        if matches!(
+            request.action,
+            accesskit::Action::Expand | accesskit::Action::Collapse
+        ) {
+            request.action = accesskit::Action::Click;
+        }
         (self.0)(request);
     }
 }

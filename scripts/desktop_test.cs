@@ -322,15 +322,16 @@ sealed class DesktopTest : IDisposable {
         Card(book, "Far Shore");
         FilterLibrary(book);
         Key('K', true);
-        Control("command-Home", "Home");
+        Control("command-Go to Home", "Go to Home");
         Snapshot("palette");
         Key(0x1b);
-        Until(() => Find("command-Home") == null, "Escape did not dismiss the palette.");
+        Until(() => Find("command-Go to Home") == null, "Escape did not dismiss the palette.");
         Key('K', true);
-        Control("command-Home", "Home");
+        Control("command-Go to Home", "Go to Home");
+        // The list starts on Go to ExHentai, with Go to nhentai below it.
         Key(0x28);
         Key(0x0d);
-        Control("site-sign-in", "");
+        Control("site-retry", "");
         KindFilters();
         Key('4', true);
         Card(book, "Far Shore");
@@ -955,7 +956,10 @@ sealed class DesktopTest : IDisposable {
                         if (item == null) return false;
                         var area = ClientBounds(item, client);
                         if (area.IsEmpty || !bounds.Contains(area) || area.Height < 24 || area.Bottom > 68 * scale) return false;
-                        if (place == tab && Ink(image, area, night ? 0xf2f2fa : 0x191927) < 18 * scale * scale) return false;
+                        if (place != tab) continue;
+                        // Settings stands apart from the places and is marked in the accent color.
+                        int mark = place == 7 ? (night ? 0x73e3bd : 0x06614a) : night ? 0xf2f2fa : 0x191927;
+                        if (Ink(image, area, mark) < 18 * scale * scale) return false;
                     }
                 } else if (name == "palette" && Count(image, bounds, dark ? 0x181922 : 0xffffff) < 500) return false;
                 if (name == "loading" || name == "error") {
