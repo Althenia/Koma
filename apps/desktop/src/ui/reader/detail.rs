@@ -7,6 +7,10 @@ const MENU: &str = "book-menu";
 const TAG_MENU: &str = "tag-menu";
 
 impl Desk {
+    pub(in crate::ui) fn reset_book_scroll(&mut self) {
+        self.reader.detail_scroll = ScrollHandle::new();
+    }
+
     pub(in crate::ui) fn reset_detail(&mut self) {
         self.stop_book_reads();
         self.reader.detail.clear();
@@ -26,7 +30,9 @@ impl Desk {
     }
     pub(in crate::ui) fn detail_back(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
         let state = &mut self.community.pane;
-        if state.all_comments {
+        if state.tab == BookTab::Download && self.sources.leave_review() {
+            self.reader.detail_scroll = ScrollHandle::new();
+        } else if state.all_comments {
             state.all_comments = false;
         } else if self.reader.confirm.is_some() {
             self.reader.confirm = None;
@@ -80,13 +86,13 @@ impl Desk {
         self.open_reader(g, page, w, cx);
     }
     pub(in crate::ui) fn band_narrow(&self) -> bool {
-        self.available < koma_desktop::frame::NARROW
+        self.available < koma_desktop::frame::SNUG
     }
     pub(in crate::ui) fn band_height(&self) -> f32 {
         book::height(
-            self.band_narrow(),
+            self.book_view(),
+            self.strip_height(),
             self.community.pane.all_comments,
-            self.viewport.1,
         )
     }
     fn follow_version(&mut self, target: String, w: &mut Window, cx: &mut Context<Self>) {
@@ -833,7 +839,8 @@ impl Desk {
             .progress
             .get(&g.url)
             .map(|p| (*p).clamp(1, g.pages.max(1)));
-        let mut read = row().gap(px(20.)).mt(px(if narrow { 16. } else { 22. }));
+        let mut read = row().gap(px(16.)).flex_shrink_0();
+        let mut more = row().gap_x(px(if narrow { 14. } else { 20. }));
         if g.pages > 0 {
             let label = progress.map_or_else(
                 || self.tr("Read").to_owned(),
@@ -850,7 +857,7 @@ impl Desk {
             ));
             if progress.is_some() {
                 let book = g.clone();
-                read = read.child(self.button(
+                more = more.child(self.button(
                     cx,
                     "detail-start-over",
                     ButtonKind::Quiet,
@@ -861,13 +868,9 @@ impl Desk {
         } else {
             read = read.child(meta("Page count unavailable", t));
         }
-        let mut more = row()
-            .flex_wrap()
-            .gap_x(px(if narrow { 18. } else { 22. }))
-            .mt(px(if narrow { 8. } else { 14. }));
         if g.pages > 0 {
             let book = g.clone();
-            more = more.child(if g.site == Site::Local {
+            read = read.child(if g.site == Site::Local {
                 self.action(
                     cx,
                     "detail-copy",
@@ -889,7 +892,11 @@ impl Desk {
                 self.action(
                     cx,
                     "detail-download",
-                    ButtonKind::Quiet,
+                    if self.community.pane.tab == BookTab::Download {
+                        ButtonKind::Selected
+                    } else {
+                        ButtonKind::Secondary
+                    },
                     Icon::Download,
                     "Download",
                     |s, w, c| s.open_tab(BookTab::Download, w, c),
@@ -927,11 +934,22 @@ impl Desk {
                     s.book_menu(book.clone(), place, w, c);
                 }),
             );
-        column().child(read).child(more)
+        if self.available < koma_desktop::frame::TIGHT && self.band_height() < 380. {
+            row()
+                .gap(px(20.))
+                .child(read)
+                .child(more.min_w_0().id("more-actions").overflow_x_scroll())
+        } else {
+            column().gap(px(6.)).child(read).child(more.flex_wrap())
+        }
     }
     fn book_links(&self, g: &Gallery, cx: &Context<Self>) -> Div {
         let t = self.theme();
-        let mut line = row().gap(px(22.)).text_color(rgb(t.second));
+        let mut line = row()
+            .flex_wrap()
+            .gap_x(px(16.))
+            .gap_y(px(4.))
+            .text_color(rgb(t.second));
         for tab in links(g.site).iter().copied() {
             let label = link_label(tab, g.site, self.comment_count(&g.url), |key| self.tr(key));
             let on = self.community.pane.tab == tab;
@@ -952,21 +970,28 @@ impl Desk {
         }
         line
     }
-    fn book_summary(&self, g: &Gallery, cx: &Context<Self>) -> Div {
-        let t = self.theme();
-        let narrow = self.band_narrow();
-        let data = self.community.pane.data.as_ref();
+    fn book_heading(&self, g: &Gallery, cx: &Context<Self>) -> Div {
         let title_text = self.book_title(g);
         let book = g.clone();
-        let size = if narrow { 28. } else { 32. };
-        let mut left = column().child(
+        let short = self.band_height() < 380.;
+        let size = if short {
+            21.
+        } else if self.band_narrow() {
+            28.
+        } else {
+            32.
+        };
+        column().child(
             heading(title_text.clone(), size)
                 .id("detail-title")
                 .accessibility_id("detail-title")
                 .role(Role::Heading)
                 .aria_label(title_text.clone())
                 .line_height(px(size + 6.))
-                .line_clamp(2)
+                .when(short, |d| d.truncate())
+                .when(!short && self.available < koma_desktop::frame::TIGHT, |d| {
+                    d.line_clamp(2)
+                })
                 .on_mouse_down(
                     MouseButton::Right,
                     cx.listener(move |s, e: &MouseDownEvent, w, c| {
@@ -974,10 +999,17 @@ impl Desk {
                         c.stop_propagation();
                     }),
                 ),
-        );
+        )
+    }
+
+    fn book_summary(&self, g: &Gallery, cx: &Context<Self>) -> Div {
+        let t = self.theme();
+        let narrow = self.band_narrow();
+        let data = self.community.pane.data.as_ref();
+        let mut left = column();
         if let Some(d) = data
             && !d.pretty.is_empty()
-            && d.pretty != title_text
+            && d.pretty != self.book_title(g)
         {
             left = left.child(meta(d.pretty.clone(), t).truncate());
         }
@@ -1050,11 +1082,7 @@ impl Desk {
         if narrow {
             left = left.children(self.reveal_button(g, cx));
         }
-        left.child(if self.reader.confirm.is_some() {
-            self.confirm_removal(cx)
-        } else {
-            self.book_actions(g, cx)
-        })
+        left
     }
     fn tag_word(&self, g: &Gallery, tag: Tag, cx: &Context<Self>) -> AnyElement {
         let t = self.theme();
@@ -1286,16 +1314,36 @@ impl Desk {
             return column().child(meta("No pages to preview.", t));
         }
         let narrow = self.band_narrow();
-        let columns = if narrow { 8 } else { self.preview_columns() };
+        let columns = if narrow {
+            (((width - 80.) / 75.) as usize).clamp(2, self.preview_columns())
+        } else {
+            self.preview_columns()
+        };
         let per = if narrow { columns } else { columns * 2 };
         let (start, end) = page_span(self.reader.preview, per, g.pages);
         let gaps = 8. * (columns - 1) as f32;
         let room = if narrow { width - 80. } else { width };
-        let tile = ((room - gaps) / columns as f32 - 4.).max(40.);
-        let mut tiles = div().flex().flex_wrap().items_start().gap(px(8.));
-        for p in start..=end {
-            tiles = tiles.child(self.thumbnail(g, p, tile, cx));
-        }
+        let max_tile = if self.band_height() < 380. {
+            54.
+        } else if narrow {
+            104.
+        } else {
+            ((self.band_height() - 156.) / 3.).max(68.)
+        };
+        let tile = ((room - gaps) / columns as f32 - 4.)
+            .floor()
+            .clamp(36., max_tile);
+        // Use explicit rows so fractional column widths cannot wrap the last
+        // thumbnail to a third row on a scaled display.
+        let tiles = column()
+            .gap(px(8.))
+            .children((start..=end).step_by(columns).map(|first| {
+                row().gap(px(8.)).children(
+                    (first..=end)
+                        .take(columns)
+                        .map(|p| self.thumbnail(g, p, tile, cx)),
+                )
+            }));
         let previous = self.turn_previews(cx, false, start > 1, start.saturating_sub(1));
         let next = self.turn_previews(cx, true, end < g.pages, end + 1);
         if narrow {
@@ -1318,10 +1366,10 @@ impl Desk {
                 .flex_1(),
             )
             .children(self.reveal_button(g, cx));
-        if g.pages > per {
-            let mut stops = page_stops(start, g.pages);
-            stops.dedup();
-            for n in stops {
+        if g.pages > per && width > 450. {
+            let groups = g.pages.div_ceil(per);
+            for group in page_stops(start.div_ceil(per), groups) {
+                let n = (group - 1) * per + 1;
                 header = header.child(self.button(
                     cx,
                     format!("preview-stop-{n}"),
@@ -1330,7 +1378,7 @@ impl Desk {
                     } else {
                         ButtonKind::Quiet
                     },
-                    n.to_string(),
+                    group.to_string(),
                     move |s, _, _| s.reader.preview = n,
                 ));
             }
@@ -1471,8 +1519,9 @@ impl Desk {
     ) -> Div {
         let t = self.theme();
         row()
-            .h(px(if self.band_narrow() { 52. } else { 56. }))
-            .gap(px(14.))
+            .min_h(px(if self.band_height() < 380. { 44. } else { 56. }))
+            .flex_shrink_0()
+            .gap(px(if self.band_narrow() { 8. } else { 14. }))
             .border_b_1()
             .border_color(rgb(t.rule))
             .child(check_box(on, t))
@@ -1482,20 +1531,40 @@ impl Desk {
                     .child(title(label).truncate())
                     .child(meta(detail, t).truncate()),
             )
-            .when(!self.band_narrow(), |d| {
-                d.child(meta(price, t).w(px(120.)).flex_none())
+            .when(!self.band_narrow() && !price.is_empty(), |d| {
+                d.child(meta(price, t).w(px(96.)).flex_none())
             })
-            .child(row().w(px(130.)).flex_none().justify_end().child(end))
+            .child(row().min_w(px(72.)).flex_none().justify_end().child(end))
     }
     fn download_tab(&self, g: &Gallery, cx: &Context<Self>) -> Div {
-        let mut panel = column().gap(px(4.)).child(
-            row()
-                .mb(px(6.))
-                .child(heading("How do you want this book?", 18.).flex_1())
-                .children(self.archive_balance(&g.url)),
-        );
+        if let Some(review) = self.source_review(g, cx) {
+            return review;
+        }
+        let short = self.band_height() < 380.;
+        let mut panel = column()
+            .gap(px(if short { 0. } else { 4. }))
+            .when(!short, |d| {
+                d.child(
+                    row()
+                        .mb(px(6.))
+                        .flex_wrap()
+                        .child(heading("How do you want this book?", 18.).flex_1())
+                        .children(self.archive_balance(&g.url)),
+                )
+            });
+        let choices = |panel: Div| {
+            column().h_full().min_h_0().child(
+                div()
+                    .id("download-choices")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.reader.detail_scroll)
+                    .child(panel),
+            )
+        };
         if g.site == Site::Local {
-            return panel.child(self.source_actions(g, cx));
+            return choices(panel.child(self.source_actions(g, cx)));
         }
         panel = panel.child(self.job_actions(&g.url, cx));
         if self
@@ -1504,13 +1573,14 @@ impl Desk {
             .as_ref()
             .is_some_and(|asked| asked.url == g.url)
         {
-            return panel;
+            return choices(panel);
         }
-        let original = self
-            .community
-            .pane
-            .original
-            .unwrap_or(self.lib.transfer_options.original);
+        let original = g.site == Site::Nh
+            || self
+                .community
+                .pane
+                .original
+                .unwrap_or(self.lib.transfer_options.original);
         let queued = self
             .lib
             .transfers
@@ -1522,7 +1592,11 @@ impl Desk {
                 (
                     true,
                     "Page by page, original images",
-                    "Read it while it downloads",
+                    if quality && self.band_narrow() {
+                        "Quota applies"
+                    } else {
+                        "Read it while it downloads"
+                    },
                 ),
                 (
                     false,
@@ -1545,10 +1619,16 @@ impl Desk {
                     if on { "Chosen" } else { "Choose" },
                     move |s, _, _| s.community.pane.original = Some(value),
                 );
-                panel = panel.child(self.way(label, detail, "Free", on, choose));
+                let price = if value && quality {
+                    "Quota applies"
+                } else {
+                    "Free"
+                };
+                panel = panel.child(self.way(label, detail, price, on, choose));
             }
         }
         panel = panel.child(self.source_actions(g, cx));
+        let panel = choices(panel);
         if queued {
             return panel;
         }
@@ -1559,17 +1639,21 @@ impl Desk {
             .clone()
             .unwrap_or_else(|| self.lib.transfer_options.preferred_group().to_owned());
         let open = self.layer_open("book-group");
-        let mut picker = div().relative().child(self.dropdown(
-            cx,
-            "book-group",
-            if group.is_empty() {
-                self.tr("No group").to_owned()
-            } else {
-                group.clone()
-            },
-            open,
-            |s, w, c| s.toggle_layer("book-group", w, c),
-        ));
+        let mut picker = div()
+            .relative()
+            .min_w_0()
+            .max_w(px(210.))
+            .child(self.dropdown(
+                cx,
+                "book-group",
+                if group.is_empty() {
+                    self.tr("No group").to_owned()
+                } else {
+                    group.clone()
+                },
+                open,
+                |s, w, c| s.toggle_layer("book-group", w, c),
+            ));
         if open {
             let items = std::iter::once(String::new())
                 .chain(self.lib.transfer_options.groups.iter().cloned())
@@ -1596,8 +1680,11 @@ impl Desk {
         let book = g.clone();
         panel.child(
             row()
-                .gap(px(26.))
-                .mt(px(14.))
+                .flex_shrink_0()
+                .gap(px(16.))
+                .pt(px(if short { 5. } else { 12. }))
+                .border_t_1()
+                .border_color(rgb(self.theme().rule))
                 .child(self.action(
                     cx,
                     "download-start",
@@ -1606,29 +1693,63 @@ impl Desk {
                     "Download",
                     move |s, _, _| s.download_as(book.clone(), original, group.clone()),
                 ))
-                .child(meta("into the group", self.theme()))
+                .when(!self.band_narrow(), |d| {
+                    d.child(meta("into the group", self.theme()))
+                })
                 .child(picker),
         )
     }
     fn book_body(&self, g: &Gallery, width: f32, cx: &Context<Self>) -> AnyElement {
+        let slim = self.available < koma_desktop::frame::TIGHT;
+        let scroller = || {
+            div()
+                .id("book-body")
+                .h_full()
+                .min_h_0()
+                .min_w_0()
+                .track_scroll(&self.reader.detail_scroll)
+                .overflow_y_scroll()
+        };
         match self.community.pane.tab {
             BookTab::Comments => self.comments_tab(g, cx).into_any_element(),
-            BookTab::Versions => self.versions_tab(g, width, cx).into_any_element(),
-            BookTab::Rate => self.rate_tab(g, cx).into_any_element(),
-            BookTab::Download => self.download_tab(g, cx).into_any_element(),
-            BookTab::Pages if self.band_narrow() => self.tag_rows(g, cx).into_any_element(),
-            BookTab::Pages => row()
-                .items_start()
-                .gap(px(36.))
-                .child(self.tag_rows(g, cx).w(px(372.)).flex_none())
-                .child(
-                    self.page_previews(g, width - 408., cx)
-                        .w(px((width - 408.).max(200.)))
-                        .flex_none(),
-                )
+            BookTab::Versions => scroller()
+                .child(self.versions_tab(g, width, cx))
                 .into_any_element(),
+            BookTab::Rate => scroller().child(self.rate_tab(g, cx)).into_any_element(),
+            BookTab::Download => self.download_tab(g, cx).into_any_element(),
+            BookTab::Pages if self.band_narrow() => scroller()
+                .when(slim, |d| d.child(self.book_summary(g, cx).mb(px(12.))))
+                .child(self.page_previews(g, width, cx).mb(px(16.)))
+                .child(self.tag_rows(g, cx))
+                .into_any_element(),
+            BookTab::Pages => {
+                let tags = (width * 0.40).clamp(286., 760.);
+                let gap = 32.;
+                row()
+                    .items_start()
+                    .h_full()
+                    .min_h_0()
+                    .gap(px(gap))
+                    .child(
+                        scroller()
+                            .w(px(tags))
+                            .flex_none()
+                            .child(self.tag_rows(g, cx)),
+                    )
+                    .child(
+                        div()
+                            .id("book-previews")
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .overflow_y_scroll()
+                            .child(self.page_previews(g, width - tags - gap, cx)),
+                    )
+                    .into_any_element()
+            }
         }
     }
+
     pub(in crate::ui) fn book_band(
         &mut self,
         _w: &mut Window,
@@ -1639,97 +1760,93 @@ impl Desk {
         };
         let t = self.theme();
         let narrow = self.band_narrow();
-        let tab = self.community.pane.tab;
+        let short = self.band_height() < 380.;
         let slim = self.available < koma_desktop::frame::TIGHT;
-        let left_width = if narrow { 352. } else { 372. };
-        let gap = if narrow { 32. } else { 36. };
-        let pad = if narrow { 24. } else { 32. };
+        let gap = if narrow { 24. } else { 32. };
+        let pad = if slim { 16. } else { gap };
         let inner = self.available - 2. * pad;
+        let left_width = if narrow {
+            (inner * 0.41).clamp(282., 352.)
+        } else {
+            (inner * 0.27).clamp(320., 520.)
+        };
         let width = if slim {
             inner
         } else {
             inner - left_width - gap
         };
-        let links = self.book_links(&g, cx);
-        let summary = self.book_summary(&g, cx);
-        let mut body = div()
-            .id("book-body")
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .min_h_0()
-            .pb(px(16.));
-        if tab != BookTab::Comments {
-            body = body
-                .track_scroll(&self.reader.detail_scroll)
-                .overflow_y_scroll();
+        let heading = self.book_heading(&g, cx).flex_shrink_0();
+        let links = self.book_links(&g, cx).flex_shrink_0();
+        let actions = if self.reader.confirm.is_some() {
+            self.confirm_removal(cx)
+        } else {
+            self.book_actions(&g, cx)
         }
-        let body = body.child(self.book_body(&g, width, cx));
-        let band = div()
-            .id("book-band")
+        .flex_shrink_0();
+        let body = div()
+            .min_h_0()
+            .min_w_0()
+            .flex_1()
+            .child(self.book_body(&g, width, cx));
+        let band = column()
             .w_full()
             .h_full()
-            .min_h(px(self.band_height()))
-            .flex_shrink_0()
-            .flex()
-            .flex_col()
+            .min_h_0()
             .overflow_hidden()
             .px(px(pad))
+            .pt(px(if short { 8. } else { 22. }))
+            .pb(px(if short { 6. } else { 14. }))
             .bg(rgb(t.raised));
         if slim {
+            if short && self.community.pane.tab == BookTab::Download {
+                return band
+                    .gap(px(6.))
+                    .child(
+                        row()
+                            .flex_none()
+                            .min_h(px(27.))
+                            .child(heading.flex_1().min_w_0())
+                            .child(links),
+                    )
+                    .child(body)
+                    .into_any_element();
+            }
             return band
-                .pt(px(12.))
-                .child(links.h(px(28.)).flex_shrink_0())
-                .child(
-                    div()
-                        .id("book-slim")
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .child(summary)
-                        .child(body.h(px(360.)).flex_none().mt(px(16.))),
-                )
+                .gap(px(if short { 5. } else { 10. }))
+                .child(heading)
+                .when(self.community.pane.tab != BookTab::Download, |d| {
+                    d.child(actions)
+                })
+                .child(links.min_h(px(26.)))
+                .child(body)
                 .into_any_element();
         }
-        if !narrow {
-            let left = column().w(px(left_width)).flex_none().child(summary).child(
+        // Only the metadata, tags and previews scroll. They cannot push the
+        // book's controls or the current download decision off the bottom.
+        let left = column()
+            .w(px(left_width))
+            .h_full()
+            .flex_none()
+            .gap(px(if short { 8. } else { 18. }))
+            .child(
+                div()
+                    .id("book-facts")
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(heading)
+                    .child(self.book_summary(&g, cx)),
+            )
+            .child(actions)
+            .child(
                 links
-                    .mt(px(22.))
-                    .pt(px(16.))
+                    .pt(px(if short { 6. } else { 14. }))
                     .border_t_1()
                     .border_color(rgb(t.rule)),
             );
-            return band
-                .pt(px(28.))
-                .child(
-                    div()
-                        .flex()
-                        .flex_1()
-                        .min_h_0()
-                        .gap(px(gap))
-                        .child(left)
-                        .child(body),
-                )
-                .into_any_element();
-        }
-        let top = div()
-            .flex()
-            .flex_1()
-            .min_h_0()
+        band.flex_row()
             .gap(px(gap))
-            .child(summary.w(px(left_width)).flex_none())
-            .child(body);
-        let band = band.pt(px(12.)).child(links.h(px(28.))).child(top);
-        if tab == BookTab::Pages {
-            return band
-                .child(
-                    self.page_previews(&g, inner, cx)
-                        .flex_none()
-                        .mt(px(8.))
-                        .mb(px(6.)),
-                )
-                .into_any_element();
-        }
-        band.into_any_element()
+            .child(left)
+            .child(body.h_full())
+            .into_any_element()
     }
 }

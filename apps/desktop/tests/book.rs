@@ -125,9 +125,23 @@ fn page_previews_open_on_the_group_holding_the_current_page() {
 }
 
 #[test]
-fn the_band_keeps_the_designed_height() {
-    assert_eq!(height(false, false, 900.), 408.);
-    assert_eq!(height(true, false, 900.), 420.);
-    assert!(height(false, true, 900.) > 408.);
-    assert_eq!(height(false, true, 300.), 408.);
+fn the_book_grows_with_the_window_without_putting_actions_below_the_view() {
+    use koma_desktop::{
+        frame::BAR,
+        wall::{LEAD, strip_height},
+    };
+    for window in [360., 540., 720., 768., 900., 1080., 1440.] {
+        let viewport = window - BAR - 48.;
+        let strip = strip_height(window);
+        let book = height(viewport, strip, false);
+        assert!(book + LEAD <= viewport, "{window}");
+        assert_eq!(height(viewport, strip, true), viewport - LEAD);
+        assert_eq!(height(viewport, 0., false), viewport - LEAD);
+        if window >= 768. {
+            assert_eq!(book + strip + LEAD, viewport);
+            assert!(book > 420.);
+        } else if window <= 540. {
+            assert_eq!(book + LEAD, viewport);
+        }
+    }
 }

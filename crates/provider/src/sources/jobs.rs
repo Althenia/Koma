@@ -47,8 +47,10 @@ impl Listing {
         let extension = match &item.action {
             Action::Torrent(_, hash) => format!("{hash}.torrent"),
             Action::Issue(format) => format.to_string(),
-            Action::Unlock(true) | Action::Bot(_) => "original.zip".into(),
-            Action::Unlock(false) => "resampled.zip".into(),
+            Action::Unlock { original: true, .. } | Action::Bot(_) => "original.zip".into(),
+            Action::Unlock {
+                original: false, ..
+            } => "resampled.zip".into(),
             Action::Continue(_) => "session.zip".into(),
             Action::Invalidate | Action::Hath(_) => String::new(),
         };
@@ -152,8 +154,12 @@ impl ArchiveJob {
                     "Offer or session changed. Review current prices before authorizing."
                 );
                 let form = match action {
-                    Action::Unlock(true) => "dltype=org&dlcheck=Download+Original+Archive".into(),
-                    Action::Unlock(false) => "dltype=res&dlcheck=Download+Resample+Archive".into(),
+                    Action::Unlock { original: true, .. } => {
+                        "dltype=org&dlcheck=Download+Original+Archive".into()
+                    }
+                    Action::Unlock {
+                        original: false, ..
+                    } => "dltype=res&dlcheck=Download+Resample+Archive".into(),
                     Action::Hath(res) => format!("hathdl_xres={res}"),
                     Action::Invalidate => "invalidate_sessions=1".into(),
                     _ => bail!("Invalid archive choice"),
@@ -168,7 +174,7 @@ impl ArchiveJob {
                     "Insufficient funds for this archive."
                 );
                 let page = Html::parse_document(&raw);
-                if !matches!(action, Action::Unlock(_)) {
+                if !matches!(action, Action::Unlock { .. }) {
                     let result = field(page.root_element(), "#db > p");
                     let lower = result.to_ascii_lowercase();
                     let cancel = matches!(action, Action::Invalidate);
@@ -250,7 +256,7 @@ impl ArchiveJob {
             }
             if matches!(
                 self.listing.offers[self.index].action,
-                Action::Unlock(_) | Action::Bot(_)
+                Action::Unlock { .. } | Action::Bot(_)
             ) {
                 progress(Progress::Paid);
             }

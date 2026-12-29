@@ -69,6 +69,30 @@ fn exhentai_pages_lead_to_first_previous_next_last_and_a_date() -> Result<()> {
 }
 
 #[test]
+fn gallery_paging_keeps_relative_and_lower_links_without_accepting_other_hosts() -> Result<()> {
+    sign_in_to_exhentai();
+    for (links, next) in [
+        (
+            r#"<a id="unext" href="?f_cats=767&amp;next=9-7"></a>"#,
+            Some("next=9-7"),
+        ),
+        (r#"<a id="dnext" href="/?next=8"></a>"#, Some("next=8")),
+        (
+            r#"<a id="unext" href="https://foreign.invalid/?next=8"></a>"#,
+            None,
+        ),
+        (r#"<a id="dnext" href="?next=8%26extra%3D1"></a>"#, None),
+    ] {
+        respond(200, listing(&[9], links));
+        respond(200, posted(&[(9, 1_700_000_000)]));
+        let page = search_page(Site::Ex, &Query::default(), None)?;
+        assert_eq!(page.paging.next.as_deref(), next);
+        assert_eq!(sent().len(), 2);
+    }
+    Ok(())
+}
+
+#[test]
 fn a_page_without_links_leads_nowhere() -> Result<()> {
     sign_in_to_exhentai();
     respond(200, listing(&[60], r#"<span id="unext">Next</span>"#));

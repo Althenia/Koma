@@ -349,3 +349,76 @@ fn only_books_in_changed_folders_are_checked_again() {
     let (found, _) = check(&mut copies, &mut watch, &books, at(60));
     assert_eq!(found, [(books[1].url.clone(), true)]);
 }
+
+#[cfg(windows)]
+fn stamp(folder: &Path, time: SystemTime) {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_WRITE_ATTRIBUTES: u32 = 0x100;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    File::options()
+        .access_mode(FILE_WRITE_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(folder)
+        .unwrap()
+        .set_modified(time)
+        .unwrap();
+    assert_eq!(fs::metadata(folder).unwrap().modified().unwrap(), time);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_book_that_leaves_and_returns_is_noticed_when_the_folder_time_stays_the_same() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (first, second) = (tmp.path().join("first"), tmp.path().join("second"));
+    let time = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    let mut places = Vec::new();
+    for folder in [&first, &second] {
+        for name in ["Aster", "Birch"] {
+            let path = folder.join(name);
+            fs::create_dir_all(&path).unwrap();
+            places.push((path.to_str().unwrap().to_owned(), vec![path]));
+        }
+        stamp(folder, time);
+    }
+    let paths: Vec<PathBuf> = places.iter().map(|(_, paths)| paths[0].clone()).collect();
+    let urls: Vec<String> = places.iter().map(|(url, _)| url.clone()).collect();
+    let mut watch = Watch::default();
+    let mut look = |changed, seconds| {
+        let probed = RefCell::new(Vec::new());
+        let mut found = watch.check(changed, time + Duration::from_secs(seconds), |path| {
+            probed.borrow_mut().push(path.to_owned());
+            is_book(path)
+        });
+        found.sort();
+        let mut probed = probed.into_inner();
+        probed.sort();
+        (found, probed)
+    };
+
+    let (found, probed) = look(places, 10);
+    assert!(found.iter().all(|(_, here)| *here));
+    assert_eq!(probed, paths);
+    assert_eq!(look(vec![], 20), (vec![], vec![]), "unchanged");
+
+    let birch = &paths[1];
+    for (here, seconds) in [(false, 30), (true, 50)] {
+        if here {
+            fs::create_dir(birch).unwrap();
+        } else {
+            fs::remove_dir(birch).unwrap();
+        }
+        stamp(&first, time);
+        let (found, probed) = look(vec![], seconds);
+        assert_eq!(
+            found,
+            [(urls[0].clone(), true), (urls[1].clone(), here)],
+            "Birch present: {here}"
+        );
+        assert_eq!(probed, paths[..2], "Birch present: {here}");
+        assert_eq!(
+            look(vec![], seconds + 10),
+            (vec![], vec![]),
+            "Birch present: {here}, checked again"
+        );
+    }
+}

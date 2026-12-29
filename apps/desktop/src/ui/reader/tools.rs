@@ -54,9 +54,13 @@ enum SaveKind {
 }
 
 fn original(g: &Gallery, page: usize) -> Result<Arc<Image>, &'static str> {
-    let bytes = net::original_page(g, page).map_err(
-        |_| "Original unavailable. Check access, quota and connection. No substitute was saved.",
-    )?;
+    // Keep the provider's fixed quota, access and expiry messages. Never print
+    // an arbitrary transport error or a temporary URL from a failed export.
+    let bytes = net::original_page(g, page).map_err(|error| {
+        error.downcast_ref::<&'static str>().copied().unwrap_or(
+            "Original unavailable. Check access, quota and connection. No substitute was saved.",
+        )
+    })?;
     let format = match ::image::guess_format(&bytes) {
         Ok(::image::ImageFormat::Png) => ImageFormat::Png,
         Ok(::image::ImageFormat::Jpeg) => ImageFormat::Jpeg,

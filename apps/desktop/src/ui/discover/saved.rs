@@ -218,9 +218,9 @@ impl Desk {
             self.show_page_at(site, parked.scroll);
         } else {
             let search = Search {
+                filters: item.effective_filters(),
                 query: item.query,
                 feed: quick_feed(item.feed),
-                filters: item.filters,
             };
             self.run_search(site, search, w, cx);
         }
@@ -256,7 +256,7 @@ impl Desk {
         let search = Search {
             query: item.query.clone(),
             feed: quick_feed(item.feed),
-            filters: item.filters.clone(),
+            filters: item.effective_filters(),
         };
         let text = format!("{}, {}", site.name(), self.sentence(&search));
         let on = self.sites.opened.values().any(|open| *open == name);

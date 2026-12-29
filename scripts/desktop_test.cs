@@ -265,7 +265,7 @@ sealed class DesktopTest : IDisposable {
         }
     }
 
-    void KindFilters() {
+    void LanguageFilters() {
         Key('3', true);
         Control("site-retry", "");
         foreach (var size in new[] { new Size(640, 360), new Size(1366, 768) }) {
@@ -275,17 +275,41 @@ sealed class DesktopTest : IDisposable {
             Until(delegate {
                 var client = Client();
                 var field = Field();
-                var kind = Find("kind-4");
-                if (field == null || kind == null) return false;
+                var language = Find("language-english");
+                if (field == null || language == null) return false;
                 var input = ClientBounds(field, client);
-                var word = ClientBounds(kind, client);
+                var word = ClientBounds(language, client);
                 return input.Width >= 32 && word.Width >= 32 && input.Left >= 0 && input.Right <= client.Width &&
                     word.Left >= 0 && word.Right <= client.Width && !word.IntersectsWith(input);
-            }, "Kind filters must sit under the site query line at " + size.Width);
-            Snapshot("kind-options-" + size.Width, 8);
+            }, "Language filters must sit under the site query line at " + size.Width);
+            Require(Find("kind-4") == null && Find("more-kinds") == null, "nhentai has no ExHentai kind presets.");
+            Snapshot("language-options-" + size.Width, 8);
             if (narrow) {
-                Resize(size.Width, 720);
+                var client = Client();
+                var view = new Rectangle(Point.Empty, client.Size);
+                foreach (var id in new[] { "language-english", "language-japanese", "more-languages", "narrow-done", "narrow-clear" }) {
+                    var r = ClientBounds(Control(id, ""), client);
+                    Require(r.Width >= 24 && r.Height >= 22 && view.Contains(r), "Clipped compact filter: " + id);
+                }
+                Flip("language-english", false);
+                Flip("language-japanese", false);
+                Toggled("language-english", true);
+                Flip("language-japanese", true);
+                Flip("language-english", true);
+                Click("more-languages");
+                Control("language-korean", "Korean");
+                Key(0x23);
+                Until(delegate {
+                    var last = Find("language-text cleaned");
+                    if (last == null) return false;
+                    var r = ClientBounds(last, client);
+                    return r.Width >= 24 && r.Height >= 22 && view.Contains(r);
+                }, "End did not reveal the last language in the compact menu.");
+                Snapshot("language-last-640", 8);
+                Key(0x1b);
+                Until(() => Find("language-korean") == null, "Escape did not close the compact language menu.");
                 for (int press = 0; press < 6; ++press) {
+                    if (press == 1) Resize(size.Width, 720);
                     if (press > 0) Invoke("narrow-filters", "");
                     Invoke("narrow-done", "");
                     Until(() => Find("narrow-done") == null, "The filters stayed open.");
@@ -296,36 +320,44 @@ sealed class DesktopTest : IDisposable {
             }
         }
         var query = ClientBounds(Field(), Client());
-        Require(Find("kind-1") == null, "A closed menu must not expose its kinds.");
-        EnterOnButton("kind-4", "Manga");
-        Toggled("kind-4", true);
-        Flip("kind-2", false);
-        Toggled("kind-4", true);
-        Require(ClientBounds(Field(), Client()) == query, "Choosing kinds moved the query line.");
-        Snapshot("kind-multiple", 8);
-        Flip("kind-2", true);
-        Flip("kind-4", true);
-        Click("more-kinds");
-        Control("kind-1", "Misc");
+        Require(Find("language-korean") == null, "A closed menu must not expose its languages.");
+        EnterOnButton("language-english", "English");
+        Toggled("language-english", true);
+        Flip("language-japanese", false);
+        Toggled("language-english", true);
+        Require(ClientBounds(Field(), Client()) == query, "Choosing languages moved the query line.");
+        Snapshot("language-multiple", 8);
+        Flip("language-japanese", true);
+        Flip("language-english", true);
+        Click("more-languages");
+        Control("language-korean", "Korean");
         Require(!child.WaitForExit(650), "Koma exited while hovering over the open menu.");
-        Snapshot("kind-pointer", 8);
-        Reachable("kind menu");
-        Invoke("kind-1", "Misc");
-        Control("more-kinds", "1 chosen");
+        Snapshot("language-pointer", 8);
+        Reachable("language menu");
+        Invoke("language-korean", "Korean");
+        // The multi-select menu must stay open after choosing a language.
+        Control("more-languages", "1 chosen");
+        Control("language-french", "French");
         Key('F', true);
-        Until(() => Find("kind-512") == null, "Ctrl+F left the kind menu open.");
+        Until(delegate {
+            var field = Field();
+            return Find("language-french") == null && field != null && field.Current.HasKeyboardFocus;
+        }, "Ctrl+F did not move focus from the language menu to search.");
         // The suggestions of the focused field cover the filters.
         Key(0x1b);
-        Invoke("more-kinds", "1 chosen");
-        Invoke("kind-1", "Misc");
+        Invoke("more-languages", "1 chosen");
+        Invoke("language-korean", "Korean");
+        Control("more-languages", "18 more");
+        Control("language-french", "French");
         Key(0x1b);
-        Until(() => Find("kind-1") == null, "Escape did not close the kind menu.");
+        Until(() => Find("language-korean") == null, "Escape did not close the language menu.");
         Key('2', true);
         Control("site-sign-in", "");
         Require(Find("site-retry") == null, "The nhentai failure followed to ExHentai.");
         Snapshot("signed-out", 1);
         Key('3', true);
         Control("site-retry", "");
+        Require(Find("kind-4") == null && Find("more-kinds") == null, "Kind filters followed to nhentai.");
         Until(() => Find("site-sign-in") == null, "A stale page survived the change of site.");
     }
 
@@ -353,12 +385,12 @@ sealed class DesktopTest : IDisposable {
         Key(0x28);
         Key(0x0d);
         Control("site-retry", "");
-        KindFilters();
+        LanguageFilters();
         Key('4', true);
         Card(book, "Far Shore");
         foreach (int w in new[] { 640, 999, 1000, 1440 }) {
             Resize(w, w == 640 ? 360 : 720);
-            Snapshot("library-" + w, 2, -1, true);
+            Snapshot("library-after-filters-" + w, 2, -1, true);
         }
         Card(book, "Far Shore");
         MaximizeLibrary();
@@ -370,12 +402,20 @@ sealed class DesktopTest : IDisposable {
         Control("detail-copy", "Copy to Downloads");
         Snapshot("details", 2, Sky[0]);
         foreach (var size in new[] { new Size(640, 360), largest }) {
-            // Opened at this size, and scrolled to when the window is shorter than the opened book.
+            // The book's actions must fit immediately, even when the strip is below the fold.
             Key(0x1b);
             Until(() => Find("detail-read") == null, "The opened book did not close.");
             Resize(size.Width, size.Height);
             Key(0x24);
             Key(0x0d);
+            Until(delegate {
+                var read = Find("detail-read");
+                var copy = Find("detail-copy");
+                if (read == null || copy == null) return false;
+                var client = Client();
+                var bounds = new Rectangle(Point.Empty, client.Size);
+                return bounds.Contains(ClientBounds(read, client)) && bounds.Contains(ClientBounds(copy, client));
+            }, "Opened book actions require scrolling at " + size.Width);
             Until(delegate {
                 var previous = Find("strip-previous");
                 var next = Find("strip-next");

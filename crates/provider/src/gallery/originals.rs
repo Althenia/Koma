@@ -1,23 +1,37 @@
 use super::*;
 use std::io::{BufReader, Read};
 
+const NOT_OFFERED: &str = "Original unavailable. Check permission or select the regular version.";
+
 pub fn original_link(g: &Gallery, n: usize, html: &str) -> Result<String> {
+    Ok(full_image(g, n, &Html::parse_document(html))?
+        .context(NOT_OFFERED)?
+        .into())
+}
+
+fn full_image(g: &Gallery, n: usize, doc: &Html) -> Result<Option<Url>> {
     ensure!(
         g.site == Site::Ex && (1..=g.pages).contains(&n),
         "Invalid original page"
     );
     let (id, _) = identity(g)?;
-    let doc = Html::parse_document(html);
-    let link = doc
-        .select(&css("#i6 a[href*='fullimg.php?']"))
-        .next()
-        .context("Original unavailable. Check permission or select the regular version.")?;
+    let links = css("#i6 a[href*='fullimg.php']");
+    let mut links = doc.select(&links);
+    let Some(link) = links.next() else {
+        return Ok(None);
+    };
+    ensure!(links.next().is_none(), "Invalid original link");
     let label = link.text().collect::<String>().to_lowercase();
     ensure!(
         !label.contains("gp") && !label.contains("credit"),
         "Original requires GP. No purchase made."
     );
-    let url = same_site(g.site, link.attr("href").unwrap_or_default())?;
+    let href = link.attr("href").unwrap_or_default();
+    let url = if href.starts_with("fullimg.php?") {
+        same_site(g.site, &format!("/{href}"))?
+    } else {
+        same_site(g.site, href)?
+    };
     ensure!(
         url.path() == "/fullimg.php" && url.fragment().is_none(),
         "Invalid original link"
@@ -34,7 +48,43 @@ pub fn original_link(g: &Gallery, n: usize, html: &str) -> Result<String> {
             && params.iter().any(|(k, v)| k == "key" && key(v)),
         "Incorrect original page or extra action"
     );
-    Ok(url.into())
+    Ok(Some(url))
+}
+
+pub(crate) fn source_hash(site: Site, doc: &Html) -> Result<Option<String>> {
+    let links = css("#i6 a[href*='f_shash=']");
+    let mut links = doc.select(&links);
+    let Some(link) = links.next() else {
+        return Ok(None);
+    };
+    ensure!(links.next().is_none(), NOT_OFFERED);
+    let url = same_site(site, link.attr("href").context(NOT_OFFERED)?)?;
+    Ok(Some(
+        advanced::image_lookup_result(site, url.as_str())?.to_ascii_lowercase(),
+    ))
+}
+
+// An unscaled page can have no separate original link. Never guess from pixel dimensions:
+// only accept the displayed file when it is byte-for-byte the source identified by the site.
+fn verified_page(
+    site: Site,
+    path: &str,
+    doc: &Html,
+    listed: Option<String>,
+    out: &mut dyn Store,
+) -> Result<()> {
+    let lookup = source_hash(site, doc)?;
+    ensure!(
+        lookup.is_none() || listed.is_none() || lookup == listed,
+        NOT_OFFERED
+    );
+    let hash = lookup.or(listed).context(NOT_OFFERED)?;
+    let (url, reload) = page_image(doc)?;
+    fetch_image(site, path, &url, reload, out)?;
+    let size = out.seek(std::io::SeekFrom::End(0))?;
+    out.rewind()?;
+    ensure!(advanced::image_hash(out, size)? == hash, NOT_OFFERED);
+    Ok(())
 }
 
 pub fn original_bytes(bytes: Vec<u8>) -> Result<Vec<u8>> {
@@ -80,35 +130,28 @@ pub(crate) fn original_into(g: &Gallery, n: usize, out: &mut dyn Store) -> Resul
         return page_into(g, n, out);
     }
     let session = scope(g.site)?;
-    let link = same_site(g.site, &page_link(g, n)?)?;
-    let url = original_link(g, n, &request(g.site, link.path())?)?;
-    let token = account::session(g.site)?;
-    let (k, v) = account::header(g.site, &token).context("Sign in for originals.")?;
-    let (agent, _, generation) = connection::snapshot()?;
+    let page = linked_page(g, n)?;
+    let link = same_site(g.site, &page.url)?;
+    let raw = request(g.site, link.path())?;
+    let doc = Html::parse_document(&raw);
     ensure!(session == scope(g.site)?, "Sign-in changed. Refresh first.");
-    let mut response = agent
-        .get(&url)
-        .header(k, account::confidential(&v)?)
-        .call()
-        .map_err(|e| match e {
-            ureq::Error::StatusCode(509) => anyhow::anyhow!("Image quota exceeded. Retry later."),
-            ureq::Error::StatusCode(401 | 403) => {
-                anyhow::anyhow!("Access denied for this original.")
-            }
-            ureq::Error::StatusCode(429) => anyhow::anyhow!("Rate limit reached. Retry later."),
-            _ => anyhow::anyhow!("Cannot load the original. Check your connection."),
-        })?;
-    ensure!(
-        generation == connection::snapshot()?.2 && session == scope(g.site)?,
-        "Connection changed. Refresh first."
-    );
-    if matches!(response.status().as_u16(), 302 | 303) {
+    let Some(url) = full_image(g, n, &doc)? else {
+        verified_page(g.site, link.path(), &doc, page.original_hash, out)?;
+        ensure!(session == scope(g.site)?, "Sign-in changed. Refresh first.");
+        return Ok(());
+    };
+    let mut response = transport::original(&url, session)?;
+    if response.status().is_redirection() {
         let target = response
             .headers()
             .get("location")
             .and_then(|v| v.to_str().ok())
             .context("Original redirect unavailable")?;
-        let host = Url::parse(target)?;
+        let host = if target.starts_with('/') && !target.starts_with("//") {
+            same_site(g.site, target)?
+        } else {
+            transport::secure_url(target)?
+        };
         ensure!(
             host.host_str().is_some_and(|h| [
                 "hath.network",
@@ -118,10 +161,11 @@ pub(crate) fn original_into(g: &Gallery, n: usize, out: &mut dyn Store) -> Resul
             ]
             .iter()
             .any(|root| h == *root || h.ends_with(&format!(".{root}"))))
-                && !host.path().contains(".php"),
+                && host.fragment().is_none()
+                && !host.path().to_ascii_lowercase().contains(".php"),
             "Untrusted original host"
         );
-        return media_into(target, out);
+        return media_into(host.as_str(), out);
     }
     ensure!(
         response.status().is_success(),

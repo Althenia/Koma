@@ -422,6 +422,7 @@ pub(super) fn listing(
         "Results changed. Refresh the feed."
     );
     let count = data["total"].as_u64().map(ResultCount::Exact);
+    let mut slots = None;
     paging.position = if paging.numbered.is_some() && !items.is_empty() {
         let per = data["per_page"].as_u64().unwrap_or(25);
         ensure!(
@@ -438,6 +439,10 @@ pub(super) fn listing(
             data["total"].as_u64().is_none_or(|n| n >= last),
             "Page exceeds the current total. Refresh the feed."
         );
+        slots = Some((
+            u32::try_from(per).context("Invalid provider page size.")?,
+            HashMap::new(),
+        ));
         Some((offset + 1, last))
     } else {
         None
@@ -455,7 +460,18 @@ pub(super) fn listing(
     }
     let visible = items
         .iter()
-        .filter(|v| v["blacklisted"].is_null() || v["blacklisted"] == false)
+        .enumerate()
+        .filter(|(_, v)| v["blacklisted"].is_null() || v["blacklisted"] == false)
+        .map(|(index, v)| {
+            if let Some((_, positions)) = &mut slots
+                && let Some(id) = v["id"].as_u64()
+            {
+                positions
+                    .entry(format!("https://nhentai.net/g/{id}/"))
+                    .or_insert(index as u32);
+            }
+            v
+        })
         .collect::<Vec<_>>();
     ensure!(
         !visible.is_empty(),
@@ -466,8 +482,6 @@ pub(super) fn listing(
     let mut seen = HashSet::new();
     let mut gallery_tags = HashMap::new();
     let mut facts = HashMap::new();
-    let mut category_misses = 0;
-    let visible_count = visible.len();
     let mut books = visible
         .into_iter()
         .filter(|v| {
@@ -504,17 +518,6 @@ pub(super) fn listing(
             if !discovery::matches_chips(&g, q) {
                 return None;
             }
-            if filters.excluded != 0
-                && !g
-                    .tags
-                    .iter()
-                    .any(|t| t.kind == "category" && filters.matches_category(&t.name))
-            {
-                if !unresolved {
-                    category_misses += 1;
-                }
-                return None;
-            }
             if !seen.insert(g.url.clone()) {
                 return None;
             }
@@ -523,12 +526,11 @@ pub(super) fn listing(
             Some(g)
         })
         .collect::<Vec<_>>();
-    let count = count.filter(|_| category_misses == 0);
-    paging.position.take_if(|_| category_misses != 0);
-    if books.is_empty() && (paging.next.is_some() || category_misses == visible_count) {
+    if books.is_empty() && paging.next.is_some() {
         return Ok(SearchPage {
             count,
             paging,
+            slots,
             ..Default::default()
         });
     }
@@ -543,6 +545,7 @@ pub(super) fn listing(
     }
     Ok(SearchPage {
         rows: books,
+        slots,
         paging,
         added,
         count,

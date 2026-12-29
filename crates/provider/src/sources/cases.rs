@@ -462,6 +462,13 @@ fn the_preferred_archive_size_picks_the_matching_offer() -> Result<()> {
     let list = preview(&book(Site::Ex), Source::Archives)?;
     assert_eq!(list.preferred(true), Some(0));
     assert_eq!(list.preferred(false), Some(1));
+    assert_eq!(list.offers()[0].archive_price(), Some("12 GP"));
+    assert_eq!(
+        list.offers()[0].authorization(),
+        "Authorize {price} and download"
+    );
+    assert_eq!(list.offers()[1].authorization(), "Download site archive");
+    assert_eq!(list.offers()[2].archive_price(), None);
     sent();
     Ok(())
 }

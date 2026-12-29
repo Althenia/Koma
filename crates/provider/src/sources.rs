@@ -49,7 +49,7 @@ pub enum Source {
 
 #[derive(PartialEq, Eq)]
 enum Action {
-    Unlock(bool),
+    Unlock { original: bool, price: String },
     Bot(u64),
     Continue(Url),
     Invalidate,
@@ -85,13 +85,22 @@ impl Offer {
     pub fn archive(&self) -> bool {
         matches!(
             self.action,
-            Action::Unlock(_) | Action::Continue(_) | Action::Issue("zip" | "cbz") | Action::Bot(_)
+            Action::Unlock { .. }
+                | Action::Continue(_)
+                | Action::Issue("zip" | "cbz")
+                | Action::Bot(_)
         )
     }
+    pub fn archive_price(&self) -> Option<&str> {
+        match &self.action {
+            Action::Unlock { price, .. } => Some(price),
+            _ => None,
+        }
+    }
     pub fn authorization(&self) -> &'static str {
-        match self.action {
+        match &self.action {
             Action::Bot(_) => "Authorize bot cost and resolve once",
-            Action::Unlock(_) => "Authorize the displayed cost and download",
+            Action::Unlock { price, .. } if !free(price) => "Authorize {price} and download",
             Action::Invalidate => "Invalidate archive sessions",
             Action::Hath(_) => "Authorize the displayed cost and send to H@H",
             Action::Torrent(..) | Action::Issue("torrent") => "Save torrent file only",
@@ -281,10 +290,17 @@ fn continuation(site: Site, html: &Html) -> Result<Option<Url>> {
         .transpose()
 }
 
+fn free(value: &str) -> bool {
+    matches!(
+        value.trim().to_ascii_lowercase().as_str(),
+        "free" | "free!" | "0"
+    )
+}
+
 fn price(value: &str) -> bool {
     let lower = value.trim().to_ascii_lowercase();
     let mut words = lower.split_whitespace();
-    matches!(lower.as_str(), "free" | "free!" | "0")
+    free(value)
         || (words
             .next()
             .is_some_and(|n| n.replace(',', "").parse::<u64>().is_ok())
@@ -336,7 +352,10 @@ fn quotes(site: Site, raw: &str) -> Result<(String, Vec<Offer>)> {
                 "Resampled archive"
             },
             format!("{size} · {cost}"),
-            Action::Unlock(original),
+            Action::Unlock {
+                original,
+                price: cost,
+            },
         ));
     }
     for td in html.select(&css("table > tbody > tr > td")) {
@@ -484,7 +503,7 @@ impl Listing {
             self.offers.iter().position(|offer| wanted(&offer.action))
         };
         place(&|action| matches!(action, Action::Continue(_)))
-            .or_else(|| place(&|action| *action == Action::Unlock(original)))
+            .or_else(|| place(&|action| matches!(action, Action::Unlock { original: size, .. } if *size == original)))
             .or_else(|| place(&|action| matches!(action, Action::Bot(_) | Action::Issue("zip"))))
     }
     pub fn balance(&self) -> &str {

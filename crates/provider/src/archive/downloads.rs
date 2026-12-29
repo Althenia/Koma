@@ -171,18 +171,11 @@ fn page_hashes(g: &Gallery, html: &str, hashes: &mut HashMap<usize, String>) -> 
             continue;
         }
         width = width.max(n);
-        if let Some(hash) = a
-            .select(&css("[data-orghash]"))
-            .find_map(|e| e.attr("data-orghash"))
-            .filter(|s| hash_valid(s))
-        {
-            hashes.insert(n, hash.to_ascii_lowercase());
+        if let Some(hash) = crate::gallery::original_hash(a) {
+            hashes.insert(n, hash);
         }
     }
     width
-}
-fn hash_valid(hash: &str) -> bool {
-    hash.len() == 40 && hash.bytes().all(|c| c.is_ascii_hexdigit())
 }
 
 fn matches(
@@ -218,14 +211,7 @@ pub fn reuse_pages(
 fn source_hash(g: &Gallery, n: usize) -> Result<String> {
     let link = crate::gallery::same_site(g.site, &page_link(g, n)?)?;
     let html = Html::parse_document(&request(g.site, link.path())?);
-    html.select(&css("#i6 a[href]"))
-        .find_map(|a| {
-            let link = crate::gallery::same_site(g.site, a.attr("href")?).ok()?;
-            link.query_pairs().find_map(|(key, value)| {
-                (key == "f_shash" && hash_valid(&value)).then(|| value.to_ascii_lowercase())
-            })
-        })
-        .context("Image hash unavailable")
+    crate::gallery::source_hash(g.site, &html)?.context("Image hash unavailable")
 }
 
 fn lookup(g: &Gallery, job: &TransferRecord, control: &TransferControl) -> HashMap<usize, String> {

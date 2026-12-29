@@ -92,23 +92,23 @@ scope-None,-,Discover source popover,Each site has its own place,library,cmd+2,n
 scope-Some(Eh),-,Discover source popover,Removed with E-Hentai as a separate source,library,cmd+2,none,
 scope-Some(Ex),nav-1,Discover source popover,ExHentai and nhentai in the top bar,library,cmd+2,change,
 scope-Some(Nh),nav-8,Discover source popover,ExHentai and nhentai in the top bar,library,cmd+2,change,
-pick-category,-,Discover filter capsules,"Site filter rows, always open",library,cmd+2,none,
+pick-category,-,Discover filter capsules,"ExHentai, Kind",library,cmd+2,none,
 pick-language,-,Discover filter capsules,"Site filter rows, always open",library,cmd+2,none,
-pick-pages,-,Discover filter capsules,"Site filter rows, always open",library,cmd+2,none,
+pick-pages,-,Discover filter capsules,"Site filter rows, Book length",library,cmd+2,none,
 pick-rating,-,Discover filter capsules,"Site filter rows, always open",library,cmd+2,none,
 pick-feed,-,Discover filter capsules,"Site filter rows, always open",library,cmd+2,none,
 advanced-toggle,-,Discover filter capsules,"Site filter rows, always open",library,cmd+2,none,
 category-all,-,Category popover,No kind chosen means every kind,library,cmd+2,none,
-category-*,kind-*,Category popover,"Site filter rows, Kind",library,cmd+2,change,
-cat-quick-*,cat-quick-*,Category popover,"Kind row, more menu",library,cmd+2,change,site pages; the site journeys drive it on a debug build
+category-*,kind-*,Category popover,"ExHentai, Kind",library,cmd+2,change,
+cat-quick-*,cat-quick-*,Category popover,"ExHentai, Kind row, more menu",library,cmd+2,change,site pages; the site journeys drive it on a debug build
 lang-status-*,translation-*,Language popover,"Site and Library filter rows, Language",library,cmd+2,change,
 lang-opt-*,language-*,Language popover,"Site and Library filter rows, Language",library,cmd+2,change,
 lang-clear,-,Language popover,Choosing a language again takes it away,library,cmd+2,none,
 lang-apply,-,Language popover,"Site and Library filter rows, Language",library,cmd+2,none,
 lang-done,-,Language popover,"Site and Library filter rows, Language",library,cmd+2,none,
-pop-pages-*,pages-*,Pages popover,"Site filter rows, Pages",library,cmd+2,change,
-pop-pmin-*,exact-pages-least-*,Pages popover,"Site filter rows, Pages",library,cmd+2,change,
-pop-pmax-*,exact-pages-most-*,Pages popover,"Site filter rows, Pages",library,cmd+2,change,
+pop-pages-*,pages-*,Pages popover,"Site filter rows, Book length",library,cmd+2,change,
+pop-pmin-*,exact-pages-least-*,Pages popover,"Site filter rows, Book length",library,cmd+2,change,
+pop-pmax-*,exact-pages-most-*,Pages popover,"Site filter rows, Book length",library,cmd+2,change,
 pop-widen-pages,-,Pages popover,The range widens by itself,library,cmd+2,none,
 pop-pages-clear,-,Pages popover,The Any choice,library,cmd+2,none,
 pop-stars-any,rating-Any,Rating popover,"Site filter rows, Rating",library,cmd+2,change,
@@ -157,7 +157,7 @@ power-*,strength-*,Advanced filters,"Site pages, More filters",library,cmd+2,cha
 adv-lang-status-*,status-*,Advanced filters,"Site pages, More filters",library,cmd+2,change,
 adv-lang-clear,-,Advanced filters,Choosing a language again takes it away,library,cmd+2,none,
 adv-open-languages,more-languages,Advanced filters,"Site pages, More filters",library,cmd+2,change,
-adv-cat-*,kind-*,Advanced filters,"Site pages, More filters",library,cmd+2,change,
+adv-cat-*,kind-*,Advanced filters,"ExHentai, Kind",library,cmd+2,change,
 stars-*,rating-*,Advanced filters,"Site pages, More filters",library,cmd+2,change,
 adv-pages-*,pages-*,Advanced filters,"Site pages, More filters",library,cmd+2,change,
 adv-pmin-*,exact-pages-least-*,Advanced filters,"Site pages, More filters",library,cmd+2,change,
@@ -193,6 +193,8 @@ back-to-config,form-cancel,Saved search editor,"Saved, at the end of the query l
 chinese-tags,,Chinese tags,"Settings, Library",library,cmd+9;press:settings-Library,profile:chinese_tags,
 chinese-first,,Chinese tags,"Settings, Library",library,cmd+9;press:settings-Library,profile:chinese_tags,
 update-chinese,names-update,Chinese tags,"Settings, Library",library,cmd+9;press:settings-Library,change,downloads a translation list
+books-per-page,,Feed controls,"Site count bar, books per page",library,cmd+3,change,site pages; the site journeys drive it on a debug build
+books-per-page-*,,Feed controls,"Site count bar, books per page",library,cmd+3;press:books-per-page,profile:discovery,site pages; the site journeys drive it on a debug build
 refresh-feed,refresh-feed,Feed controls,Site count bar,library,cmd+2,change,site pages; the site journeys drive it on a debug build
 feed-order-*,show-*,Feed controls,Site count bar and pager,library,cmd+2,change,needs results from a live site
 related-origin,related-origin,Feed controls,"Site count bar, similar books",library,cmd+2,change,needs results from a live site
@@ -301,7 +303,7 @@ detail-cancel,,Detail page,"Book menu, confirmation",library,press:*-{url0};pres
 detail-back,-,Detail page,Esc closes the book in place,library,press:*-{url0},none,
 detail-copy,,Detail page,Opened book and its menu,library,press:*-{url0},change,
 detail-transfers,,Detail page,Opened book and its menu,library,press:*-{url0},change,
-detail-download,,Detail page,Opened book and its menu,library,press:*-{url0},change,
+detail-download,,Detail page,Opened online book beside Read,library,press:*-{url1},change,
 detail-record,menu-record,Detail page,Book menu,library,press:*-{url0};press:detail-menu,change,
 preview-*,,Detail page,Opened book and its menu,library,press:*-{url0},change,
 preview-prev,,Detail page,Opened book and its menu,library,press:*-{url0},change,
@@ -381,33 +383,34 @@ tag-pick-*,,Provider favorites and tags,"Opened book, and Settings, ExHentai acc
 nh-block-*,,Provider favorites and tags,"Opened book, and Settings, ExHentai account",library,press:*-{url1};press:book-tab-Rate,change,needs a signed-in account
 remove-tag-*,,Provider favorites and tags,"Opened book, and Settings, ExHentai account",library,press:*-{url1};press:book-tab-Rate,change,needs a signed-in account
 remove-provider-favorite,,Provider favorites and tags,"Opened book, and Settings, ExHentai account",library,press:*-{url1};press:book-tab-Rate,change,needs a signed-in account
-source-archives,download-way-*,Official sources,"Opened book, Download",library,press:*-{url1};press:book-tab-Download,change,
-source-torrents,download-way-*,Official sources,"Opened book, Download",library,press:*-{url1};press:book-tab-Download,change,
-source-close,-,Official sources,Download is a tab of the book,library,press:*-{url1};press:book-tab-Download,none,
-source-extract-local,,Official sources,"Opened book, Download",library,press:*-{url2};press:book-tab-Download,change,
-source-stop,,Official sources,"Opened book, Download",library,press:*-{url1};press:book-tab-Download,change,needs results from a live site
-source-retain,download-start,Official sources,"Opened book, Download",library,press:*-{url1};press:book-tab-Download,change,needs results from a live site
-source-remove,,Official sources,"Opened book, Download",library,press:*-{url1};press:book-tab-Download,change,needs results from a live site
-source-decline,,Official sources,"Opened book, Download",library,press:*-{url1};press:book-tab-Download,change,needs results from a live site
-source-authorize,,Official sources,"Opened book, Download",library,press:*-{url1};press:book-tab-Download,change,needs results from a live site
-source-review-*,,Official sources,"Opened book, Download",library,press:*-{url1};press:book-tab-Download,change,needs results from a live site
-source-copy-*,,Official sources,"Opened book, Download",library,press:*-{url1};press:book-tab-Download,change,needs results from a live site
-source-read,,Official sources,"Opened book, Download",library,press:*-{url1};press:book-tab-Download,change,needs results from a live site
-source-bot,,Archive bot,"Opened book, Download",library,press:*-{url1};press:book-tab-Download,change,needs a configured archive bot
-bot-eh,,Archive bot,"Opened book, Download",library,press:*-{url1};press:book-tab-Download,change,needs a configured archive bot
-bot-home,,Archive bot,"Opened book, Download",library,press:*-{url1};press:book-tab-Download,change,needs a configured archive bot
-bot-route,,Archive bot,"Opened book, Download",library,press:*-{url1};press:book-tab-Download,change,needs a configured archive bot
-bot-forget,,Archive bot,"Opened book, Download",library,press:*-{url1};press:book-tab-Download,change,needs a configured archive bot
-bot-forget-confirm,,Archive bot,"Opened book, Download",library,press:*-{url1};press:book-tab-Download,change,needs a configured archive bot
-bot-*,,Archive bot,"Opened book, Download",library,press:*-{url1};press:book-tab-Download,change,needs a configured archive bot
-archive-limit-*,archive-jobs-*,Archive bot,"Opened book, Download",library,press:*-{url1};press:book-tab-Download,change,needs a configured archive bot
-archives-pause,,Archive bot,"Opened book, Download",library,press:*-{url1};press:book-tab-Download,change,needs a configured archive bot
-archives-resume,,Archive bot,"Opened book, Download",library,press:*-{url1};press:book-tab-Download,change,needs a configured archive bot
-archive-pause-*,,Archive bot,"Opened book, Download",library,press:*-{url1};press:book-tab-Download,change,needs a configured archive bot
-archive-resume-*,,Archive bot,"Opened book, Download",library,press:*-{url1};press:book-tab-Download,change,needs a configured archive bot
-archive-reselect-*,,Archive bot,"Opened book, Download",library,press:*-{url1};press:book-tab-Download,change,needs a configured archive bot
-archive-read-*,,Archive bot,"Opened book, Download",library,press:*-{url1};press:book-tab-Download,change,needs a configured archive bot
-archive-stop-*,,Archive bot,"Opened book, Download",library,press:*-{url1};press:book-tab-Download,change,needs a configured archive bot
+download-start,,Opened book,"Download, below page choices",library,press:*-{url1};press:detail-download,change,needs results from a live site
+source-archives,source-review-0-*,Official sources,"Opened book, Download",library,press:*-{url1};press:detail-download,change,
+source-torrents,source-review-1-*,Official sources,"Opened book, Download",library,press:*-{url1};press:detail-download,change,
+source-close,-,Official sources,Choose Pages to leave Download,library,press:*-{url1};press:detail-download,none,
+source-extract-local,,Official sources,"Opened book, Download",library,press:*-{url2};press:detail-menu;press:menu-extract,change,needs a saved site archive
+source-stop,,Official sources,"Opened book, Download",library,press:*-{url1};press:detail-download,change,needs results from a live site
+source-retain,,Official sources,"Opened book, Download, review",library,press:*-{url1};press:detail-download;press:source-review-0-*,change,needs results from a live site
+source-remove,,Official sources,"Opened book, Download, review",library,press:*-{url1};press:detail-download;press:source-review-0-*,change,needs results from a live site
+source-decline,,Official sources,"Opened book, Download, review",library,press:*-{url1};press:detail-download;press:source-review-0-*,change,needs results from a live site
+source-authorize,,Official sources,"Opened book, Download, review",library,press:*-{url1};press:detail-download;press:source-review-0-*,change,needs results from a live site
+source-review-*,,Official sources,"Opened book, Download",library,press:*-{url1};press:detail-download,change,needs results from a live site
+source-copy-*,,Official sources,"Opened book, Download",library,press:*-{url1};press:detail-download,change,needs results from a live site
+source-read,,Official sources,"Opened book, Download",library,press:*-{url1};press:detail-download,change,needs results from a live site
+source-bot,,Archive bot,"Opened book, Download",library,press:*-{url1};press:detail-download,change,needs a configured archive bot
+bot-eh,,Archive bot,"Opened book, Download",library,press:*-{url1};press:detail-download,change,needs a configured archive bot
+bot-home,,Archive bot,"Opened book, Download",library,press:*-{url1};press:detail-download,change,needs a configured archive bot
+bot-route,,Archive bot,"Opened book, Download",library,press:*-{url1};press:detail-download,change,needs a configured archive bot
+bot-forget,,Archive bot,"Opened book, Download",library,press:*-{url1};press:detail-download,change,needs a configured archive bot
+bot-forget-confirm,,Archive bot,"Opened book, Download",library,press:*-{url1};press:detail-download,change,needs a configured archive bot
+bot-*,,Archive bot,"Opened book, Download",library,press:*-{url1};press:detail-download,change,needs a configured archive bot
+archive-limit-*,archive-jobs-*,Archive bot,"Opened book, Download",library,press:*-{url1};press:detail-download,change,needs a configured archive bot
+archives-pause,,Archive bot,"Opened book, Download",library,press:*-{url1};press:detail-download,change,needs a configured archive bot
+archives-resume,,Archive bot,"Opened book, Download",library,press:*-{url1};press:detail-download,change,needs a configured archive bot
+archive-pause-*,,Archive bot,"Opened book, Download",library,press:*-{url1};press:detail-download,change,needs a configured archive bot
+archive-resume-*,,Archive bot,"Opened book, Download",library,press:*-{url1};press:detail-download,change,needs a configured archive bot
+archive-reselect-*,,Archive bot,"Opened book, Download",library,press:*-{url1};press:detail-download,change,needs a configured archive bot
+archive-read-*,,Archive bot,"Opened book, Download",library,press:*-{url1};press:detail-download,change,needs a configured archive bot
+archive-stop-*,,Archive bot,"Opened book, Download",library,press:*-{url1};press:detail-download,change,needs a configured archive bot
 reader-back,,Reader controls,Reader header and footer,library,press:*-{url0};press:detail-read;i,gone,
 reader-hide,reader-page-menu,Reader controls,Reader header and footer,library,press:*-{url0};press:detail-read;i,gone,
 reader-auto,,Reader controls,Reader header and footer,library,press:*-{url0};press:detail-read;i,change,

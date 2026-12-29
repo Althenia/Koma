@@ -266,14 +266,7 @@ impl ArchiveQueue {
         let offer = &offers[index];
         let ask = match offer.action {
             Action::Continue(_) => Ask::GoOn,
-            Action::Unlock(_) => Ask::Pay(
-                offer
-                    .detail
-                    .rsplit(" · ")
-                    .next()
-                    .unwrap_or_default()
-                    .to_owned(),
-            ),
+            Action::Unlock { ref price, .. } => Ask::Pay(price.clone()),
             _ => Ask::NewLink,
         };
         entry.quote = Some(Quote {

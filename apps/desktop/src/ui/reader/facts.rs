@@ -124,11 +124,12 @@ pub fn page_span(at: usize, per: usize, total: usize) -> (usize, usize) {
     (start, (start + per - 1).min(total))
 }
 
-pub fn height(narrow: bool, all_comments: bool, viewport: f32) -> f32 {
-    let fixed = if narrow { 420. } else { 408. };
-    if all_comments {
-        (viewport - crate::frame::BAR - 48.).max(fixed)
+/// The neighboring books can sit below the fold; the actions on this one cannot.
+pub fn height(viewport: f32, strip: f32, all_comments: bool) -> f32 {
+    let room = (viewport - crate::wall::LEAD).max(0.);
+    if all_comments || room - strip < 430. {
+        room
     } else {
-        fixed
+        room - strip
     }
 }

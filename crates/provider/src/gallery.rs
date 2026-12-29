@@ -15,6 +15,9 @@ pub(super) fn on_host(host: &str, href: &str) -> Result<Url> {
 
 pub(super) fn same_site(site: Site, href: &str) -> Result<Url> {
     ensure!(site != Site::Local, "Unexpected provider link");
+    if href.starts_with('?') {
+        return on_host(site.host(), &format!("/{href}"));
+    }
     on_host(site.host(), href)
 }
 
@@ -144,7 +147,21 @@ pub fn metadata(g: &Gallery) -> Result<Gallery> {
     Ok(book)
 }
 
-type Index = BTreeMap<usize, String>;
+#[derive(Clone)]
+struct PageLink {
+    url: String,
+    original_hash: Option<String>,
+}
+
+pub(super) fn original_hash(link: scraper::ElementRef<'_>) -> Option<String> {
+    static HASH: std::sync::LazyLock<Selector> = std::sync::LazyLock::new(|| css("[data-orghash]"));
+    let mut matches = link.select(&HASH);
+    let hash = matches.next()?.attr("data-orghash")?;
+    (matches.next().is_none() && hash.len() == 40 && hash.bytes().all(|c| c.is_ascii_hexdigit()))
+        .then(|| hash.to_ascii_lowercase())
+}
+
+type Index = BTreeMap<usize, PageLink>;
 static LINKS: Cache<(u64, String, usize), Arc<Index>> = Cache::new();
 
 pub(super) fn clear_links(expired_only: bool) -> usize {
@@ -172,7 +189,13 @@ fn page_links(g: &Gallery, id: u64, token: &str, p: usize) -> Result<Arc<Index>>
                     && let Ok((gid, n)) = image_id(u.path())
                     && gid == id
                 {
-                    links.insert(n, format!("https://{}{}", g.site.host(), u.path()));
+                    links.insert(
+                        n,
+                        PageLink {
+                            url: format!("https://{}{}", g.site.host(), u.path()),
+                            original_hash: original_hash(a),
+                        },
+                    );
                 }
             }
             ensure!(
@@ -185,10 +208,17 @@ fn page_links(g: &Gallery, id: u64, token: &str, p: usize) -> Result<Arc<Index>>
 }
 
 pub fn page_link(g: &Gallery, n: usize) -> Result<String> {
+    Ok(linked_page(g, n)?.url)
+}
+
+fn linked_page(g: &Gallery, n: usize) -> Result<PageLink> {
     ensure!(n > 0 && n <= g.pages, "Invalid page");
     let (id, token) = identity(g)?;
     if g.site == Site::Nh {
-        return Ok(format!("https://nhentai.net/g/{id}/{n}/"));
+        return Ok(PageLink {
+            url: format!("https://nhentai.net/g/{id}/{n}/"),
+            original_hash: None,
+        });
     }
     let first = page_links(g, id, &token, 0)?;
     if let Some(link) = first.get(&n) {
@@ -202,6 +232,10 @@ pub fn page_link(g: &Gallery, n: usize) -> Result<String> {
 
 fn image_source(site: Site, path: &str) -> Result<(String, Option<String>)> {
     let doc = Html::parse_document(&request(site, path)?);
+    page_image(&doc)
+}
+
+fn page_image(doc: &Html) -> Result<(String, Option<String>)> {
     let source = doc
         .select(&css("img#img"))
         .next()
@@ -235,10 +269,20 @@ pub(super) fn page_into(g: &Gallery, n: usize, out: &mut dyn Store) -> Result<()
     let (source, reload) = image_source(g.site, link.path()).inspect_err(|_| {
         LINKS.remove_if(|(_, u, _)| u.trim_end_matches('/') == g.url.trim_end_matches('/'));
     })?;
-    match (media_into(&source, out), reload) {
+    fetch_image(g.site, link.path(), &source, reload, out)
+}
+
+fn fetch_image(
+    site: Site,
+    path: &str,
+    source: &str,
+    reload: Option<String>,
+    out: &mut dyn Store,
+) -> Result<()> {
+    match (media_into(source, out), reload) {
         (Err(e), Some(key)) if e.is::<Unavailable>() => {
-            let path = format!("{}?nl={key}", link.path());
-            let (next, _) = image_source(g.site, &path)?;
+            let path = format!("{path}?nl={key}");
+            let (next, _) = image_source(site, &path)?;
             media_into(&next, out)
         }
         (result, _) => result,
@@ -249,4 +293,4 @@ mod details;
 mod originals;
 pub use details::{Details, details, newer, refresh, unavailable};
 pub use originals::{original_bytes, original_link, original_page};
-pub(super) use originals::{original_into, refusal};
+pub(super) use originals::{original_into, refusal, source_hash};

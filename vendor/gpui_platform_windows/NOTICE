@@ -3,3 +3,4 @@ https://github.com/zed-industries/gpui/tree/531fd5df2f7fb9c6f8406f885c5254dfa575
 Koma modifies src/window.rs and src/events.rs so a failed Direct Manipulation setup disables touchpad gestures instead of preventing the window from opening.
 Koma also changes clipboard.rs and gpui_platform_windows.rs to bind writes to the active window and return Windows clipboard errors.
 Koma also changes src/window.rs so assistive tools can open and close menu buttons.
+Koma changes src/platform.rs to release the platform's COM objects before uninitializing OLE.

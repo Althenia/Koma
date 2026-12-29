@@ -420,11 +420,10 @@ fn ex_keyword_categories_use_the_exclusion_mask_alongside_file_and_advanced_sear
     filters.hash.clear();
     assert!(compile(Site::Ex, Feed::Favorites, &q, &filters).is_err());
     assert!(compile(Site::Nh, Feed::Newest, &q, &filters).is_err());
+    assert!(compile(Site::Nh, Feed::Newest, &Query::default(), &filters).is_err());
+    filters.excluded = 0;
     let shared = compile(Site::Nh, Feed::Newest, &Query::default(), &filters)?;
-    assert_eq!(
-        shared.query.text,
-        r#"-category:"manga" -category:"western" pages:>=8"#
-    );
+    assert_eq!(shared.query.text, "pages:>=8");
     assert!(shared.query.chips.is_empty() && shared.params.is_empty());
     let empty = Query {
         source: Some(Site::Ex),

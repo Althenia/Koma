@@ -1,6 +1,6 @@
-# Koma 0.4.0-alpha.2 third-party notices
+# Koma 0.4.0-alpha.3 third-party notices
 
-The packaging scripts write a CycloneDX 1.5 list alongside the packages: `Koma-0.4.0-alpha.2-sbom.cdx.json` on Windows and `Koma-0.4.0-alpha.2-macos-sbom.cdx.json` on macOS. It lists Cargo.lock entries, the WebView2 SDK and font hashes. The lockfile includes build tools and other targets. It is not a list of linked Windows libraries or a license audit.
+The packaging scripts write a CycloneDX 1.5 list alongside the packages: `Koma-0.4.0-alpha.3-sbom.cdx.json` on Windows and `Koma-0.4.0-alpha.3-macos-sbom.cdx.json` on macOS. Both lists include Cargo.lock entries and font hashes. The Windows list also includes the WebView2 SDK. The lockfile includes build tools and other targets. It is not a list of linked Windows libraries or a license audit.
 
 ## Koma
 
@@ -32,7 +32,7 @@ SOFTWARE.
 
 | Component | Use and terms | File in the installation or ZIP |
 | --- | --- | --- |
-| GPUI, gpui_platform and gpui_platform_windows 0.3.0 | Native UI and modified text input example. Koma modifies the vendored Windows backend (`vendor/gpui_platform_windows`) in `window.rs` and `events.rs` to work without touchpad gestures when Direct Manipulation is unavailable. `window.rs` also lets assistive tools open and close menu buttons. The clipboard and crate root expose checked writes with a window owner. `direct_write.rs` selects faces by family, weight and style from the app’s font collection before trying system fonts. Fallback mappings retain the collection that supplied the face. Copyright 2022 - 2025 Zed Industries, Inc. Apache-2.0. | `docs/GPUI-LICENSE` |
+| GPUI, gpui_platform and gpui_platform_windows 0.3.0 | Native UI and modified text input example. Koma modifies the vendored Windows backend (`vendor/gpui_platform_windows`) in `window.rs` and `events.rs` to work without touchpad gestures when Direct Manipulation is unavailable. `window.rs` also lets assistive tools open and close menu buttons. `platform.rs` releases COM objects before closing OLE. The clipboard and crate root expose checked writes with a window owner. `direct_write.rs` selects faces by family, weight and style from the app’s font collection before trying system fonts. Fallback mappings retain the collection that supplied the face. Copyright 2022 - 2025 Zed Industries, Inc. Apache-2.0. | `docs/GPUI-LICENSE` |
 | Noto Sans CJK SC Regular 2.004 | Embedded multilingual fallback. Adobe and Google, SIL Open Font License 1.1. | `docs/OFL-NotoSansCJK.txt` |
 | Geist Regular, Geist SemiBold and Geist Pixel Square | Embedded fonts. Copyright 2026 The Geist Project Authors (https://github.com/vercel/geist-font). SIL Open Font License 1.1. | `docs/OFL.txt` |
 | Microsoft.Web.WebView2 1.0.3537.50 | Core, WinForms and x64 loader for `login/SignIn.exe`. The WebView2 Runtime is separate. | `login/LICENSE.txt`, `login/NOTICE.txt` |

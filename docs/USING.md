@@ -8,7 +8,20 @@ The top bar holds Home, ExHentai, nhentai, Library, Downloads and Settings.
 - **Library** holds saved books, reading history and folders.
 - **Settings** has a search line and one page per subject.
 
-Sign in to ExHentai with your E-Hentai account. nhentai needs an account only for favorites and comments.
+Sign in to ExHentai with your E-Hentai account. You can search, read and download individual pages on nhentai without signing in. Favorites, comments, site archives and torrents need an account.
+
+## Choose how many books to show
+
+On a paged gallery, open **25 per page** beside the sort order. Choose **25**, **50** or **100**. Koma starts at the first page and remembers the choice separately for each site. **Previous** and **Next** move by the selected number of results. Filters, hidden books and the end of the list can leave fewer books on a page.
+
+**Book length** filters the books themselves. For example, **Up to 25** shows books with at most 25 pages. **Kind** is an ExHentai filter. On nhentai, use **All tags** or a search suggestion to pick a tag from that site.
+
+## Download a book
+
+Open a book and choose **Download** beside **Read**. You can scroll the choices without moving the button that starts the download.
+
+- **Page by page, original images** saves the site's original pages in a ZIP. On ExHentai this uses your image quota. If Koma cannot verify that a page is the original, it stops rather than saving a smaller image. Choose **Page by page, smaller images** if you prefer those. On nhentai there is only one page size.
+- **Original archive** asks ExHentai for its own ZIP. Review the quoted cost and choose whether to keep the ZIP after extraction. **Decline** or **Esc** returns to the choices without authorizing a charge.
 
 ## Import your folders
 

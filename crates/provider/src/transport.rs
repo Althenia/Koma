@@ -224,6 +224,7 @@ enum Purpose<'a> {
     Provider(Site),
     Check(&'a AtomicBool),
     Image,
+    Original,
 }
 
 fn exchange(
@@ -261,7 +262,7 @@ fn exchange(
     .context("Invalid provider request")?;
     let (client, limit, generation) = connection::snapshot()?;
     let safe_read = body.is_none()
-        && !image
+        && !matches!(purpose, Purpose::Image | Purpose::Original)
         && !url.as_str().contains("inline_set=")
         && !url.path().ends_with("/random");
     let mut attempts = 0;
@@ -313,6 +314,7 @@ fn exchange(
     };
     match res.status().as_u16() {
         200..=299 => Ok(res),
+        301..=303 | 307 | 308 if matches!(purpose, Purpose::Original) => Ok(res),
         300..=399 => bail!("Sign in or check provider access. Redirect refused."),
         401 => Ok(res),
         403 => bail!("HTTP 403. Access denied. Check your sign-in or provider challenge."),
@@ -353,6 +355,20 @@ fn exchange(
         n @ (404 | 410) => bail!("HTTP {n}. Gallery unavailable or removed."),
         n => bail!("HTTP {n}. Provider request failed."),
     }
+}
+
+/// Only the validated full-image endpoint gets the account cookie. Its file host never does.
+pub(super) fn original(url: &Url, session: u64) -> Result<Response<ureq::Body>> {
+    let site = Site::Ex;
+    ensure!(
+        url.host_str() == Some(site.host()) && url.path() == "/fullimg.php",
+        "Invalid original link"
+    );
+    let auth = account::header(site, &credentials(site)?).context("Sign in for originals.")?;
+    ensure!(session == scope(site)?, "Sign-in changed. Refresh first.");
+    let response = exchange(url, None, Some(auth), Purpose::Original)?;
+    ensure!(session == scope(site)?, "Sign-in changed. Refresh first.");
+    Ok(response)
 }
 
 pub(super) fn request(site: Site, path: &str) -> Result<String> {
@@ -418,7 +434,7 @@ pub(super) fn https(raw: &str) -> Result<Url> {
     Ok(url)
 }
 
-fn secure_url(raw: &str) -> Result<Url> {
+pub(super) fn secure_url(raw: &str) -> Result<Url> {
     let url = Url::parse(raw).context("Invalid link")?;
     ensure!(
         url.scheme() == "https"

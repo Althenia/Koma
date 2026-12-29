@@ -509,6 +509,13 @@ impl Desk {
         let Some(g) = self.active.clone() else {
             return;
         };
+        if tab != self.community.pane.tab {
+            self.reset_book_scroll();
+            self.sources.leave_review();
+        }
+        if tab == BookTab::Download {
+            self.reveal_book();
+        }
         self.community.pane.tab = tab;
         self.community.pane.all_comments = false;
         self.community.select(&g.url, cx);

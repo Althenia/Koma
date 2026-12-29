@@ -1,12 +1,15 @@
 use crate::locale::Locale;
 use koma_domain::{
-    Advanced, Gallery, LanguageStatus, Query, ResultCount, SearchOrder, SearchScope, Site, Tag,
-    TagPower,
+    Advanced, DiscoveryPreferences, Gallery, LanguageStatus, Query, ResultCount, SearchOrder,
+    SearchScope, Site, Tag, TagPower,
 };
 use koma_provider::{Facts, Feed, Paging, advanced};
 use std::collections::{HashMap, HashSet};
 
 pub const KEPT_PAGES: usize = 5;
+mod window;
+use window::Slice;
+pub use window::WindowPage;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum SourceState {
@@ -48,6 +51,10 @@ impl Search {
 
     pub fn settle(&mut self, site: Site) {
         self.query.source = Some(site);
+        // An old kind mask alone must not switch a saved nhentai favorite to Newest.
+        if site == Site::Nh {
+            self.filters.excluded = 0;
+        }
         if self.carried(site) != (self.query.clone(), self.filters.clone()) {
             self.show(site, Feed::Newest);
         }
@@ -57,6 +64,9 @@ impl Search {
         let mut sent = self.clone();
         sent.query.source = Some(site);
         let filters = &mut sent.filters;
+        if site == Site::Nh {
+            filters.excluded = 0;
+        }
         if sent.query.text.trim().is_empty() {
             filters.scope = SearchScope::Anywhere;
             filters.exclude = false;
@@ -101,8 +111,10 @@ impl Search {
 
     pub fn asked(&self, site: Site) -> Advanced {
         let mut asked = self.filters.clone();
-        if self.feed == Feed::Favorites {
+        if site == Site::Nh || self.feed == Feed::Favorites {
             asked.excluded = 0;
+        }
+        if self.feed == Feed::Favorites {
             asked.min_pages = None;
             asked.max_pages = None;
             asked.rating = None;
@@ -130,7 +142,9 @@ impl Search {
         let since = |age: &str| age_days(age).map(|days| now.saturating_sub(days as u64 * 86_400));
         a.min_pages.is_none_or(|least| g.pages >= least as usize)
             && a.max_pages.is_none_or(|most| g.pages <= most as usize)
-            && (a.excluded == 0 || kind.is_some_and(|kind| a.matches_category(&kind.name)))
+            && (g.site != Site::Ex
+                || a.excluded == 0
+                || kind.is_some_and(|kind| a.matches_category(&kind.name)))
             && (!a.has_language_filter()
                 || g.matches_languages(&a.effective_languages(), a.language_status))
             && a.rating
@@ -173,7 +187,6 @@ impl Search {
                 } else {
                     given.language_status
                 },
-                excluded: given.excluded,
                 min_pages: given.min_pages,
                 max_pages: given.max_pages,
                 min_favorites: given.min_favorites,
@@ -195,7 +208,6 @@ impl Search {
                 } else {
                     given.language_status
                 },
-                excluded: given.excluded,
                 min_pages: given.min_pages,
                 max_pages: given.max_pages,
                 min_favorites: given.min_favorites,
@@ -264,7 +276,10 @@ impl Search {
 pub struct Request {
     pub site: Site,
     pub search: Search,
+    pub size: usize,
     pub cursor: Option<String>,
+    slice: Slice,
+    adjacent: Vec<String>,
     serial: u64,
 }
 
@@ -279,6 +294,7 @@ pub struct GalleryTag {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Page {
     pub rows: Vec<Gallery>,
+    pub window: WindowPage,
     pub paging: Paging,
     pub count: Option<ResultCount>,
     pub announcement: Option<String>,
@@ -314,29 +330,44 @@ struct Left {
     scroll: f32,
 }
 
+// Only a successful response commits the navigation or replaces the history.
+#[derive(Clone, Copy)]
+enum Visit {
+    Start,
+    Refresh,
+    Jump,
+    Previous,
+    Next(f32),
+}
+
 pub struct SiteList {
     pub search: Search,
+    size: usize,
     state: SourceState,
     shown: Option<Page>,
     cursor: Option<String>,
-    pending: Option<Request>,
+    pending: Option<(Request, Visit)>,
     trail: Vec<Left>,
-    leaving: Option<f32>,
     newest: Option<u64>,
 }
 
 impl SiteList {
-    fn new(site: Site) -> Self {
+    fn new(site: Site, size: usize) -> Self {
         Self {
             search: Search::new(site),
+            size,
             state: SourceState::Idle,
             shown: None,
             cursor: None,
             pending: None,
             trail: vec![],
-            leaving: None,
             newest: None,
         }
+    }
+    pub fn page_size(&self) -> usize {
+        self.pending
+            .as_ref()
+            .map_or(self.size, |(request, _)| request.size)
     }
     pub fn state(&self) -> &SourceState {
         &self.state
@@ -352,14 +383,13 @@ impl SiteList {
             && self
                 .shown
                 .as_ref()
-                .is_some_and(|page| page.rows.is_empty() && page.paging.next.is_none())
+                .is_some_and(|page| page.rows.is_empty() && !self.has_next())
     }
     pub fn has_previous(&self) -> bool {
         !self.trail.is_empty()
-            || self
-                .shown
-                .as_ref()
-                .is_some_and(|page| page.paging.previous.is_some())
+            || self.shown.as_ref().is_some_and(|page| {
+                page.paging.previous.is_some() || page.window.previous.is_some()
+            })
     }
     pub fn has_trail(&self) -> bool {
         !self.trail.is_empty()
@@ -367,7 +397,7 @@ impl SiteList {
     pub fn has_next(&self) -> bool {
         self.shown
             .as_ref()
-            .is_some_and(|page| page.paging.next.is_some())
+            .is_some_and(|page| page.paging.next.is_some() || page.window.next.is_some())
     }
     pub fn takes_gallery(&self) -> bool {
         self.search.feed != Feed::Favorites
@@ -422,15 +452,18 @@ pub struct Catalog {
 
 impl Default for Catalog {
     fn default() -> Self {
-        Self {
-            serial: 0,
-            ex: SiteList::new(Site::Ex),
-            nh: SiteList::new(Site::Nh),
-        }
+        Self::new(&DiscoveryPreferences::default())
     }
 }
 
 impl Catalog {
+    pub fn new(prefs: &DiscoveryPreferences) -> Self {
+        Self {
+            serial: 0,
+            ex: SiteList::new(Site::Ex, prefs.books_per_page(Site::Ex)),
+            nh: SiteList::new(Site::Nh, prefs.books_per_page(Site::Nh)),
+        }
+    }
     pub fn list(&self, site: Site) -> &SiteList {
         if site == Site::Nh { &self.nh } else { &self.ex }
     }
@@ -454,18 +487,25 @@ impl Catalog {
     }
 
     pub fn begin(&mut self, site: Site) -> Request {
-        let list = self.list_mut(site);
-        list.trail.clear();
-        list.newest = None;
-        self.load(site, None, None)
+        self.resize(site, self.list(site).page_size())
+    }
+    /// Re-page from the beginning. Until it succeeds, the displayed rows,
+    /// their navigation history and the saved preference still belong together.
+    pub fn resize(&mut self, site: Site, size: usize) -> Request {
+        self.load(site, None, Slice::default(), Visit::Start, size)
     }
     pub fn refresh(&mut self, site: Site) -> Request {
         let list = self.list(site);
-        let (cursor, leaving) = list.pending.as_ref().map_or_else(
-            || (list.cursor.clone(), None),
-            |request| (request.cursor.clone(), list.leaving),
-        );
-        self.load(site, cursor, leaving)
+        if list.pending.is_some() || list.page().is_none() {
+            return self.repeat(site);
+        }
+        self.load(
+            site,
+            list.cursor.clone(),
+            list.page().map(|p| p.window.start).unwrap_or_default(),
+            Visit::Refresh,
+            list.size,
+        )
     }
     pub fn sent(&self, site: Site) -> Result<Vec<String>, String> {
         let list = self.list(site);
@@ -491,27 +531,58 @@ impl Catalog {
                 .iter()
                 .map(|(name, value)| format!("{name}={value}")),
         );
-        if self.list(site).pages().is_some() {
+        if let Some(page) = list.page().filter(|p| !p.window.sources.is_empty()) {
+            for cursor in &page.window.sources {
+                if page.paging.numbered.is_some() {
+                    lines.push(format!("page={cursor}"));
+                } else if cursor.contains('=') {
+                    lines.extend(cursor.split('&').map(str::to_owned));
+                }
+            }
+        } else if self.list(site).pages().is_some() {
             lines.push(format!("page={}", list.cursor.as_deref().unwrap_or("1")));
         } else if let Some(cursor) = list.cursor.as_deref().filter(|cursor| cursor.contains('=')) {
             lines.extend(cursor.split('&').map(str::to_owned));
         }
         Ok(lines)
     }
-    fn load(&mut self, site: Site, cursor: Option<String>, leaving: Option<f32>) -> Request {
+    fn load(
+        &mut self,
+        site: Site,
+        cursor: Option<String>,
+        slice: Slice,
+        visit: Visit,
+        size: usize,
+    ) -> Request {
         self.serial += 1;
         let serial = self.serial;
         let list = self.list_mut(site);
+        let adjacent = match (visit, list.page()) {
+            (Visit::Next(_) | Visit::Previous, Some(page)) => {
+                page.rows.iter().map(identity).collect()
+            }
+            (Visit::Refresh, Some(page)) => page.window.adjacent.clone(),
+            _ => Vec::new(),
+        };
         let request = Request {
             site,
+            size,
             search: list.search.sent(site),
             cursor,
+            slice,
+            adjacent,
             serial,
         };
-        list.leaving = leaving;
         list.state = SourceState::Loading;
-        list.pending = Some(request.clone());
+        list.pending = Some((request.clone(), visit));
         request
+    }
+
+    fn repeat(&mut self, site: Site) -> Request {
+        let Some((request, visit)) = self.list_mut(site).pending.take() else {
+            return self.begin(site);
+        };
+        self.load(site, request.cursor, request.slice, visit, request.size)
     }
 
     pub fn turn(&mut self, site: Site, to: Move, scroll: f32) -> Step {
@@ -523,15 +594,27 @@ impl Catalog {
             return Step::Stay;
         };
         let paging = page.paging.clone();
-        let forward = to == Move::Next;
         if to == Move::Previous
             && let Some(left) = list.trail.pop()
         {
             list.shown = Some(left.page);
             list.cursor = left.cursor;
+            list.pending = None;
             list.state = SourceState::Ready;
             return Step::Restored(left.scroll);
         }
+        let partial = match to {
+            Move::Next => page.window.next.clone(),
+            Move::Previous => page.window.previous.clone(),
+            _ => None,
+        };
+        let slice = Slice {
+            stride: page.window.start.stride,
+            backward: site == Site::Ex
+                && paging.numbered.is_none()
+                && matches!(to, Move::Previous | Move::Last),
+            skip: 0,
+        };
         let cursor = match to {
             Move::First => paging.first,
             Move::Previous => paging.previous,
@@ -540,19 +623,23 @@ impl Catalog {
             Move::Page(number) => paging
                 .at_page(number)
                 .filter(|_| paging.numbered.is_some_and(|(at, _)| at != number)),
-            Move::Date(date) => paging.at_date(&date),
+            Move::Date(ref date) => paging.at_date(date),
             Move::Gallery(number) => list
                 .takes_gallery()
                 .then(|| format!("next={}", number.saturating_add(1))),
             Move::Percent(percent) => list.at_percent(percent),
         };
-        if cursor.is_none() {
+        if cursor.is_none() && partial.is_none() {
             return Step::Stay;
         }
-        if !forward {
-            list.trail.clear();
-        }
-        Step::Load(Box::new(self.load(site, cursor, forward.then_some(scroll))))
+        let (cursor, slice) = partial.unwrap_or((cursor, slice));
+        let visit = match to {
+            Move::Next => Visit::Next(scroll),
+            Move::Previous => Visit::Previous,
+            _ => Visit::Jump,
+        };
+        let size = list.size;
+        Step::Load(Box::new(self.load(site, cursor, slice, visit, size)))
     }
 
     pub fn retry(&mut self, site: Site) -> Option<Request> {
@@ -566,12 +653,7 @@ impl Catalog {
         ) {
             return None;
         }
-        let (cursor, leaving) = list
-            .pending
-            .as_ref()
-            .map(|request| (request.cursor.clone(), list.leaving))
-            .unwrap_or_default();
-        Some(self.load(site, cursor, leaving))
+        Some(self.repeat(site))
     }
 
     pub fn cancel(&mut self, site: Site) {
@@ -586,21 +668,13 @@ impl Catalog {
         if list.state != SourceState::Idle {
             return None;
         }
-        let left = list
-            .pending
-            .as_ref()
-            .map(|request| (request.cursor.clone(), list.leaving));
-        Some(match left {
-            Some((cursor, leaving)) => self.load(site, cursor, leaving),
-            None => self.begin(site),
-        })
+        Some(self.repeat(site))
     }
 
     pub fn dismiss(&mut self, site: Site) {
         let list = self.list_mut(site);
         if list.shown.is_some() && matches!(list.state, SourceState::Failed(_)) {
             list.pending = None;
-            list.leaving = None;
             list.state = SourceState::Ready;
         }
     }
@@ -609,7 +683,6 @@ impl Catalog {
         let list = self.list_mut(site);
         if list.loading() {
             list.pending = None;
-            list.leaving = None;
             list.state = if list.shown.is_some() {
                 SourceState::Ready
             } else {
@@ -622,7 +695,7 @@ impl Catalog {
         self.cancel(site);
         let fresh = SiteList {
             search: self.list(site).search.clone(),
-            ..SiteList::new(site)
+            ..SiteList::new(site, self.list(site).size)
         };
         std::mem::replace(self.list_mut(site), fresh)
     }
@@ -634,17 +707,29 @@ impl Catalog {
         let search = self.list(site).search.clone();
         *self.list_mut(site) = SiteList {
             search,
-            ..SiteList::new(site)
+            ..SiteList::new(site, self.list(site).size)
         };
     }
 
     pub fn finish(&mut self, request: Request, result: Result<Page, String>) -> bool {
         let list = self.list_mut(request.site);
-        if !list.loading() || list.pending.as_ref() != Some(&request) {
+        let Some((pending, visit)) = &list.pending else {
+            return false;
+        };
+        if !list.loading() || pending != &request {
             return false;
         }
+        let visit = *visit;
         match result {
             Ok(mut page) => {
+                if matches!(visit, Visit::Start | Visit::Jump) {
+                    list.trail.clear();
+                }
+                if matches!(visit, Visit::Start) {
+                    list.size = request.size;
+                    list.newest = None;
+                }
+                page.window.adjacent = request.adjacent;
                 let mut seen = HashSet::new();
                 page.rows
                     .retain(|g| g.site == request.site && seen.insert(identity(g)));
@@ -655,7 +740,7 @@ impl Catalog {
                 list.newest = list.newest.max(newest_id(&page.rows));
                 let left = list.shown.replace(page);
                 let cursor = std::mem::replace(&mut list.cursor, request.cursor);
-                if let (Some(scroll), Some(page)) = (list.leaving.take(), left) {
+                if let (Visit::Next(scroll), Some(page)) = (visit, left) {
                     list.trail.push(Left {
                         page,
                         cursor,

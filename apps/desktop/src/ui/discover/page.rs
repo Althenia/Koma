@@ -88,7 +88,7 @@ impl Desk {
         if a.language_status != LanguageStatus::Any {
             parts.push(self.tr(a.language_status.label()).to_lowercase());
         }
-        if a.excluded != 0 {
+        if search.query.source != Some(Site::Nh) && a.excluded != 0 {
             let kinds = CATEGORIES
                 .iter()
                 .filter(|(_, bit)| a.category_selected(*bit))
@@ -390,10 +390,31 @@ impl Desk {
         } else {
             self.tr("{n} more").replace("{n}", &more.to_string())
         };
-        let button = self.drop_word(cx, id, label, self.layer_open(id), move |s, w, c| {
-            s.toggle_layer(id, w, c)
-        });
-        self.under(cx, button, id, 240., false, items)
+        self.result_menu(cx, id, label, || items)
+    }
+
+    fn result_menu(
+        &self,
+        cx: &Context<Self>,
+        id: &'static str,
+        label: String,
+        choices: impl FnOnce() -> Vec<MenuItem>,
+    ) -> AnyElement {
+        let open = self.layer_open(id);
+        let word = self.drop_word(cx, id, label, open, move |s, w, c| s.toggle_layer(id, w, c));
+        let mut slot = div().relative().flex_shrink_0().child(word);
+        if open {
+            let menu = self.menu(cx, format!("{id}-menu"), choices());
+            slot = slot.child(
+                deferred(
+                    anchored()
+                        .snap_to_window_with_margin(px(8.))
+                        .child(self.popover(Some(240.), menu)),
+                )
+                .with_priority(2),
+            );
+        }
+        slot.into_any_element()
     }
 
     fn language_row(&self, site: Site, cx: &Context<Self>) -> Div {
@@ -508,7 +529,7 @@ impl Desk {
                 s.toggle_layer(FILTERS, w, c)
             }),
         );
-        word_row("Pages", words, self.theme())
+        word_row("Book length", words, self.theme())
     }
 
     fn worth_row(&self, site: Site, cx: &Context<Self>) -> Div {
@@ -614,12 +635,12 @@ impl Desk {
         if ranked(self.search_of(site).feed) {
             return div().pt(px(12.)).child(self.show_row(site, cx));
         }
+        let mut left = vec![self.show_row(site, cx), self.language_row(site, cx)];
+        if site == Site::Ex {
+            left.push(self.kind_row(site, cx));
+        }
         facets(
-            vec![
-                self.show_row(site, cx),
-                self.language_row(site, cx),
-                self.kind_row(site, cx),
-            ],
+            left,
             vec![
                 self.pages_row(site, cx),
                 self.worth_row(site, cx),
@@ -658,9 +679,17 @@ impl Desk {
                 )
                 .child(filters);
         }
+        // Keep the return to results reachable, including when long labels wrap.
+        let room = self.viewport.1 - frame::BAR - QUERY - 72.;
         column()
             .flex_shrink_0()
-            .child(self.facet_rows(site, cx))
+            .child(
+                div()
+                    .id("compact-facets")
+                    .max_h(px(room.max(0.)))
+                    .overflow_y_scroll()
+                    .child(self.facet_rows(site, cx)),
+            )
             .child(
                 div()
                     .flex()
@@ -868,7 +897,9 @@ impl Desk {
                 .tr("Page {n} of {total}")
                 .replace("{n}", &at.to_string())
                 .replace("{total}", &last.to_string()),
-            (None, None) => String::new(),
+            (None, None) => self
+                .tr("{n} books on this page")
+                .replace("{n}", &page.rows.len().to_string()),
         }
     }
 
@@ -1089,6 +1120,32 @@ impl Desk {
         )
     }
 
+    fn books_per_page(&self, site: Site, cx: &Context<Self>) -> AnyElement {
+        let current = self.catalog.list(site).page_size();
+        let label = self.tr("{n} per page").replace("{n}", &current.to_string());
+        self.result_menu(cx, "books-per-page", label, || {
+            BOOKS_PER_PAGE
+                .into_iter()
+                .map(|size| {
+                    let label = self
+                        .tr("{n} books per page")
+                        .replace("{n}", &size.to_string());
+                    MenuItem::new(format!("books-per-page-{size}"), label, move |s, _, _| {
+                        if s.catalog.list(site).page_size() != size {
+                            if s.sites.timer.is_some() {
+                                s.submit_search(site, Some(size));
+                            } else {
+                                let request = s.catalog.resize(site, size);
+                                s.send_request(request);
+                            }
+                        }
+                    })
+                    .on(size == current)
+                })
+                .collect()
+        })
+    }
+
     fn books_bar(&self, site: Site, cx: &Context<Self>) -> Div {
         let t = self.theme();
         let list = self.catalog.list(site);
@@ -1122,6 +1179,9 @@ impl Desk {
                 }),
             );
         } else {
+            if list.search.paged() {
+                right.push(self.books_per_page(site, cx));
+            }
             let mut controls = self.wall_controls(cx);
             if site == Site::Ex && feed == Feed::Favorites && !controls.is_empty() {
                 controls[0] = self.favorite_order(site, cx);

@@ -514,6 +514,11 @@ impl Plan {
         order
     }
 
+    pub fn show_book(&self, view: f32, strip: f32) -> Option<f32> {
+        let fits = self.band?.height + LEAD <= view;
+        self.opening(view, if fits { 0. } else { strip })
+    }
+
     pub fn opening(&self, view: f32, strip: f32) -> Option<f32> {
         let band = self.band?;
         let row = band.row - LEAD;

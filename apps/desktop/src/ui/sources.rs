@@ -58,6 +58,11 @@ impl Drop for Sources {
     }
 }
 impl Sources {
+    pub(super) fn leave_review(&mut self) -> bool {
+        self.preview.remove = false;
+        self.preview.choice.take().is_some()
+    }
+
     pub(super) fn account_changed(&mut self) {
         self.account = self.account.wrapping_add(1);
         if let Some(stop) = &self.preview.stop {
@@ -403,8 +408,11 @@ impl Desk {
         state.stop = Some(stop.clone());
         state.notice = notice.into();
         state.failed = false;
-        state.choice = None;
         state.reading = matches!(work, Work::Preview(_));
+        if !state.reading {
+            state.choice = None;
+            state.remove = false;
+        }
         let flag = stop.clone();
         let job = cx.background_spawn(async move { work.run(&book, &flag) });
         cx.spawn(async move |view, cx| {
@@ -422,17 +430,9 @@ impl Desk {
                     }
                     Ok(Answer::Preview(slot, list)) => {
                         listed = true;
-                        state.notice = if list.offers().is_empty() {
-                            "No available files for this gallery."
-                        } else {
-                            "Review the source and price before submitting."
-                        }
-                        .into();
-                        if let Some(index) = list.preferred(s.lib.transfer_options.archive_original)
-                            && slot == 0
-                        {
-                            state.choice = Some((slot, index));
-                        }
+                        // A torrent lookup must not change a choice or announce that
+                        // the whole book is unavailable when only torrents are absent.
+                        state.notice.clear();
                         state.lists[slot] = Some(*list);
                     }
                     Ok(Answer::Message(message)) => state.notice = message,
@@ -443,6 +443,11 @@ impl Desk {
                         s.refresh_offline();
                         s.invalidate();
                         s.save();
+                    }
+                    Err(e) if state.reading => {
+                        // A failed lookup for another source cannot dismiss an open price review.
+                        state.failed = true;
+                        state.notice = e.to_string();
                     }
                     Err(e) => state.error(e.to_string()),
                 }
@@ -463,6 +468,9 @@ impl Desk {
         let Some(g) = self.active.clone().filter(|g| g.site != Site::Local) else {
             return;
         };
+        if g.site == Site::Nh && self.settings.signed_out(Site::Nh) {
+            return;
+        }
         if self.sources.preview.stop.is_some() {
             return;
         }
@@ -523,66 +531,71 @@ impl Desk {
     }
     fn offer_row(
         &self,
-        g: &Gallery,
         slot: usize,
         index: usize,
         offer: &provider::Offer,
         cx: &Context<Self>,
     ) -> Div {
-        let t = self.theme();
-        let state = &self.sources.preview;
         let outdated = "Outdated torrent · May not match this gallery version";
-        if state.choice != Some((slot, index)) {
-            let mut actions = row().gap(px(14.));
-            if let Some(link) = offer.magnet() {
-                let copied = link.clone();
-                actions = actions.child(self.button(
-                    cx,
-                    format!("source-copy-{slot}-{index}"),
-                    ButtonKind::Quiet,
-                    "Copy link",
-                    move |s, _, cx| {
-                        s.sources.preview.notice =
-                            copy_magnet(&copied, |text| copy_text(text, cx), CLIPBOARD_BUSY).into();
-                    },
-                ));
-                actions = actions.child(self.button(
-                    cx,
-                    format!("source-magnet-{slot}-{index}"),
-                    ButtonKind::Quiet,
-                    "Open in torrent app",
-                    move |s, _, cx| s.open_magnet(link.clone(), cx),
-                ));
-            }
+        let mut actions = row().gap(px(14.));
+        if let Some(link) = offer.magnet() {
+            let copied = link.clone();
             actions = actions.child(self.button(
                 cx,
-                format!("source-review-{slot}-{index}"),
+                format!("source-copy-{slot}-{index}"),
                 ButtonKind::Quiet,
-                "Choose",
-                move |s, _, _| s.sources.preview.choice = Some((slot, index)),
+                "Copy link",
+                move |s, _, cx| {
+                    s.sources.preview.notice =
+                        copy_magnet(&copied, |text| copy_text(text, cx), CLIPBOARD_BUSY).into();
+                },
             ));
-            let detail = if offer.outdated {
-                format!("{} · {}", offer.detail, self.tr(outdated))
-            } else {
-                offer.detail.clone()
-            };
-            return self.way(
-                offer.title.clone(),
-                detail,
-                "",
-                false,
-                actions.into_any_element(),
-            );
+            actions = actions.child(self.button(
+                cx,
+                format!("source-magnet-{slot}-{index}"),
+                ButtonKind::Quiet,
+                "Open in torrent app",
+                move |s, _, cx| s.open_magnet(link.clone(), cx),
+            ));
         }
-        let mut item = column()
-            .gap(px(4.))
-            .py(px(8.))
-            .border_b_1()
-            .border_color(rgb(t.rule))
-            .child(title(offer.title.clone()))
-            .child(meta(offer.detail.clone(), t));
+        actions = actions.child(self.button(
+            cx,
+            format!("source-review-{slot}-{index}"),
+            ButtonKind::Quiet,
+            "Choose",
+            move |s, _, _| {
+                s.sources.preview.choice = Some((slot, index));
+                s.sources.preview.remove = false;
+            },
+        ));
+        let detail = if offer.outdated {
+            format!("{} · {}", offer.detail, self.tr(outdated))
+        } else {
+            offer.detail.clone()
+        };
+        self.way(
+            offer.title.clone(),
+            detail,
+            "",
+            false,
+            actions.into_any_element(),
+        )
+    }
+
+    pub(super) fn source_review(&self, g: &Gallery, cx: &Context<Self>) -> Option<Div> {
+        let state = &self.sources.preview;
+        if state.gallery != g.url {
+            return None;
+        }
+        let (slot, index) = state.choice?;
+        let offer = state.lists[slot].as_ref()?.offers().get(index)?;
+        let t = self.theme();
+        let mut item = column().gap(px(8.));
         if offer.outdated {
-            item = item.child(meta(outdated, t).text_color(rgb(t.amber)));
+            item = item.child(
+                meta("Outdated torrent · May not match this gallery version", t)
+                    .text_color(rgb(t.amber)),
+            );
         }
         item = item.child(
             meta(
@@ -621,26 +634,53 @@ impl Desk {
                 );
             }
         }
-        item.child(
-            row()
-                .gap(px(20.))
-                .child(self.button(
-                    cx,
-                    "source-authorize",
-                    ButtonKind::Primary,
-                    offer.authorization(),
-                    move |s, _, cx| s.begin_source_save(slot, index, cx),
-                ))
-                .child(self.button(
-                    cx,
-                    "source-decline",
-                    ButtonKind::Quiet,
-                    "Decline",
-                    |s, _, _| {
-                        s.sources.preview.choice = None;
-                        s.sources.preview.remove = false;
-                    },
-                )),
+        let authorize = self
+            .tr(offer.authorization())
+            .replace("{price}", offer.archive_price().unwrap_or_default());
+        Some(
+            column()
+                .h_full()
+                .min_h_0()
+                .gap(px(8.))
+                .child(
+                    row()
+                        .flex_shrink_0()
+                        .flex_wrap()
+                        .child(title(self.translated(&offer.title)))
+                        .child(meta(self.translated(&offer.detail), t)),
+                )
+                .child(
+                    div()
+                        .id("source-terms")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .child(item),
+                )
+                .child(
+                    row()
+                        .flex_shrink_0()
+                        .gap(px(16.))
+                        .pt(px(8.))
+                        .border_t_1()
+                        .border_color(rgb(t.rule))
+                        .child(self.button(
+                            cx,
+                            "source-authorize",
+                            ButtonKind::Primary,
+                            authorize,
+                            move |s, _, cx| s.begin_source_save(slot, index, cx),
+                        ))
+                        .child(self.button(
+                            cx,
+                            "source-decline",
+                            ButtonKind::Quiet,
+                            "Decline",
+                            |s, _, _| {
+                                s.sources.leave_review();
+                            },
+                        )),
+                ),
         )
     }
     pub(super) fn source_actions(&self, g: &Gallery, cx: &Context<Self>) -> AnyElement {
@@ -657,6 +697,23 @@ impl Desk {
         let mut panel = column()
             .gap(px(4.))
             .child(self.archive_rows(Some(&g.url), cx));
+        if g.site == Site::Nh && self.settings.signed_out(Site::Nh) {
+            // Public pages are downloadable without a site archive session.
+            return panel
+                .child(
+                    row()
+                        .gap(px(16.))
+                        .child(meta("Site archives and torrents require an account.", t).flex_1())
+                        .child(self.button(
+                            cx,
+                            "source-sign-in",
+                            ButtonKind::Quiet,
+                            "Sign in to nhentai",
+                            |s, _, _| s.sign_in(Site::Nh),
+                        )),
+                )
+                .into_any_element();
+        }
         if local {
             let saved = g.clone();
             panel = panel.child(self.button(
@@ -679,8 +736,12 @@ impl Desk {
                 if let Some(list) = list
                     && !list.offers().is_empty()
                 {
-                    for (index, offer) in list.offers().iter().enumerate() {
-                        panel = panel.child(self.offer_row(g, slot, index, offer, cx));
+                    let preferred = list.preferred(self.lib.transfer_options.archive_original);
+                    for index in preferred
+                        .into_iter()
+                        .chain((0..list.offers().len()).filter(|i| Some(*i) != preferred))
+                    {
+                        panel = panel.child(self.offer_row(slot, index, &list.offers()[index], cx));
                     }
                     continue;
                 }

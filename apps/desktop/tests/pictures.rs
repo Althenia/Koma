@@ -63,3 +63,69 @@ fn sizes_read_like_the_disk_shows_them() {
         assert_eq!(size_text(bytes), text);
     }
 }
+
+fn tie_times(folder: &std::path::Path) {
+    let time = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+    let mut tied = 0;
+    for entry in fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        let file = fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(time).unwrap();
+        drop(file);
+        assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), time);
+        tied += 1;
+    }
+    assert_eq!(tied, 4);
+}
+
+#[test]
+fn the_latest_loads_and_writes_stay_when_all_file_times_are_the_same() {
+    for names in [["a", "b", "c", "d"], ["d", "c", "b", "a"]] {
+        let [loaded, rewritten, oldest, older] = names;
+        let oldest_first = [
+            (oldest, vec![3; 40]),
+            (older, vec![4; 40]),
+            (loaded, vec![1; 40]),
+            (rewritten, vec![5; 40]),
+        ];
+        for (limit, added, gone) in [
+            (120, false, 1),
+            (80, false, 2),
+            (40, false, 3),
+            (160, true, 2),
+        ] {
+            let case = format!("{names:?}, limit {limit}, added {added}");
+            let home = tempfile::tempdir().unwrap();
+            let folder = home.path().join("Pictures");
+            let pictures = Pictures::new(folder.clone());
+            pictures.set_limit(160);
+            for (name, byte) in names.into_iter().zip(1..) {
+                pictures.store(name, &[byte; 40]).unwrap();
+            }
+            assert_eq!(pictures.load(loaded), Some(vec![1; 40]), "{case}");
+            pictures.store(rewritten, &[5; 40]).unwrap();
+            assert_eq!(pictures.size(), 160, "{case}");
+            tie_times(&folder);
+
+            if added {
+                pictures.store("new", &[6; 40]).unwrap();
+            } else {
+                pictures.set_limit(limit);
+            }
+
+            let left = 4 - gone + usize::from(added);
+            assert_eq!(pictures.size(), 40 * left as u64, "{case}");
+            assert!(pictures.size() <= limit, "{case}");
+            assert_eq!(fs::read_dir(&folder).unwrap().count(), left, "{case}");
+            for (at, (name, bytes)) in oldest_first.iter().enumerate() {
+                let expected = (at >= gone).then(|| bytes.clone());
+                assert_eq!(pictures.load(name), expected, "{case}, picture {name}");
+            }
+            assert_eq!(
+                pictures.load("new"),
+                added.then(|| vec![6; 40]),
+                "{case}, new picture"
+            );
+        }
+    }
+}

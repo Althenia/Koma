@@ -76,6 +76,19 @@ pub struct WindowsPlatform {
     has_package_identity: bool,
     app_identity: RefCell<Option<(String, String)>>,
     system_notifications: RefCell<SystemNotificationState>,
+    // Keep last: Rust drops fields in declaration order. The shell drop helper
+    // and other COM objects must release their interfaces before OLE shuts down.
+    _ole: OleApartment,
+}
+
+struct OleApartment;
+
+impl Drop for OleApartment {
+    fn drop(&mut self) {
+        // SAFETY: created only after successful OleInitialize. WindowsPlatform
+        // is thread-bound, so this balances initialization on the same thread.
+        unsafe { OleUninitialize() }
+    }
 }
 
 pub(crate) struct WindowsPlatformInner {
@@ -190,6 +203,7 @@ impl WindowsPlatform {
         unsafe {
             OleInitialize(None).context("unable to initialize Windows OLE")?;
         }
+        let ole = OleApartment;
         // A platform that can become windowed needs the real text system from the start: the app
         // keeps the one it's created with.
         let text_system: Arc<dyn PlatformTextSystem> = if !headless {
@@ -291,6 +305,7 @@ impl WindowsPlatform {
             drop_target_helper,
             app_identity: RefCell::new(None),
             system_notifications: RefCell::new(system_notifications),
+            _ole: ole,
         })
     }
 
@@ -1525,7 +1540,6 @@ impl Drop for WindowsPlatform {
             DestroyWindow(self.handle)
                 .context("Destroying platform window")
                 .log_err();
-            OleUninitialize();
         }
     }
 }

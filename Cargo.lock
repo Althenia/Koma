@@ -2629,7 +2629,7 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
 name = "koma-desktop"
-version = "0.4.0-alpha.2"
+version = "0.4.0-alpha.3"
 dependencies = [
  "anyhow",
  "argon2",
@@ -2663,7 +2663,7 @@ dependencies = [
 
 [[package]]
 name = "koma-domain"
-version = "0.4.0-alpha.2"
+version = "0.4.0-alpha.3"
 dependencies = [
  "httpdate",
  "regex",
@@ -2677,7 +2677,7 @@ dependencies = [
 
 [[package]]
 name = "koma-provider"
-version = "0.4.0-alpha.2"
+version = "0.4.0-alpha.3"
 dependencies = [
  "anyhow",
  "httpdate",

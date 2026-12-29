@@ -9,8 +9,8 @@ from app import KEYS, SIZES, DeadRoute, Releases, Sites, World, bundle, end, pic
 
 ALL = []
 DEBUG = None
-VERSION = "0.4.0-alpha.2"
-NEWER = "0.4.0-alpha.3"
+VERSION = "0.4.0-alpha.3"
+NEWER = "0.4.0-alpha.4"
 TITLE = 32
 BAR = 68
 NARROW = 1000
@@ -139,7 +139,7 @@ def labels_are_whole_where_there_is_room_in_every_language(work, binary, views):
             world.resize(1366, 768)
             for chord, names in (("cmd+4", (("import-folders", "SemiBold", 26), ("wall-sort", "Regular", 20),
                                             ("wall-view", "Regular", 20))),
-                                 ("cmd+3", (("more-languages", "Regular", 20), ("more-kinds", "Regular", 20))),
+                                 ("cmd+3", (("more-languages", "Regular", 20),)),
                                  ("cmd+5", (("download-options", "Regular", 20),)),
                                  # The dead route makes the book's details fail, so its panel offers another try.
                                  ("cmd+4", (("detail-retry", "Regular", 0), ("detail-transfers", "Regular", 26),
@@ -609,8 +609,25 @@ def similar_books_open_and_lead_back_to_the_original(work, views):
 
 
 @site_flow
+def a_gallery_size_changes_the_result_window_not_the_length_of_a_book(work, views):
+    with stand_in(work, "cmd+3") as (world, server):
+        server.seen.clear()
+        world.press("books-per-page")
+        world.press("books-per-page-50")
+        asked(world, server, "page=2", "the larger result window never loads the second half")
+        world.until(lambda: not world.find("stop-search"), "the larger window never settled", 20)
+        world.press("site-pager-next")
+        asked(world, server, "page=4", "Next must open books 51 through 100")
+        world.until(lambda: world.find("book-*-https://nhentai.net/g/3001/"), "Next skipped a provider page", 20)
+        world.press("site-pager-previous")
+        world.until(lambda: world.find("book-*-https://nhentai.net/g/1001/"), "Previous lost the first window", 20)
+        world.capture(views / "site-books-per-page.png")
+
+
+@site_flow
 def a_numbered_list_jumps_by_percent_and_by_ten_pages(work, views):
     with stand_in(work, "cmd+3") as (world, server):
+        assert not world.find("kind-*") and not world.find("more-kinds"), "ExHentai kinds leaked to nhentai"
         for control, page in (("jump-pct-50", 15), ("jump-p-p10", 25), ("jump-p-m10", 15)):
             server.seen.clear()
             world.press("site-pager-date")

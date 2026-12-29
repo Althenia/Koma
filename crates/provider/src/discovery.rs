@@ -23,6 +23,8 @@ pub struct Facts {
 #[derive(Debug, Default)]
 pub struct SearchPage {
     pub rows: Vec<Gallery>,
+    /// Width of a numbered provider page and original slots before hidden rows were removed.
+    pub slots: Option<(u32, HashMap<String, u32>)>,
     pub paging: Paging,
     pub lists: Vec<(String, u64)>,
     pub added: Option<(u64, u64)>,
@@ -437,6 +439,7 @@ fn forum_listing(
     paging.position = range.filter(|_| reliable_count);
     Ok(SearchPage {
         rows: found,
+        slots: None,
         paging,
         added,
         facts,

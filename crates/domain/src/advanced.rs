@@ -396,6 +396,16 @@ pub struct QuickSearch {
 }
 
 impl QuickSearch {
+    /// Keep older named searches distinct on disk, even if the only difference
+    /// was an ExHentai kind that nhentai cannot use.
+    pub fn effective_filters(&self) -> Advanced {
+        let mut filters = self.filters.clone();
+        if self.query.source == Some(Site::Nh) {
+            filters.excluded = 0;
+        }
+        filters
+    }
+
     pub(crate) fn same_search(&self, other: &Self) -> bool {
         self.feed == other.feed
             && self.filters == other.filters
@@ -469,6 +479,35 @@ pub struct DiscoveryPreferences {
     pub hide_history: bool,
     pub translate_history: bool,
     pub watched: Option<(Query, Advanced)>,
+    pub ex_books: usize,
+    pub nh_books: usize,
+}
+
+pub const BOOKS_PER_PAGE: [usize; 3] = [25, 50, 100];
+
+impl DiscoveryPreferences {
+    pub fn books_per_page(&self, site: Site) -> usize {
+        let size = if site == Site::Nh {
+            self.nh_books
+        } else {
+            self.ex_books
+        };
+        if BOOKS_PER_PAGE.contains(&size) {
+            size
+        } else {
+            BOOKS_PER_PAGE[0]
+        }
+    }
+
+    pub fn set_books_per_page(&mut self, site: Site, size: usize) {
+        if BOOKS_PER_PAGE.contains(&size) {
+            match site {
+                Site::Ex => self.ex_books = size,
+                Site::Nh => self.nh_books = size,
+                Site::Local => {}
+            }
+        }
+    }
 }
 
 pub fn public_text(text: &str) -> bool {
@@ -540,6 +579,9 @@ impl Inherit {
         } else {
             Advanced::default()
         };
+        if site == Site::Nh {
+            a.excluded = 0;
+        }
         if !keep {
             a.scope = SearchScope::Anywhere;
             a.namespace.clear();

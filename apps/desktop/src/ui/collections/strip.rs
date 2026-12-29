@@ -3,7 +3,7 @@ use super::*;
 const AHEAD: usize = 4;
 
 impl Desk {
-    pub(super) fn strip_height(&self) -> f32 {
+    pub(in crate::ui) fn strip_height(&self) -> f32 {
         if self.shelves[self.tab].items.len() < 2 {
             0.
         } else {

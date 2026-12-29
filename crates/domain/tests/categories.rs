@@ -39,7 +39,7 @@ fn all_is_unrestricted_and_each_category_can_be_selected_alone() {
 fn category_union_survives_a_saved_search_and_resets_without_losing_filters() {
     let query = Query {
         text: "North Shore".into(),
-        source: Some(Site::Nh),
+        source: Some(Site::Ex),
         ..Default::default()
     };
     let mut filters = Advanced {
@@ -79,4 +79,33 @@ fn category_union_survives_a_saved_search_and_resets_without_losing_filters() {
     assert_eq!(search.filters.excluded, 0);
     assert_eq!(search.filters.min_pages, Some(3));
     assert!(search.filters.matches_category("unlisted"));
+}
+
+#[test]
+fn gallery_size_is_independent_of_book_length_and_site() {
+    let mut old: Library = serde_json::from_str(r#"{"discovery":{"hide_history":true}}"#).unwrap();
+    assert_eq!(old.discovery.books_per_page(Site::Ex), 25);
+    assert_eq!(old.discovery.books_per_page(Site::Nh), 25);
+    old.discovery.set_books_per_page(Site::Ex, 100);
+    old.discovery.set_books_per_page(Site::Nh, 50);
+    old.discovery.set_books_per_page(Site::Nh, 0);
+    let saved: Library = serde_json::from_value(serde_json::to_value(old).unwrap()).unwrap();
+    assert_eq!(saved.discovery.books_per_page(Site::Ex), 100);
+    assert_eq!(saved.discovery.books_per_page(Site::Nh), 50);
+    assert!(saved.discovery.hide_history);
+}
+
+#[test]
+fn following_a_real_nhentai_tag_does_not_inherit_a_legacy_kind() {
+    use koma_domain::{Inherit, Tag};
+    let tag = Tag::new("category", "manga");
+    let filters = Advanced {
+        excluded: 1019,
+        min_pages: Some(8),
+        ..Default::default()
+    };
+    let (q, kept) = Inherit::All.follow(&Query::default(), &filters, Site::Nh, tag.clone());
+    assert_eq!(q.chips, [(tag, false)]);
+    assert_eq!(kept.excluded, 0);
+    assert_eq!(kept.min_pages, Some(8));
 }

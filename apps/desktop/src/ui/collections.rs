@@ -433,6 +433,17 @@ impl Desk {
         })
     }
 
+    pub(in crate::ui) fn book_view(&self) -> f32 {
+        self.viewport.1 - BAR - if self.tab == 0 { 0. } else { 48. }
+    }
+
+    pub(in crate::ui) fn reveal_book(&self) {
+        let shelf = &self.shelves[self.tab];
+        if let Some(y) = shelf.plan.show_book(self.book_view(), self.strip_height()) {
+            shelf.scroll_to(y);
+        }
+    }
+
     fn plan_shelf(&mut self, open: Option<(usize, f32)>) {
         let spec = self.wall_spec();
         let planned = Planned {
@@ -476,7 +487,7 @@ impl Desk {
                 self.measure(index, width, tags)
             })
         };
-        let view = self.viewport.1 - BAR - if self.tab == 0 { 0. } else { 48. };
+        let view = self.book_view();
         let strip = self.strip_height();
         let shelf = &mut self.shelves[self.tab];
         let y = shelf.y();
@@ -493,14 +504,19 @@ impl Desk {
         match (was.map(|(index, _)| index), open.map(|(index, _)| index)) {
             (None, Some(_)) => {
                 shelf.before = Some(y);
-                if let Some(y) = shelf.plan.opening(view, strip) {
+                if let Some(y) = shelf.plan.show_book(view, strip) {
                     shelf.scroll_to(y);
                 }
             }
             (Some(old), Some(new)) if old != new => {
                 let end = shelf.plan.band.map(|band| band.top + band.height);
                 let beside = kept.zip(end).map(|(below, end)| (end - below).max(0.));
-                if let Some(y) = beside.or_else(|| shelf.plan.opening(view, strip)) {
+                if let Some(y) = beside.or_else(|| shelf.plan.show_book(view, strip)) {
+                    shelf.scroll_to(y);
+                }
+            }
+            (Some(_), Some(_)) if was != open || !known => {
+                if let Some(y) = shelf.plan.show_book(view, strip) {
                     shelf.scroll_to(y);
                 }
             }

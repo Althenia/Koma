@@ -1,5 +1,6 @@
 use sha2::{Digest, Sha256};
 use std::{
+    collections::HashMap,
     fs::{self, File, OpenOptions},
     io::{self, Write},
     path::PathBuf,
@@ -9,9 +10,19 @@ use std::{
 
 const KIND: &str = "picture";
 
+#[derive(Default)]
 struct State {
     limit: u64,
     size: Option<u64>,
+    uses: u64,
+    recent: HashMap<PathBuf, u64>,
+}
+
+impl State {
+    fn touch(&mut self, path: PathBuf) {
+        self.uses += 1;
+        self.recent.insert(path, self.uses);
+    }
 }
 
 pub struct Pictures {
@@ -29,10 +40,7 @@ impl Pictures {
     pub fn new(folder: PathBuf) -> Self {
         Self {
             folder,
-            state: Mutex::new(State {
-                limit: 0,
-                size: None,
-            }),
+            state: Mutex::new(State::default()),
         }
     }
 
@@ -74,13 +82,17 @@ impl Pictures {
 
     fn trim(&self, state: &mut State, most: u64) {
         let mut saved = self.saved();
-        saved.sort_by_key(|picture| picture.used);
+        // Directory order is not recency: several files can share a timestamp.
+        // Untouched files from earlier sessions sort first, by their disk time.
+        saved
+            .sort_by_cached_key(|picture| (state.recent.get(&picture.path).copied(), picture.used));
         let mut size: u64 = saved.iter().map(|picture| picture.size).sum();
         for picture in saved {
             if size <= most {
                 break;
             }
             if fs::remove_file(&picture.path).is_ok() {
+                state.recent.remove(&picture.path);
                 size -= picture.size;
             }
         }
@@ -105,6 +117,7 @@ impl Pictures {
         if let Ok(file) = OpenOptions::new().write(true).open(&path) {
             let _ = file.set_modified(SystemTime::now());
         }
+        self.state().touch(path);
         Some(bytes)
     }
 
@@ -122,7 +135,9 @@ impl Pictures {
             .map_or(0, |meta| meta.len());
         let mut file = tempfile::NamedTempFile::new_in(&self.folder)?;
         file.write_all(bytes)?;
-        file.persist(path).map_err(|e| e.error)?;
+        let saved = file.persist(&path).map_err(|e| e.error)?;
+        let _ = saved.set_modified(SystemTime::now());
+        state.touch(path);
         state.size = Some(size - replaced.min(size) + length);
         if state.size > Some(state.limit) {
             let most = state.limit / 10 * 9;
@@ -133,7 +148,9 @@ impl Pictures {
 
     pub fn forget(&self, address: &str) {
         let mut state = self.state();
-        if fs::remove_file(self.path(address)).is_ok() {
+        let path = self.path(address);
+        if fs::remove_file(&path).is_ok() {
+            state.recent.remove(&path);
             state.size = None;
         }
     }

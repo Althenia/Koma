@@ -24,7 +24,7 @@ impl Paging {
         (self.by_date && valid_seek(date)).then(|| format!("{near}&seek={date}"))
     }
 
-    pub(crate) fn counted(page: u32, pages: u32) -> Self {
+    pub fn counted(page: u32, pages: u32) -> Self {
         Self {
             first: (page > 1).then(|| "1".to_owned()),
             previous: (page > 1).then(|| (page - 1).to_string()),
@@ -36,9 +36,9 @@ impl Paging {
     }
 
     pub(super) fn linked(site: Site, doc: &Html) -> Self {
-        let link = |id: &str| {
-            let href = doc.select(&css(id)).next()?.attr("href")?;
-            gallery::same_site(site, href).ok()
+        let link = |selector: &str| {
+            doc.select(&css(selector))
+                .find_map(|a| gallery::same_site(site, a.attr("href")?).ok())
         };
         let cursor = |id: &str, name: &str| {
             link(id)?
@@ -46,11 +46,11 @@ impl Paging {
                 .find(|(key, value)| key == name && valid_gallery(value))
                 .map(|(_, value)| format!("{name}={value}"))
         };
-        let previous = cursor("#uprev", "prev");
-        let next = cursor("#unext", "next");
+        let previous = cursor("#uprev, #dprev", "prev");
+        let next = cursor("#unext, #dnext", "next");
         Self {
-            first: link("#ufirst").map(|_| FIRST.to_owned()),
-            last: cursor("#ulast", "prev"),
+            first: link("#ufirst, #dfirst").map(|_| FIRST.to_owned()),
+            last: cursor("#ulast, #dlast", "prev"),
             by_date: previous.is_some() || next.is_some(),
             previous,
             next,

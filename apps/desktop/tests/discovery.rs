@@ -50,6 +50,341 @@ fn shown(catalog: &Catalog, site: Site) -> Vec<String> {
 }
 
 #[test]
+fn a_failed_size_change_keeps_the_visible_page_its_stride_and_its_history() {
+    let site = Site::Nh;
+    let mut saved = DiscoveryPreferences::default();
+    saved.set_books_per_page(site, 50);
+    let mut c = Catalog::new(&saved);
+    let first = c.begin(site);
+    assert_eq!(first.size, 50);
+    c.finish(first, Ok(answer(site, 1, Some("2"))));
+    let second = loaded(c.turn(site, Move::Next, -33.));
+    assert_eq!(second.size, 50);
+    c.finish(second, Ok(answer(site, 51, Some("3"))));
+    let larger = c.resize(site, 100);
+    assert_eq!(larger.cursor, None);
+    assert_eq!(c.list(site).page_size(), 100);
+    assert_eq!(c.items(site), [gallery(site, 51)]);
+    c.finish(larger, Err("timeout".into()));
+    let retry = c.retry(site).unwrap();
+    assert_eq!(retry.size, 100);
+    c.stop(site);
+    assert!(!c.finish(retry, Ok(answer(site, 1, None))));
+    assert_eq!(c.list(site).page_size(), 50);
+    assert_eq!(c.turn(site, Move::Previous, 0.), Step::Restored(-33.));
+    let larger = c.resize(site, 100);
+    c.finish(larger, Ok(answer(site, 1, Some("2"))));
+    assert_eq!(loaded(c.turn(site, Move::Next, 0.)).size, 100);
+    assert_eq!(c.list(Site::Ex).page_size(), 25);
+}
+
+#[test]
+fn an_abandoned_jump_preserves_the_previous_window_and_scroll_position() {
+    let site = Site::Nh;
+    let mut c = Catalog::default();
+    let page = |index| Page {
+        rows: vec![gallery(site, u64::from(index))],
+        paging: Paging::counted(index, 6),
+        ..Default::default()
+    };
+    let first = c.begin(site);
+    assert!(c.finish(first, Ok(page(1))));
+    let next = loaded(c.turn(site, Move::Next, -214.));
+    assert!(c.finish(next, Ok(page(2))));
+    let jump = loaded(c.turn(site, Move::Last, 0.));
+    assert!(c.finish(jump, Err("timeout".into())));
+    c.dismiss(site);
+    assert_eq!(c.turn(site, Move::Previous, 0.), Step::Restored(-214.));
+    assert_eq!(c.items(site), page(1).rows);
+
+    let next = loaded(c.turn(site, Move::Next, -67.));
+    assert!(c.finish(next, Ok(page(2))));
+    let jump = loaded(c.turn(site, Move::Last, 0.));
+    assert!(c.finish(jump, Ok(page(6))));
+    let previous = loaded(c.turn(site, Move::Previous, 0.));
+    assert_eq!(previous.cursor.as_deref(), Some("5"));
+}
+
+#[test]
+fn a_backward_turn_and_its_refresh_exclude_the_shared_boundary_book() -> anyhow::Result<()> {
+    let site = Site::Ex;
+    let mut c = Catalog::default();
+    let first = c.begin(site);
+    let mut page = answer(site, 1, Some("next=25"));
+    page.paging.last = Some("prev=1".into());
+    assert!(c.finish(first, Ok(page)));
+    let last = loaded(c.turn(site, Move::Last, 0.));
+    let tail = last.load_with(0, |_| {
+        Ok(koma_provider::SearchPage {
+            rows: (26..=50).map(|i| gallery(site, i)).collect(),
+            paging: Paging {
+                previous: Some("prev=26".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+    })?;
+    assert!(c.finish(last, Ok(tail)));
+    let source = |cursor: Option<&str>| {
+        assert_eq!(cursor, Some("prev=26"));
+        Ok(koma_provider::SearchPage {
+            rows: (1..=26).map(|i| gallery(site, i)).collect(),
+            paging: Paging {
+                next: Some("next=25".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+    };
+    let previous = loaded(c.turn(site, Move::Previous, 0.));
+    let expected: Vec<_> = (1..=25).map(|i| gallery(site, i)).collect();
+    let page = previous.load_with(0, source)?;
+    assert_eq!(page.rows, expected);
+    assert!(c.finish(previous, Ok(page)));
+    assert!(!c.list(site).has_previous());
+    assert_eq!(c.refresh(site).load_with(0, source)?.rows, expected);
+    Ok(())
+}
+
+#[test]
+fn a_numbered_filtered_window_preserves_slots_without_inventing_a_range() -> anyhow::Result<()> {
+    let site = Site::Nh;
+    let mut c = Catalog::default();
+    let request = c.resize(site, 50);
+    let page = request.load_with(0, |cursor| {
+        let index = cursor.unwrap_or("1").parse::<u32>()?;
+        let g = gallery(site, u64::from(index) * 25);
+        let mut paging = Paging::counted(index, 2);
+        if index == 2 {
+            paging.position = Some((26, 50));
+        }
+        Ok(koma_provider::SearchPage {
+            slots: Some((25, HashMap::from([(g.url.clone(), 24)]))),
+            rows: vec![g],
+            paging,
+            ..Default::default()
+        })
+    })?;
+    assert_eq!(page.rows, [gallery(site, 25), gallery(site, 50)]);
+    assert_eq!(page.paging.numbered, Some((1, 1)));
+    assert_eq!(page.paging.position, None);
+    Ok(())
+}
+
+#[test]
+fn empty_numbered_results_are_not_a_paging_failure() -> anyhow::Result<()> {
+    let mut c = Catalog::default();
+    let r = c.begin(Site::Nh);
+    let page = r.load_with(0, |_| {
+        Ok(koma_provider::SearchPage {
+            paging: Paging::counted(1, 1),
+            count: Some(ResultCount::Exact(0)),
+            ..Default::default()
+        })
+    })?;
+    c.finish(r, Ok(page));
+    assert!(c.list(Site::Nh).no_hits());
+    Ok(())
+}
+
+#[test]
+fn numbered_windows_preserve_real_slots_jumps_and_partial_last_pages() -> anyhow::Result<()> {
+    for (size, per) in [(25usize, 25u32), (50, 25), (100, 25), (25, 40), (50, 20)] {
+        let site = Site::Nh;
+        let mut c = Catalog::default();
+        let mut calls = vec![];
+        let source = |cursor: Option<&str>| -> anyhow::Result<koma_provider::SearchPage> {
+            let at = cursor.unwrap_or("1").parse::<u32>()?;
+            let start = (at - 1) * per;
+            let end = (start + per).min(118);
+            let rows = (start + 1..=end)
+                .map(|i| gallery(site, u64::from(i)))
+                .collect::<Vec<_>>();
+            let mut paging = Paging::counted(at, 118u32.div_ceil(per));
+            paging.position = Some((u64::from(start + 1), u64::from(end)));
+            Ok(koma_provider::SearchPage {
+                slots: Some((
+                    per,
+                    rows.iter()
+                        .enumerate()
+                        .map(|(i, g)| (g.url.clone(), i as u32))
+                        .collect(),
+                )),
+                count: Some(ResultCount::Exact(118)),
+                rows,
+                paging,
+                ..Default::default()
+            })
+        };
+        let first = c.resize(site, size);
+        let page = first.load_with(0, |cursor| {
+            calls.push(cursor.unwrap_or("1").to_owned());
+            source(cursor)
+        })?;
+        assert_eq!(calls.len(), size.div_ceil(per as usize));
+        let last = 118u32.div_ceil(size as u32);
+        assert_eq!(page.paging.numbered, Some((1, last)));
+        assert_eq!(page.paging.position, Some((1, size as u64)));
+        assert!(c.finish(first, Ok(page)));
+        let mut ids = shown(&c, site);
+        for at in 2..=last {
+            let next = loaded(c.turn(site, Move::Next, -77.));
+            let page = next.load_with(0, source)?;
+            assert_eq!(page.paging.numbered, Some((at, last)));
+            assert!(c.finish(next, Ok(page)));
+            ids.extend(shown(&c, site));
+        }
+        assert_eq!(
+            ids,
+            (1..=118).map(|i| gallery(site, i).url).collect::<Vec<_>>()
+        );
+        assert_eq!(c.turn(site, Move::Next, 0.), Step::Stay);
+        let first = loaded(c.turn(site, Move::First, 0.));
+        let page = first.load_with(0, source)?;
+        assert!(c.finish(first, Ok(page)));
+        let jump = loaded(c.turn(site, Move::Page(last), 0.));
+        let page = jump.load_with(0, source)?;
+        assert_eq!(page.rows.last(), Some(&gallery(site, 118)));
+        assert_eq!(page.rows.len(), 118 % size);
+        assert!(c.finish(jump, Ok(page)));
+        let prev = loaded(c.turn(site, Move::Previous, 0.));
+        assert_eq!(prev.load_with(0, source)?.rows.len(), size);
+    }
+    Ok(())
+}
+
+#[test]
+fn linked_windows_split_at_real_cursors_and_restore_after_a_later_request_fails()
+-> anyhow::Result<()> {
+    let site = Site::Ex;
+    let mut c = Catalog::default();
+    let source = |cursor: Option<&str>| -> anyhow::Result<koma_provider::SearchPage> {
+        let (start, end, previous, next) = match cursor {
+            None | Some("first" | "prev=41") => (1, 40, None, Some("next=40-2")),
+            Some("next=40-2" | "prev=81") => (40, 80, Some("prev=41"), Some("next=80")),
+            Some("next=80" | "prev=1") => (81, 111, Some("prev=81"), None),
+            other => panic!("unexpected provider request: {other:?}"),
+        };
+        let rows: Vec<_> = (start..=end).map(|id| gallery(site, id)).collect();
+        Ok(koma_provider::SearchPage {
+            paging: Paging {
+                first: previous.map(|_| "first".into()),
+                last: next.map(|_| "prev=1".into()),
+                previous: previous.map(str::to_owned),
+                next: next.map(str::to_owned),
+                by_date: true,
+                ..Default::default()
+            },
+            facts: rows
+                .iter()
+                .map(|g| (g.url.clone(), Facts::default()))
+                .collect(),
+            rows,
+            count: Some(ResultCount::Approximate(111)),
+            ..Default::default()
+        })
+    };
+    let first = c.resize(site, 50);
+    let mut visits = vec![];
+    let page = first.load_with(0, |cursor| {
+        visits.push(cursor.map(str::to_owned));
+        source(cursor)
+    })?;
+    assert_eq!(visits, [None, Some("next=40-2".to_owned())]);
+    assert_eq!(page.rows.len(), 50);
+    assert_eq!(page.facts.len(), 50);
+    assert!(c.finish(first, Ok(page)));
+    let next = loaded(c.turn(site, Move::Next, -85.));
+    let error = next
+        .load_with(0, |cursor| {
+            if cursor == Some("next=80") {
+                anyhow::bail!("timeout");
+            }
+            source(cursor)
+        })
+        .unwrap_err();
+    assert!(c.finish(next, Err(error.to_string())));
+    assert_eq!(c.items(site)[0], gallery(site, 1));
+    let retry = c.retry(site).unwrap();
+    let page = retry.load_with(0, source)?;
+    assert_eq!(
+        page.rows,
+        (51..=100).map(|id| gallery(site, id)).collect::<Vec<_>>()
+    );
+    assert!(c.finish(retry, Ok(page)));
+    let refresh = c.refresh(site);
+    let page = refresh.load_with(0, source)?;
+    assert_eq!(page.rows, c.items(site));
+    assert!(c.finish(refresh, Ok(page)));
+    let next = loaded(c.turn(site, Move::Next, 0.));
+    let page = next.load_with(0, source)?;
+    assert_eq!(
+        page.rows,
+        (101..=111).map(|id| gallery(site, id)).collect::<Vec<_>>()
+    );
+    assert!(c.finish(next, Ok(page)));
+    assert_eq!(c.turn(site, Move::Next, 0.), Step::Stay);
+    assert_eq!(c.turn(site, Move::Previous, 0.), Step::Restored(0.));
+    assert_eq!(c.turn(site, Move::Previous, 0.), Step::Restored(-85.));
+    let last = loaded(c.turn(site, Move::Last, 0.));
+    let page = last.load_with(0, source)?;
+    assert_eq!(
+        page.rows,
+        (62..=111).map(|id| gallery(site, id)).collect::<Vec<_>>()
+    );
+    assert!(c.finish(last, Ok(page)));
+    let previous = loaded(c.turn(site, Move::Previous, 0.));
+    assert_eq!(
+        previous.load_with(0, source)?.rows,
+        (12..=61).map(|id| gallery(site, id)).collect::<Vec<_>>()
+    );
+    Ok(())
+}
+
+#[test]
+fn filters_sift_one_window_not_unbounded_favorites_and_fixed_feeds_stay_single()
+-> anyhow::Result<()> {
+    let mut c = Catalog::default();
+    let site = Site::Ex;
+    let search = &mut c.list_mut(site).search;
+    search.feed = Feed::Favorites;
+    search.filters.max_pages = Some(25);
+    let request = c.resize(site, 50);
+    let mut calls = 0;
+    let page = request.load_with(0, |_| {
+        let from = calls * 25;
+        calls += 1;
+        let mut rows: Vec<_> = (from + 1..=from + 25).map(|id| gallery(site, id)).collect();
+        rows[0].pages = 25;
+        Ok(koma_provider::SearchPage {
+            rows,
+            paging: Paging {
+                next: Some(format!("next={}", from + 25)),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+    })?;
+    assert_eq!((calls, page.read, page.rows.len()), (2, Some(50), 2));
+    assert_eq!(page.paging.next.as_deref(), Some("next=50"));
+    for feed in [Feed::Popular, Feed::RankDay, Feed::Random, Feed::Related(7)] {
+        c.list_mut(site).search.show(site, feed);
+        let mut calls = 0;
+        let page = c.resize(site, 100).load_with(0, |_| {
+            calls += 1;
+            Ok(koma_provider::SearchPage {
+                rows: vec![gallery(site, 1)],
+                paging: Paging::counted(1, 15),
+                ..Default::default()
+            })
+        })?;
+        assert_eq!(calls, 1);
+        assert_eq!(page.paging.numbered, Some((1, 15)));
+    }
+    Ok(())
+}
+
+#[test]
 fn each_site_keeps_its_own_search_and_page() {
     let mut c = Catalog::default();
     c.list_mut(Site::Ex).search.query.text = "sea".into();
@@ -317,6 +652,29 @@ fn a_page_shows_each_book_once_and_never_points_at_itself() {
     c.finish(request, Ok(page));
     assert_eq!(shown(&c, Site::Ex), [gallery(Site::Ex, 2).url]);
     assert!(!c.list(Site::Ex).has_next());
+}
+
+#[test]
+fn nhentai_drops_old_kind_masks_not_real_tags_or_the_favorites_feed() {
+    for feed in [Feed::Favorites, Feed::Newest] {
+        let mut search = Search::new(Site::Nh);
+        search.feed = feed;
+        search
+            .query
+            .add(Tag::new("category", "illustration"), false);
+        search.filters.min_pages = Some(8);
+        search.filters.excluded = 1019;
+        assert_eq!(search.sent(Site::Nh).filters.excluded, 0);
+        search.settle(Site::Nh);
+        assert_eq!(search.feed, feed);
+        assert_eq!(search.filters.excluded, 0);
+        assert_eq!(search.filters.min_pages, Some(8));
+        assert_eq!(
+            search.query.chips,
+            [(Tag::new("category", "illustration"), false)]
+        );
+        assert!(search.keeps(&gallery(Site::Nh, 3), Facts::default(), 0));
+    }
 }
 
 #[test]

@@ -90,6 +90,11 @@ impl Settings {
             .is_some_and(|sessions| sessions[family(site)].signed_in())
     }
 
+    pub(super) fn signed_out(&self, site: Site) -> bool {
+        self.sessions
+            .is_some_and(|sessions| sessions[family(site)] == SessionState::SignedOut)
+    }
+
     pub(super) fn changing_account(&self) -> bool {
         matches!(self.pending, Some((_, Action::SignIn | Action::SignOut)))
     }

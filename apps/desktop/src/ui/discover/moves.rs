@@ -184,15 +184,17 @@ impl Desk {
                 ));
             }
         }
-        found.extend(kind_presets().map(|(name, out)| {
-            say(
-                SiteAct::Kinds(out),
-                name.map_or_else(
-                    || self.tr("All kinds").to_owned(),
-                    |name| self.tr("Only {n}").replace("{n}", name),
-                ),
-            )
-        }));
+        if site == Site::Ex {
+            found.extend(kind_presets().map(|(name, out)| {
+                say(
+                    SiteAct::Kinds(out),
+                    name.map_or_else(
+                        || self.tr("All kinds").to_owned(),
+                        |name| self.tr("Only {n}").replace("{n}", name),
+                    ),
+                )
+            }));
+        }
         found.push(say(SiteAct::Sent, self.tr("Inspect query").to_owned()));
         found
     }
@@ -205,7 +207,11 @@ impl Desk {
             SiteAct::Refresh => self.refresh_page(site),
             SiteAct::Origin => self.show_origin(site, w, cx),
             SiteAct::Flip(tag) => self.flip_tag(site, &tag, cx),
-            SiteAct::Kinds(out) => self.change_filters(site, cx, |a| a.excluded = out),
+            SiteAct::Kinds(out) => {
+                if site == Site::Ex {
+                    self.change_filters(site, cx, |a| a.excluded = out);
+                }
+            }
             SiteAct::Sent => self.open_on_site(SENT, w, cx),
             SiteAct::Go => self.open_on_site(GO, w, cx),
             SiteAct::Books => self.open_on_site(BOOKS, w, cx),

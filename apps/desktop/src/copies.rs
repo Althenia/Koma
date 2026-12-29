@@ -8,6 +8,9 @@ use std::{
 
 const SETTLED: Duration = Duration::from_secs(3);
 
+#[cfg(windows)]
+mod names;
+
 pub type BookPlaces = (String, Vec<PathBuf>);
 
 #[derive(Default)]
@@ -50,7 +53,27 @@ impl Copies {
 #[derive(Default)]
 pub struct Watch {
     books: HashMap<String, Vec<PathBuf>>,
-    folders: HashMap<PathBuf, (Option<SystemTime>, bool)>,
+    folders: HashMap<PathBuf, Folder>,
+}
+
+#[derive(Default)]
+struct Folder {
+    modified: Option<SystemTime>,
+    settled: bool,
+    #[cfg(windows)]
+    names: Option<names::Changes>,
+}
+
+impl Folder {
+    fn unchanged(&self, modified: Option<SystemTime>) -> bool {
+        // Two changes can share a Windows file timestamp, even after the
+        // previous check considered the folder settled.
+        #[cfg(windows)]
+        if self.names.as_ref().is_some_and(names::Changes::signaled) {
+            return false;
+        }
+        self.settled && self.modified == modified
+    }
 }
 
 impl Watch {
@@ -74,10 +97,19 @@ impl Watch {
             let modified = fs::metadata(folder).and_then(|meta| meta.modified()).ok();
             let settled = modified
                 .is_none_or(|time| now.duration_since(time).is_ok_and(|age| age >= SETTLED));
-            if self.folders.get(folder) != Some(&(modified, true)) {
+            let mut state = self.folders.remove(folder).unwrap_or_default();
+            if !state.unchanged(modified) {
                 moved.insert(folder);
+                #[cfg(windows)]
+                {
+                    // Arm before probing the books, so a concurrent edit is
+                    // visible at the next check. Missing folders use metadata.
+                    state.names = modified.and_then(|_| names::Changes::watch(folder));
+                }
             }
-            folders.insert(folder.to_owned(), (modified, settled));
+            state.modified = modified;
+            state.settled = settled;
+            folders.insert(folder.to_owned(), state);
         }
         let found = self
             .books

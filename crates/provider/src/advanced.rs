@@ -1,8 +1,7 @@
 use super::{Feed, SearchPage, agent, discovery::counted_feed};
 use anyhow::{Context, Result, bail, ensure};
 use koma_domain::{
-    Advanced, CATEGORIES, CATEGORY_MASK, LanguageStatus, Query, SearchOrder, SearchScope, Site,
-    Tag, TagPower,
+    Advanced, CATEGORY_MASK, LanguageStatus, Query, SearchOrder, SearchScope, Site, Tag, TagPower,
 };
 use serde_json::Value;
 use std::{
@@ -91,15 +90,6 @@ fn count_positive_terms(query: &Query) -> usize {
             .count()
 }
 
-fn nh_category(name: &str) -> String {
-    let name = name.to_lowercase();
-    if name == "non-h" {
-        name
-    } else {
-        name.replace(' ', "")
-    }
-}
-
 fn append_text_term(target: &mut String, term: &str) {
     if !target.trim().is_empty() {
         target.push(' ');
@@ -121,6 +111,10 @@ pub fn compile(site: Site, feed: Feed, q: &Query, a: &Advanced) -> Result<Search
         "Clear filters before opening this feed."
     );
     let nh = site == Site::Nh;
+    ensure!(
+        !nh || a.excluded == 0,
+        "Gallery kinds apply only to ExHentai."
+    );
     let fav = feed == Feed::Favorites;
     let mut query = q.clone();
     let mut params = Vec::new();
@@ -397,11 +391,6 @@ pub fn compile(site: Site, feed: Feed, q: &Query, a: &Advanced) -> Result<Search
     }
     if nh {
         let mut words = vec![query.text.trim().to_owned()];
-        for (name, bit) in CATEGORIES {
-            if a.excluded & bit != 0 {
-                words.push(format!("-category:\"{}\"", nh_category(name)));
-            }
-        }
         for (key, n) in [
             ("pages:>=", a.min_pages),
             ("pages:<=", a.max_pages),
@@ -656,9 +645,13 @@ pub fn upload_for_similarity(site: Site, path: &Path) -> Result<String> {
 }
 
 pub fn file_hash(path: &Path) -> Result<String> {
-    let mut file = File::open(path).context("Cannot open the selected file.")?;
+    let file = File::open(path).context("Cannot open the selected file.")?;
     let meta = file.metadata()?;
     ensure!(meta.is_file() && meta.len() > 0, "Choose a nonempty file.");
+    image_hash(file, meta.len())
+}
+
+pub(crate) fn image_hash(mut file: impl Read, expected: u64) -> Result<String> {
     let mut sha = sha1_smol::Sha1::new();
     let mut buf = [0; 65536];
     let mut total = 0u64;
@@ -668,10 +661,10 @@ pub fn file_hash(path: &Path) -> Result<String> {
             break;
         }
         total += n as u64;
-        ensure!(total <= meta.len(), "The file changed during lookup.");
+        ensure!(total <= expected, "The file changed during lookup.");
         sha.update(&buf[..n]);
     }
-    ensure!(total == meta.len(), "The file changed during lookup.");
+    ensure!(total == expected, "The file changed during lookup.");
     Ok(sha.digest().to_string())
 }
 

@@ -426,6 +426,210 @@ fn feed_paths_do_not_drop_filters_or_follow_foreign_cursors() -> Result<()> {
     Ok(())
 }
 
+fn redirect(status: u16, location: &str) {
+    PROVIDER.with_borrow_mut(|f| {
+        f.replies.push_back(Ok(Response::builder()
+            .status(status)
+            .header("location", location)
+            .body(Body::builder().data(vec![]))
+            .unwrap()))
+    });
+}
+
+#[test]
+fn original_download_can_mix_already_full_size_pages_and_explicit_originals() -> Result<()> {
+    sign_in_to_exhentai();
+    let folder = tempfile::tempdir()?;
+    let book = Gallery {
+        site: Site::Ex,
+        url: "https://exhentai.org/g/197/abc/".into(),
+        pages: 2,
+        title: "Coast".into(),
+        cover: String::new(),
+        tags: vec![],
+    };
+    let mut library = Library::default();
+    assert!(library.queue_transfer(&book, folder.path()));
+    assert!(library.choose_quality(&book.url, true));
+    let (job, control) = TransferQueue::default().next(&mut library).unwrap();
+    let first = png()?;
+    let hash = sha1_smol::Sha1::from(&first).digest();
+    let mut second = Cursor::new(vec![]);
+    image::DynamicImage::new_rgb8(4, 5).write_to(&mut second, image::ImageFormat::Png)?;
+    respond(
+        200,
+        r#"<div id="gdt"><a href="/s/a/197-1"></a><a href="/s/b/197-2"></a></div>"#,
+    );
+    respond(
+        200,
+        format!(
+            r#"<img id="img" src="https://a.hath.network:24080/page.png"><div id="i6"><a href="/?f_shash={hash}">File search</a></div>"#
+        ),
+    );
+    respond(200, first.clone());
+    respond(
+        200,
+        r#"<img id="img" src="https://ehgt.org/small.jpg"><div id="i6"><a href="/fullimg.php?gid=197&amp;page=2&amp;key=ok">Download original</a></div>"#,
+    );
+    redirect(302, "https://dl.exhentai.org/file.png");
+    respond(200, second.get_ref().clone());
+    let mut done = vec![];
+    assert_eq!(
+        run_download(&job, &control, |page| done.push(page)),
+        TransferState::Completed
+    );
+    assert_eq!(done, [1, 2]);
+    assert_eq!(read_page(&book, 1, folder.path())?, first);
+    assert_eq!(read_page(&book, 2, folder.path())?, second.into_inner());
+    let requests = sent();
+    assert_eq!(requests.len(), 6);
+    assert_eq!(requests[2].uri(), "https://a.hath.network:24080/page.png");
+    assert_eq!(
+        requests[4].uri(),
+        "https://exhentai.org/fullimg.php?gid=197&page=2&key=ok"
+    );
+    for (index, request) in requests.iter().enumerate() {
+        assert_eq!(request.method(), "GET");
+        assert_eq!(
+            request.headers().contains_key("cookie"),
+            !matches!(index, 2 | 5)
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn verified_original_uses_the_correct_gallery_hash_and_recovers_a_failed_image_server() -> Result<()>
+{
+    sign_in_to_exhentai();
+    let book = Gallery {
+        site: Site::Ex,
+        url: "https://exhentai.org/g/199/abc/".into(),
+        pages: 2,
+        title: "Cliffs".into(),
+        cover: String::new(),
+        tags: vec![],
+    };
+    let full = png()?;
+    let hash = sha1_smol::Sha1::from(&full).digest();
+    respond(
+        200,
+        format!(
+            r#"<div id="gdt"><a href="/s/a/199-1"><div data-orghash="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"></div></a><a href="/s/b/199-2"><div data-orghash="{hash}"></div></a></div>"#
+        ),
+    );
+    respond(
+        200,
+        r#"<img id="img" src="https://a.hath.network:24080/a"><a id="loadfail" onclick="return nl('KEY-12')"></a>"#,
+    );
+    respond(503, "");
+    respond(
+        200,
+        r#"<img id="img" src="https://b.hath.network:17806/b">"#,
+    );
+    respond(200, full.clone());
+    assert_eq!(original_page(&book, 2)?, full);
+    let requests = sent();
+    assert_eq!(requests.len(), 5);
+    assert_eq!(
+        requests[3].uri(),
+        "https://exhentai.org/s/b/199-2?nl=KEY-12"
+    );
+    respond(200, r#"<img id="img" src="https://ehgt.org/first.png">"#);
+    respond(200, full);
+    assert!(original_page(&book, 1).is_err());
+    assert_eq!(sent().len(), 2);
+    Ok(())
+}
+
+#[test]
+fn only_trusted_original_files_receive_the_second_request_and_never_the_cookie() -> Result<()> {
+    sign_in_to_exhentai();
+    let book = Gallery {
+        site: Site::Ex,
+        url: "https://exhentai.org/g/201/abc/".into(),
+        pages: 1,
+        title: "Pier".into(),
+        cover: String::new(),
+        tags: vec![],
+    };
+    let viewer =
+        r#"<div id="i6"><a href="fullimg.php?gid=201&amp;page=1&amp;key=ok">Original</a></div>"#;
+    respond(200, r#"<div id="gdt"><a href="/s/b/201-1"></a></div>"#);
+    respond(200, viewer);
+    redirect(307, "/media/full.png");
+    respond(200, png()?);
+    assert_eq!(original_page(&book, 1)?, png()?);
+    let requests = sent();
+    assert_eq!(requests.len(), 4);
+    assert_eq!(requests[3].uri(), "https://exhentai.org/media/full.png");
+    assert!(!requests[3].headers().contains_key("cookie"));
+    // Even an otherwise trusted file URL must be rejected if it carries a username.
+    let mut with_username = Url::parse("https://exhentai.org/image")?;
+    with_username.set_username("bad").unwrap();
+    assert_eq!(with_username.username(), "bad");
+    assert_eq!(with_username.host_str(), Some("exhentai.org"));
+    for to in [
+        "http://ehgt.org/image",
+        "https://ehgt.org.example.org/image",
+        "//example.org/img",
+        "/pay.php",
+        with_username.as_str(),
+        r"https://dl.exhentai.org\file.png",
+        "https://dl.exhentai.org:9000/image",
+        "https://dl.exhentai.org/509.gif",
+    ] {
+        respond(200, viewer);
+        redirect(302, to);
+        assert!(original_page(&book, 1).is_err(), "{to}");
+        assert_eq!(sent().len(), 2);
+    }
+    respond(200, viewer);
+    respond(200, "You have reached the image limit");
+    assert_eq!(
+        original_page(&book, 1).unwrap_err().to_string(),
+        "Image quota exhausted. Try later."
+    );
+    assert_eq!(sent().len(), 2);
+    respond(200, viewer);
+    respond(200, png()?);
+    assert_eq!(original_page(&book, 1)?, png()?);
+    assert_eq!(sent().len(), 2);
+    Ok(())
+}
+
+#[test]
+fn original_download_never_substitutes_a_preview_or_bypasses_a_charge() -> Result<()> {
+    sign_in_to_exhentai();
+    let g = Gallery {
+        site: Site::Ex,
+        url: "https://exhentai.org/g/198/abc/".into(),
+        pages: 1,
+        title: "Bay".into(),
+        cover: String::new(),
+        tags: vec![],
+    };
+    let hash = "a".repeat(40);
+    let picture = r#"<img id="img" src="https://ehgt.org/preview.png">"#;
+    respond(200, r#"<div id="gdt"><a href="/s/a/198-1"></a></div>"#);
+    respond(
+        200,
+        format!(r#"{picture}<div id="i6"><a href="/?f_shash={hash}">File search</a></div>"#),
+    );
+    respond(200, png()?);
+    assert!(original_page(&g, 1).is_err());
+    assert_eq!(sent().len(), 3);
+    for extra in [
+        "",
+        r#"<a href="/fullimg.php?gid=198&amp;page=1&amp;key=key">Download original for 10 GP</a><a href="/?f_shash=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa">File search</a>"#,
+    ] {
+        respond(200, format!(r#"{picture}<div id="i6">{extra}</div>"#));
+        assert!(original_page(&g, 1).is_err());
+        assert_eq!(sent().len(), 1);
+    }
+    Ok(())
+}
+
 #[test]
 fn forum_image_retry_keeps_the_same_page_and_no_cdn_credentials() -> Result<()> {
     PROVIDER
@@ -600,16 +804,15 @@ fn nh_category_book(id: u64, tags: &[u64]) -> Value {
 }
 
 #[test]
-fn nhentai_category_union_uses_resolved_types_without_leaking_hidden_or_filtered_tags() -> Result<()>
-{
+fn nhentai_uses_actual_category_tags_without_leaking_hidden_or_filtered_tags() -> Result<()> {
     let mut q = Query {
         source: Some(Site::Nh),
         text: "Ink".into(),
         ..Default::default()
     };
     q.add(Tag::new("language", "english"), false);
+    q.add(Tag::new("category", "manga"), false);
     let filters = Advanced {
-        excluded: 1011,
         min_pages: Some(8),
         order: SearchOrder::Week,
         ..Default::default()
@@ -652,13 +855,13 @@ fn nhentai_category_union_uses_resolved_types_without_leaking_hidden_or_filtered
             .iter()
             .map(|g| g.title.as_str())
             .collect::<Vec<_>>(),
-        ["Book 1", "Book 2", "Book 7"]
+        ["Book 1", "Book 7"]
     );
     assert_eq!(page.paging.next.as_deref(), Some("2"));
     assert_eq!(page.paging.numbered, Some((1, 2)));
     assert_eq!((page.count, page.paging.position), (None, None));
     assert_eq!(page.announcement.as_deref(), Some("Notice"));
-    assert_eq!(page.gallery_tags.len(), 3);
+    assert_eq!(page.gallery_tags.len(), 2);
     for book in &page.rows {
         assert!(page.gallery_tags.contains_key(&book.url));
     }
@@ -666,7 +869,7 @@ fn nhentai_category_union_uses_resolved_types_without_leaking_hidden_or_filtered
     assert_eq!(requests.len(), 3);
     assert_eq!(
         requests[1].uri(),
-        "https://nhentai.net/api/v2/search?query=Ink+-category%3A%22doujinshi%22+-category%3A%22gamecg%22+-category%3A%22western%22+-category%3A%22non-h%22+-category%3A%22imageset%22+-category%3A%22cosplay%22+-category%3A%22asianporn%22+-category%3A%22misc%22+pages%3A%3E%3D8+language%3Aenglish&page=1&sort=popular-week"
+        "https://nhentai.net/api/v2/search?query=Ink+pages%3A%3E%3D8+language%3Aenglish+category%3Amanga&page=1&sort=popular-week"
     );
     assert_eq!(
         requests[2].uri(),
@@ -682,14 +885,10 @@ fn nhentai_category_union_uses_resolved_types_without_leaking_hidden_or_filtered
 }
 
 #[test]
-fn category_only_pages_preserve_next_through_zero_matches_and_distinguish_invalid_metadata()
--> Result<()> {
-    let q = Query::default();
-    let filters = Advanced {
-        excluded: 1019,
-        ..Default::default()
-    };
-    for mask in [1023, 1024, u16::MAX] {
+fn nhentai_rejects_foreign_masks_but_keeps_tag_paging_and_metadata_checks() -> Result<()> {
+    let mut q = Query::default();
+    let filters = Advanced::default();
+    for mask in [4, 1019, 1023, 1024, u16::MAX] {
         assert!(
             discover(
                 Site::Nh,
@@ -706,28 +905,23 @@ fn category_only_pages_preserve_next_through_zero_matches_and_distinguish_invali
     }
     assert!(discover(Site::Ex, Feed::Newest, &q, None, &filters).is_err());
     assert!(sent().is_empty());
+    q.add(Tag::new("category", "manga"), false);
     let listing = |tag: u64| {
         json!({"result":[nh_category_book(21,&[tag])],"num_pages":2,"per_page":1,"total":2})
             .to_string()
     };
     let other = r#"[{"id":5,"name":"Western","type":"category"}]"#;
-    for (cursor, next) in [(None, Some("2")), (Some("2"), None)] {
-        respond(200, listing(5));
-        respond(200, other);
-        let page = advanced::search_counted(Site::Nh, Feed::Newest, &q, cursor, &filters)?;
-        assert_eq!(page.paging.next.as_deref(), next);
-        assert!(page.rows.is_empty() && page.gallery_tags.is_empty());
-        assert_eq!((page.count, page.paging.position), (None, None));
-        let requests = sent();
-        assert_eq!(requests.len(), 2);
-        assert_eq!(
-            requests[0].uri().to_string(),
-            format!(
-                "https://nhentai.net/api/v2/search?query=-category%3A%22doujinshi%22+-category%3A%22artistcg%22+-category%3A%22gamecg%22+-category%3A%22western%22+-category%3A%22non-h%22+-category%3A%22imageset%22+-category%3A%22cosplay%22+-category%3A%22asianporn%22+-category%3A%22misc%22&page={}",
-                cursor.unwrap_or("1")
-            )
-        );
-    }
+    respond(200, listing(5));
+    respond(200, other);
+    let page = advanced::search_counted(Site::Nh, Feed::Newest, &q, None, &filters)?;
+    assert_eq!(page.paging.next.as_deref(), Some("2"));
+    assert!(page.rows.is_empty() && page.gallery_tags.is_empty());
+    let requests = sent();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(
+        requests[0].uri(),
+        "https://nhentai.net/api/v2/search?query=category%3Amanga&page=1"
+    );
     for malformed in [
         r#"{"num_pages":1,"result":[{}]}"#,
         r#"{"num_pages":1,"result":[{"blacklisted":true,"tag_ids":[7]}]}"#,
@@ -751,7 +945,13 @@ fn category_only_pages_preserve_next_through_zero_matches_and_distinguish_invali
         200,
         r#"{"image_servers":["https://i.nhentai.net"],"thumb_servers":["https://t.nhentai.net"]}"#,
     );
-    let all = advanced::search_counted(Site::Nh, Feed::Newest, &q, None, &Advanced::default())?;
+    let all = advanced::search_counted(
+        Site::Nh,
+        Feed::Newest,
+        &Query::default(),
+        None,
+        &Advanced::default(),
+    )?;
     assert_eq!(all.rows.len(), 1);
     assert_eq!(
         (all.count, all.paging.position),

@@ -4,6 +4,7 @@ One page per version, newest first. [CHANGELOG.md](../../CHANGELOG.md) lists the
 
 | Version | Status |
 | --- | --- |
+| [v0.4.0-alpha.3](v0.4.0-alpha.3.md) | Pre-release |
 | [v0.4.0-alpha.2](v0.4.0-alpha.2.md) | Pre-release |
 | [v0.4.0-alpha.1](v0.4.0-alpha.1.md) | Pre-release |
 | [v0.3.0](v0.3.0.md) | Release |

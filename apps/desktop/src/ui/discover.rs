@@ -1,7 +1,7 @@
 use super::*;
 use koma_desktop::catalog::{
-    Day, GalleryTag, Move, Page, Search, SiteList, SourceState, Step, flip, newest_id,
-    ranked_hints_scoped, unseen,
+    Day, Move, Page, Search, SiteList, SourceState, Step, flip, newest_id, ranked_hints_scoped,
+    unseen,
 };
 use net::{Feed, connection::ReadControl};
 use std::{
@@ -106,49 +106,9 @@ fn sift(search: &Search, page: &mut net::SearchPage) {
 
 fn load(request: &Request) -> anyhow::Result<Page> {
     let search = &request.search;
-    let mut page = net::discover(
-        request.site,
-        search.feed,
-        &search.query,
-        request.cursor.as_deref(),
-        &search.asked(request.site),
-    )?;
-    let read = search.sifts(request.site).then_some(page.rows.len());
-    sift(search, &mut page);
-    let gallery_tags = page
-        .gallery_tags
-        .into_iter()
-        .map(|(url, tags)| {
-            let tags = tags
-                .into_iter()
-                .map(|(id, entry)| match entry {
-                    Some(entry) => GalleryTag {
-                        id,
-                        tag: Some(entry.tag),
-                        slug: entry.slug,
-                        aliases: entry.aliases,
-                    },
-                    None => GalleryTag {
-                        id,
-                        tag: None,
-                        slug: String::new(),
-                        aliases: vec![],
-                    },
-                })
-                .collect();
-            (url, tags)
-        })
-        .collect();
-    Ok(Page {
-        rows: page.rows,
-        paging: page.paging,
-        count: page.count,
-        announcement: page.announcement,
-        gallery_tags,
-        lists: page.lists,
-        added: page.added,
-        facts: page.facts,
-        read,
+    let filters = search.asked(request.site);
+    request.load_with(seconds(), |cursor| {
+        net::discover(request.site, search.feed, &search.query, cursor, &filters)
     })
 }
 
@@ -336,7 +296,15 @@ impl Desk {
     pub(super) fn receive_results(&mut self, request: Request, result: Result<Page, String>) {
         let site = request.site;
         let arrived = result.is_ok();
+        let size = request.size;
         if self.catalog.finish(request, result) && arrived {
+            if size != self.lib.discovery.books_per_page(site) {
+                self.lib.discovery.set_books_per_page(site, size);
+                self.sites
+                    .parked
+                    .retain(|_, parked| parked.list.search.query.source != Some(site));
+                self.save();
+            }
             self.search_pool.running.remove(&site);
             self.show_page_at(site, 0.);
             self.mark_seen(site);
@@ -344,6 +312,10 @@ impl Desk {
     }
 
     pub(super) fn submit(&mut self, site: Site) {
+        self.submit_search(site, None);
+    }
+
+    fn submit_search(&mut self, site: Site, size: Option<usize>) {
         self.sites.timer = None;
         self.sites.without = None;
         if self.place().site() == Some(site) && !self.query.public_terms() {
@@ -375,7 +347,10 @@ impl Desk {
             self.lib.record_query(&search.query);
             self.save();
         }
-        let request = self.catalog.begin(site);
+        let request = match size {
+            Some(size) => self.catalog.resize(site, size),
+            None => self.catalog.begin(site),
+        };
         self.send_request(request);
     }
 
@@ -388,7 +363,7 @@ impl Desk {
             item.tab
                 && item.name == name
                 && item.query == search.query
-                && item.filters == search.filters
+                && item.effective_filters() == search.filters
                 && quick_feed(item.feed) == search.feed
         });
         if pinned && self.catalog.list(site).page().is_some() {
