@@ -428,7 +428,7 @@ sealed class DesktopTest : IDisposable {
         Control("detail-cover-retry", "Try again");
         Key(0x0d);
         Key(0x24);
-        Control("retry-page-1", "Retry page 1");
+        Control("retry-page-1", "Load again");
         Directory.Move(pages + "-disconnected", pages);
         Key('U');
         Page(1, "restored-first-page");
@@ -460,10 +460,10 @@ sealed class DesktopTest : IDisposable {
         File.WriteAllBytes(third, new byte[] { 0 });
         Key(0x27);
         At(3);
-        Control("retry-page-3", "Retry page 3");
+        Control("retry-page-3", "Load again");
         Snapshot("error");
         File.WriteAllBytes(third, valid);
-        Invoke("retry-page-3", "Retry page 3");
+        Invoke("retry-page-3", "Load again");
         Page(3, "recovered");
         Require(Find("retry-page-3") == null, "Retry stayed visible after recovery.");
     }
@@ -997,9 +997,9 @@ sealed class DesktopTest : IDisposable {
                     }
                 } else if (name == "palette" && Count(image, bounds, dark ? 0x181922 : 0xffffff) < 500) return false;
                 if (name == "loading" || name == "error") {
-                    var panel = new Rectangle(width / 2 - 90, height / 2 - 60, 180, 120);
-                    int ground = Count(image, panel, 0x0a0b0f);
-                    if (ground == 0 || ground == 1350) return false;
+                    // A blank page in place of the picture, with its text at the lower left.
+                    var panel = new Rectangle(width / 2 - 140, height / 2 - 10, 280, 200);
+                    if (Count(image, panel, 0x181922) < 1750 || Ink(image, panel, 0xf2f2fa) < 200) return false;
                 }
                 if (illustration >= 0 && Count(image, bounds, illustration) < (tab == -1 ? 600 : 60)) return false;
                 CheckWindow();
