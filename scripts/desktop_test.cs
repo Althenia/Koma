@@ -252,6 +252,7 @@ sealed class DesktopTest : IDisposable {
             }
             string suffix = logicalWidth == 1366 ? "" : "-" + logicalWidth;
             Snapshot(names[i] + suffix, tabs[i], artwork[i], true);
+            Reachable(names[i]);
         }
     }
 
@@ -289,6 +290,7 @@ sealed class DesktopTest : IDisposable {
         Control("kind-1", "Misc");
         Require(!child.WaitForExit(650), "Koma exited while hovering over the open menu.");
         Snapshot("kind-pointer", 8);
+        Reachable("kind menu");
         Invoke("kind-1", "Misc");
         Control("more-kinds", "1 chosen");
         Key('F', true);
@@ -357,6 +359,7 @@ sealed class DesktopTest : IDisposable {
             }, "The covers strip under the opened book is clipped at " + size.Width);
         }
         Snapshot("covers-strip", 2, Sky[0]);
+        Reachable("opened book");
         Invoke("strip-previous", "Previous book");
         Until(() => Find("detail-read") != null && Named("Quiet Bay", ControlType.Button) != null, "Previous book did not turn.");
         Invoke("strip-next", "Next book");
@@ -366,6 +369,7 @@ sealed class DesktopTest : IDisposable {
         Key(0x20);
         Page(1, "reader");
         WholePage();
+        Reachable("reader");
         Key(0x27);
         Page(2, "next-page");
         Invoke("reader-left", "");
@@ -734,7 +738,38 @@ sealed class DesktopTest : IDisposable {
         var element = Control(id, text);
         CheckWindow();
         Require(element.Current.ProcessId == child.Id, "Foreign automation element.");
-        ((InvokePattern)element.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
+        Require(Activate(element, true), "Assistive tools cannot activate " + id);
+    }
+
+    // What a screen reader does to a control, by the kind of control Koma says it is.
+    static bool Activate(AutomationElement element, bool press) {
+        object pattern;
+        if (element.TryGetCurrentPattern(InvokePattern.Pattern, out pattern)) {
+            if (press) ((InvokePattern)pattern).Invoke();
+        } else if (element.TryGetCurrentPattern(TogglePattern.Pattern, out pattern)) {
+            if (press) ((TogglePattern)pattern).Toggle();
+        } else if (element.TryGetCurrentPattern(SelectionItemPattern.Pattern, out pattern)) {
+            if (press) ((SelectionItemPattern)pattern).Select();
+        } else if (element.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out pattern)) {
+            var fold = (ExpandCollapsePattern)pattern;
+            if (press && fold.Current.ExpandCollapseState == ExpandCollapseState.Expanded) fold.Collapse();
+            else if (press) fold.Expand();
+        } else return false;
+        return true;
+    }
+
+    void Reachable(string place) {
+        CheckWindow();
+        var dead = new List<string>();
+        foreach (AutomationElement element in AutomationElement.FromHandle(window).FindAll(TreeScope.Descendants, new OrCondition(
+            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
+            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.CheckBox),
+            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.RadioButton),
+            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.MenuItem)))) {
+            var shown = element.Current;
+            if (shown.IsEnabled && shown.AutomationId != "" && !Activate(element, false)) dead.Add(shown.AutomationId);
+        }
+        Require(dead.Count == 0, place + ": assistive tools cannot activate " + string.Join(", ", dead.ToArray()));
     }
 
     AutomationElement Named(string name, ControlType type) {

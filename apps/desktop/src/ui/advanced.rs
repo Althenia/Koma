@@ -828,19 +828,19 @@ impl Desk {
                     }))
                     .child(self.tr(text))
                     .child(if busy {
-                        self.button(cx, "stop-picture", Selected, "Cancel", |s, _, _| {
+                        self.button(cx, "stop-picture", Accent, "Cancel", |s, _, _| {
                             s.advanced.lookup = None
                         })
                     } else if a.hash.is_empty() {
                         self.button(
                             cx,
                             "choose-picture",
-                            Selected,
+                            Accent,
                             "Choose a picture",
                             |s, _, c| s.choose_picture(c),
                         )
                     } else {
-                        self.button(cx, "forget-picture", Selected, "Remove", move |s, _, c| {
+                        self.button(cx, "forget-picture", Accent, "Remove", move |s, _, c| {
                             s.change_filters(site, c, |a| {
                                 a.hash.clear();
                                 a.similar = None;

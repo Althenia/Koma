@@ -253,7 +253,7 @@ impl Desk {
                     cx,
                     move |s, w, c| pick(s, day, w, c),
                 )
-                .aria_selected(on)
+                .when(on, |d| d.aria_description(self.tr("Chosen")))
                 .size(px(36.))
                 .flex()
                 .items_center()
@@ -749,7 +749,7 @@ impl Desk {
             self.text_trigger(cx, id, name.clone(), move |s, _, c| {
                 s.change_filters(site, c, |a| a.favorite_category = list)
             })
-            .aria_selected(on)
+            .when(on, |d| d.aria_description(self.tr("Chosen")))
             .h(px(32.))
             .gap(px(8.))
             .text_color(rgb(if on { t.ink } else { t.second }))

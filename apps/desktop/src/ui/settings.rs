@@ -726,7 +726,7 @@ impl Desk {
                         c,
                     )
                 })
-                .aria_selected(on)
+                .when(on, |d| d.aria_description(self.tr("Chosen")))
                 .flex()
                 .flex_col()
                 .gap(px(8.))
@@ -782,7 +782,7 @@ impl Desk {
                         c,
                     )
                 })
-                .aria_selected(on)
+                .when(on, |d| d.aria_description(self.tr("Chosen")))
                 .flex()
                 .flex_col()
                 .items_center()
@@ -1519,7 +1519,7 @@ impl Desk {
                     s.settings.section = item;
                     s.settings.search.update(c, |f, c| f.set("", w, c));
                 })
-                .aria_selected(on)
+                .when(on, |d| d.aria_description(self.tr("Chosen")))
                 .h(px(38.))
                 .flex()
                 .items_center()

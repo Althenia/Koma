@@ -193,7 +193,9 @@ impl Desk {
             cx,
             move |s, w, c| s.open_card(index, w, c),
         )
-        .aria_selected(self.chosen(g, index))
+        .when(self.chosen(g, index), |d| {
+            d.aria_description(self.tr("Chosen"))
+        })
         .aria_keyshortcuts("Shift+F10")
         .absolute()
         .left(px(tile.left - 2.))

@@ -367,7 +367,7 @@ impl Desk {
                     cx,
                     move |s, _, _| s.goto_page(n),
                 )
-                .aria_selected(current)
+                .when(current, |d| d.aria_description(self.tr("Chosen")))
                 .w(px(50.))
                 .h(px(72.))
                 .flex_shrink_0()

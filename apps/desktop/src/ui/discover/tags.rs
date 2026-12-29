@@ -218,7 +218,7 @@ impl Desk {
                     name.clone(),
                     move |s, w, c| s.pick_tag(tag.clone(), w, c),
                 )
-                .aria_selected(on)
+                .when(on, |d| d.aria_description(self.tr("Chosen")))
                 .h_full()
                 .justify_between()
                 .gap(px(12.))

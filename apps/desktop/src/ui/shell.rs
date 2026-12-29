@@ -220,7 +220,7 @@ impl Desk {
         self.text_trigger(cx, format!("nav-{tab}"), place.label(), move |s, w, c| {
             s.go(tab, w, c)
         })
-        .aria_selected(on)
+        .when(on, |d| d.aria_description(self.tr("Chosen")))
         .when_some(key_of(tab), |d, key| {
             d.aria_keyshortcuts(aria_chord(&key.to_string()))
         })
@@ -362,7 +362,7 @@ impl Desk {
                 self.text_trigger(cx, "nav-7", "Settings", |s, w, c| {
                     s.go(Place::Settings.tab(), w, c)
                 })
-                .aria_selected(settings)
+                .when(settings, |d| d.aria_description(self.tr("Chosen")))
                 .aria_keyshortcuts(aria_chord("9"))
                 .when(settings, |d| d.text_color(rgb(t.accent)))
                 .hover(move |d| d.text_color(rgb(if settings { t.accent } else { t.ink })))
@@ -781,7 +781,7 @@ impl Desk {
                     cx,
                     move |s, w, c| s.execute(command.clone(), w, c),
                 )
-                .aria_selected(active)
+                .when(active, |d| d.aria_description(self.tr("Chosen")))
                 .tab_stop(false)
                 .flex()
                 .items_center()

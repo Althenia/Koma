@@ -15,6 +15,8 @@ pub(super) enum ButtonKind {
     Secondary,
     Quiet,
     Selected,
+    /// The accent colour alone, for an action that is not a choice.
+    Accent,
     Danger,
 }
 
@@ -421,7 +423,7 @@ pub(super) struct MenuItem {
     id: SharedString,
     label: Cow<'static, str>,
     key: &'static str,
-    on: bool,
+    on: Option<bool>,
     danger: bool,
     act: Option<Act>,
 }
@@ -435,7 +437,7 @@ impl MenuItem {
             id: id.into(),
             label: label.caption(),
             key: "",
-            on: false,
+            on: None,
             danger: false,
             act: Some(Rc::new(f)),
         }
@@ -445,7 +447,7 @@ impl MenuItem {
             id: SharedString::default(),
             label: Cow::Borrowed(""),
             key: "",
-            on: false,
+            on: None,
             danger: false,
             act: None,
         }
@@ -455,7 +457,7 @@ impl MenuItem {
         self
     }
     pub(super) fn on(mut self, on: bool) -> Self {
-        self.on = on;
+        self.on = Some(on);
         self
     }
     pub(super) fn danger(mut self) -> Self {
@@ -556,9 +558,15 @@ impl RenderOnce for Menu {
                 div()
                     .id(item.id.clone())
                     .accessibility_id(item.id)
-                    .role(Role::MenuItem)
                     .aria_label(label.clone())
-                    .aria_selected(item.on)
+                    .map(|d| match item.on {
+                        Some(on) => d.role(Role::MenuItemCheckBox).aria_toggled(if on {
+                            Toggled::True
+                        } else {
+                            Toggled::False
+                        }),
+                        None => d.role(Role::MenuItem),
+                    })
                     .flex()
                     .flex_shrink_0()
                     .items_center()
@@ -568,7 +576,7 @@ impl RenderOnce for Menu {
                     .cursor_pointer()
                     .text_color(rgb(if item.danger {
                         t.coral
-                    } else if item.on {
+                    } else if item.on == Some(true) {
                         t.accent
                     } else {
                         t.ink
@@ -716,7 +724,7 @@ impl Desk {
         let ink = match kind {
             ButtonKind::Primary => t.on_accent,
             ButtonKind::Secondary | ButtonKind::Quiet => t.ink,
-            ButtonKind::Selected => t.accent,
+            ButtonKind::Selected | ButtonKind::Accent => t.accent,
             ButtonKind::Danger => t.coral,
         };
         self.text_trigger(cx, id, label.clone(), f)
@@ -725,7 +733,9 @@ impl Desk {
             .when(kind != ButtonKind::Quiet, |d| {
                 d.font_weight(FontWeight::SEMIBOLD)
             })
-            .when(kind == ButtonKind::Selected, |d| d.aria_selected(true))
+            .when(kind == ButtonKind::Selected, |d| {
+                d.aria_description(self.tr("Chosen"))
+            })
             .map(|d| {
                 if kind == ButtonKind::Primary {
                     let hover = mix(t.accent, t.ink, 0.16);
@@ -1290,7 +1300,7 @@ impl Desk {
                             cx,
                             turn(Turn::Page(number)),
                         )
-                        .aria_selected(on)
+                        .when(on, |d| d.aria_description(self.tr("Chosen")))
                         .rounded(px(4.))
                         .text_color(rgb(if on { t.on_accent } else { t.second }))
                         .when(on, |d| {

@@ -942,7 +942,7 @@ impl Desk {
                     cx,
                     move |s, w, c| s.open_tab(tab, w, c),
                 )
-                .aria_selected(on)
+                .when(on, |d| d.aria_description(self.tr("Chosen")))
                 .when(on, |d| {
                     d.text_color(rgb(t.accent))
                         .font_weight(FontWeight::SEMIBOLD)
@@ -1236,7 +1236,7 @@ impl Desk {
         )
         .flex()
         .flex_col()
-        .aria_selected(current)
+        .when(current, |d| d.aria_description(self.tr("Chosen")))
         .child(picture)
         .child(
             folio_num(p.to_string(), 13.)

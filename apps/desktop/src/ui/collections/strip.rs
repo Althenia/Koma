@@ -51,7 +51,7 @@ impl Desk {
                     cx,
                     move |s, w, c| s.turn_book(index, false, w, c),
                 )
-                .aria_selected(on)
+                .when(on, |d| d.aria_description(self.tr("Chosen")))
                 .aria_keyshortcuts("Shift+F10")
                 .flex_shrink_0()
                 .w(px(strip.cover + 4.))

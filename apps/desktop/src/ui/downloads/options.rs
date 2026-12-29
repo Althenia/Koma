@@ -284,7 +284,7 @@ impl Desk {
                 cx,
                 move |s, _, _| s.transfers.choose_group(choice.clone()),
             )
-            .aria_selected(chosen)
+            .when(chosen, |d| d.aria_description(self.tr("Chosen")))
             .flex()
             .flex_1()
             .min_w_0()
@@ -448,7 +448,7 @@ impl Desk {
         let add = self.action(
             cx,
             "new-group",
-            ButtonKind::Selected,
+            ButtonKind::Accent,
             Icon::Plus,
             "New group",
             |s, w, cx| {

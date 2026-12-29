@@ -57,7 +57,7 @@ impl Desk {
                 s.goto_page(page);
             },
         )
-        .aria_selected(current)
+        .when(current, |d| d.aria_description(self.tr("Chosen")))
         .w(px(width))
         .flex_shrink_0()
         .flex()
