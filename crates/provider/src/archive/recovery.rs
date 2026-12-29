@@ -4,7 +4,7 @@ use std::collections::HashSet;
 const COMIC: &str =
     "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<ComicInfo><Publisher>Koma</Publisher>";
 
-fn escaped(text: &str) -> String {
+pub(super) fn escaped(text: &str) -> String {
     text.chars()
         .filter(|c| !c.is_control())
         .collect::<String>()
@@ -72,9 +72,16 @@ fn read_record(path: &Path) -> Result<DownloadMetadata> {
         meta.is_file() && meta.len() <= 4 * 1024 * 1024,
         "Invalid recovery record"
     );
-    Ok(serde_json::from_reader(
-        File::open(path)?.take(4 * 1024 * 1024),
-    )?)
+    let mut saved = serde_json::from_reader(File::open(path)?.take(4 * 1024 * 1024))?;
+    move_to_exhentai(&mut saved);
+    let mut record = serde_json::from_value(saved)?;
+    if let DownloadMetadata::Archive(archive) = &mut record
+        && let Some(file) = adoption::exhentai_file(&archive.book.url)
+    {
+        archive.book.cover.clone_from(&file);
+        archive.book.url = file;
+    }
+    Ok(record)
 }
 fn ours(path: &Path, target: &Path, json: bool) -> bool {
     if !path.symlink_metadata().is_ok_and(|m| m.is_file()) {
@@ -178,6 +185,7 @@ pub fn recover_downloads(folder: &Path) -> Result<Vec<DownloadMetadata>> {
     if !folder.try_exists()? {
         return Ok(vec![]);
     }
+    adoption::rename_downloads(folder);
     for entry in fs::read_dir(folder)?.flatten() {
         if entry.file_name().to_string_lossy().ends_with(".koma.json") {
             files.push(entry.path());

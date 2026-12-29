@@ -1,70 +1,46 @@
 # Koma
 
----
+[![Releases](https://img.shields.io/github/v/release/Althenia/Koma?include_prereleases&style=flat&color=73E3BD)](https://github.com/Althenia/Koma/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](./LICENSE)
+![Platforms](https://img.shields.io/badge/platforms-Windows%20x64%20%7C%20macOS%20arm64-73E3BD)
 
-Koma is a native Windows x64 gallery library and reader. Version 0.2.0 is an unsigned candidate. See [verification results](docs/ACCEPTANCE.md) and [Open Shelf](docs/design/README.md).
+**A manga and doujinshi library and reader that runs on your own computer.** It searches ExHentai and nhentai, and reads the folders, ZIP and CBZ files you already have.
 
-## Prerequisites
+## Who it is for
 
-On Windows 10 or 11 x64, install Git, Rust 1.101 or later via rustup (x64 MSVC), Visual Studio C++ Build Tools with the Windows SDK including FXC, .NET Framework 4.8 and Inno Setup 6. Cargo and the WebView2 SDK download need network access. In-app sign-in requires Microsoft Edge WebView2 Runtime.
+Koma is for adult readers who keep their books on their own machine. ExHentai and nhentai carry adult material.
 
-## Configuration
+- Search each site with filters and page through the results.
+- Import many folders at once and let Koma pick the covers.
+- Download books and read them offline.
+- Keep your library, reading places and passwords on your computer.
 
-Local reading needs no account. Sign in under Settings → Sources. E-Hentai and ExHentai share a forum cookie, but each site decides access. nhentai uses separate tokens. Enter credentials only in the private provider window.
+## Quick start
 
-**Sign in for this session** replaces a saved session with a memory-only one until exit. **Remember on this PC** stores the session in Windows Credential Manager. Signing out of the shared account clears both sites locally. For nhentai, Koma also requests remote logout.
+Version 0.4.0-alpha.1 is a pre-release and is not signed. Download it from [Releases](https://github.com/Althenia/Koma/releases) and follow the [installation guide](docs/INSTALL-GUIDE.md).
 
-## Build and run
-
-In PowerShell at the repository root:
-
-```powershell
-rustup component add rustfmt clippy
-.\scripts\windows.ps1
-```
-
-Extract `target\Koma-x64.zip` (or check `CARGO_TARGET_DIR`) and launch `Koma.exe` beside `login` and `docs`.
-
-In Settings → Storage, add an image folder, ZIP or CBZ. Open the book in Library. In Discover, choose **Category** beside the search field. It starts at **All**. Pick Manga and Doujinshi to see either category on nhentai and ExHentai. Add a title or tags if you like, then choose **Search**. To keep your terms and clear the category filter, choose **All** or uncheck the last category.
-
-From the extracted folder, run `.\Koma.exe --gallery "URL"` with a supported HTTPS gallery address (`-g` or `--gallery=URL`). `--version` or `-V` prints version, commit and target. Without a console, choose a fresh filename:
-
-```powershell
-Start-Process .\Koma.exe -ArgumentList '--version-file','version.txt' -Wait
-Get-Content .\version.txt
-```
-
-## Default shortcuts
-
-| Keys | Action |
+| Do this | With |
 | --- | --- |
-| Ctrl+1 through Ctrl+8 | Home, Discover, Library, Downloads, History, Favorites, Read later, Settings |
-| Ctrl+K/Ctrl+F/Ctrl+B/F11 | Commands/search/toggle sidebar/full screen |
-| Alt+Left/Ctrl+Shift+F | Back/quick searches |
-| Ctrl+L | Open a copied gallery or page link |
-| Ctrl+Shift+R in Storage | Reset Downloads to its default folder |
-| Ctrl+Shift+I in Storage or Maintenance | Clear cached images without deleting books |
-| ↑ or ↓, then Enter or Shift+Enter | Select a tag, then include or exclude it |
-| Backspace in empty search | Remove the last tag |
-| Enter on a book, then Enter again | Open details, then read or resume |
-| Space on a book | Read or resume directly |
-| ←/→, Page Up/Page Down | Directional turns/reading order |
-| Home/End/G/T | First page/last page/jump/thumbnails |
-| R/S/F/M | Reverse direction/toggle spread/change fit/reader options |
-| O or Shift+F10 | Page actions |
-| =/-/0 | Zoom in/out/reset |
-| I/P/U/Esc | Toggle controls/autoplay/retry visible pages/dismiss or go back |
+| Add your own books | Ctrl+O (macOS: ⌘O), or drop folders on the window |
+| Open ExHentai | Sign in with your E-Hentai account |
+| Search nhentai | Open nhentai; no account needed |
+| Find a command | Ctrl+K (macOS: ⌘K) |
 
-## Desktop check
+Koma looks for new versions on GitHub and installs one after you press **Update**. An installed 0.3.0 is not offered a pre-release, so install 0.4.0-alpha.1 by hand once.
 
-Use a clean test account on an interactive x64 Windows desktop with Windows Graphics Capture and an NTFS temporary directory. Install per user without launching Koma. No Koma profile or saved accounts may exist. From the repository root in 64-bit PowerShell, choose a new local output folder:
+## Documentation
 
-```powershell
-.\scripts\desktop_test.ps1 -Koma "$env:LOCALAPPDATA\Programs\Koma\Koma.exe" -OutputDirectory .\desktop-renders
-```
+| Page | Covers |
+| --- | --- |
+| [Installation](docs/INSTALL-GUIDE.md) | Download, install, upgrade, back up and remove |
+| [Using Koma](docs/USING.md) | Places, import and shortcuts |
+| [Changelog](CHANGELOG.md) | Changes by version |
+| [Documentation index](docs/README.md) | Every page |
 
-The check captures PNGs and measures a 5,000-book library. Do not sign in or change live provider data.
+## Build from source
 
-## Troubleshooting
+With Git and the Rust toolchain named in [CONTRIBUTING.md](./CONTRIBUTING.md), run `./scripts/macos.sh` on macOS or `.\scripts\windows.ps1` on Windows. Both write packages to `target`.
 
-Close Koma before restoring `library.json`. See [installation and recovery](docs/INSTALL-GUIDE.md) and [third-party notices](docs/LICENSES.md).
+## License
+
+Koma is licensed under the MIT License. See [LICENSE](./LICENSE) for the text and [NOTICE](./NOTICE) for the third-party software and fonts it includes.

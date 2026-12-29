@@ -1,13 +1,84 @@
 use super::*;
 use std::{
     collections::{HashMap, HashSet},
-    sync::Arc,
+    io::SeekFrom,
+    sync::{Arc, Mutex, PoisonError},
+    time::Instant,
 };
-use transport::{Cache, Unavailable, api, https, scope};
+use transport::{Cache, Store, Unavailable, api, https, media_into, scope};
 
 struct Cdn {
     thumbs: Vec<String>,
     originals: Vec<String>,
+    seconds_per_byte: Mutex<HashMap<String, f64>>,
+}
+
+static CHOSEN: Mutex<Option<String>> = Mutex::new(None);
+
+pub fn use_nh_server(server: Option<&str>) {
+    *CHOSEN.lock().unwrap_or_else(PoisonError::into_inner) = server.map(str::to_owned);
+}
+
+pub fn nh_servers() -> Result<Vec<String>> {
+    Ok(cdn()?.originals.clone())
+}
+
+fn server_number(root: &str) -> Option<&str> {
+    let label = root.strip_prefix("https://")?.split('.').next()?;
+    Some(label.trim_start_matches(|c: char| c.is_ascii_alphabetic()))
+}
+
+impl Cdn {
+    fn new(thumbs: Vec<String>, originals: Vec<String>) -> Self {
+        Self {
+            thumbs,
+            originals,
+            seconds_per_byte: Mutex::default(),
+        }
+    }
+
+    fn best_first<'a>(&self, roots: &'a [String]) -> Vec<&'a str> {
+        let chosen = CHOSEN
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+            .filter(|server| self.originals.contains(server));
+        let number = chosen.as_deref().and_then(server_number);
+        let speeds = self
+            .seconds_per_byte
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut order: Vec<&str> = roots.iter().map(String::as_str).collect();
+        order.sort_by(|a, b| {
+            let rank = |root: &str| {
+                (
+                    number.is_some() && server_number(root) != number,
+                    speeds.get(root).copied().unwrap_or_default(),
+                )
+            };
+            let (a, b) = (rank(a), rank(b));
+            a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))
+        });
+        order
+    }
+
+    fn picture(&self, root: &str, path: &str, out: &mut dyn Store) -> Result<()> {
+        let started = Instant::now();
+        let picture = media_into(&format!("{root}/{path}"), out);
+        let speed = match &picture {
+            Ok(()) => {
+                let bytes = out.seek(SeekFrom::End(0))?;
+                started.elapsed().as_secs_f64() / bytes.max(1) as f64
+            }
+            Err(e) if e.is::<Unavailable>() => f64::INFINITY,
+            Err(_) => return picture,
+        };
+        self.seconds_per_byte
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(root.to_owned(), speed);
+        picture
+    }
 }
 
 fn servers(value: &Value) -> Result<Vec<String>> {
@@ -61,14 +132,14 @@ fn service_key() -> Result<u64> {
 }
 pub fn nh_config() -> Result<NhConfig> {
     let key = service_key()?;
-    CONFIG.get(key, 4, connection::page_seconds().min(300), || {
+    CONFIG.get(key, 16, connection::page_seconds().min(300), || {
         let data = api(Site::Nh, "/api/v2/config", None)?;
         let originals = servers(&data["image_servers"])?;
         let thumbs = servers(&data["thumb_servers"])?;
         let images = originals.len();
         let thumbnails = thumbs.len();
         CDN.remove(&key);
-        CDN.get(key, 4, 900, || Ok(Arc::new(Cdn { thumbs, originals })))?;
+        CDN.get(key, 16, 900, || Ok(Arc::new(Cdn::new(thumbs, originals))))?;
         let message = text(&data["announcement"]["message"]);
         let announcement = (!message.is_empty()).then(|| message.chars().take(512).collect());
         Ok(NhConfig {
@@ -188,12 +259,12 @@ pub(super) fn clear_pages(expired_only: bool) -> usize {
     MANIFESTS.clear(expired_only) + CDN.clear(expired_only) + CONFIG.clear(expired_only)
 }
 fn cdn() -> Result<Arc<Cdn>> {
-    CDN.get(service_key()?, 4, 900, || {
+    CDN.get(service_key()?, 16, 900, || {
         let cfg = api(Site::Nh, "/api/v2/cdn", None)?;
-        Ok(Arc::new(Cdn {
-            thumbs: servers(&cfg["thumb_servers"])?,
-            originals: servers(&cfg["image_servers"])?,
-        }))
+        Ok(Arc::new(Cdn::new(
+            servers(&cfg["thumb_servers"])?,
+            servers(&cfg["image_servers"])?,
+        )))
     })
 }
 
@@ -317,15 +388,14 @@ pub(super) fn listing(
             .context("Missing gallery ID")?;
         return Ok(SearchPage {
             rows: vec![details(id, true)?.book.clone()],
-            next: None,
             count: Some(ResultCount::Exact(1)),
             ..Default::default()
         });
     }
-    let mut numbered = None;
-    let (items, next) = match feed {
-        Feed::Popular => (data.as_array(), None),
-        Feed::Related(_) => (data["result"].as_array(), None),
+    let mut paging = Paging::default();
+    let items = match feed {
+        Feed::Popular => data.as_array(),
+        Feed::Related(_) => data["result"].as_array(),
         _ => {
             let count = data["num_pages"].as_u64().context("Missing page count")?;
             let pages = u32::try_from(count).context("Invalid page count")?;
@@ -339,19 +409,20 @@ pub(super) fn listing(
                 "Results changed. Choose an available page or refresh."
             );
             if pages > 0 {
-                numbered = Some((page, pages));
+                paging = Paging::counted(page, pages);
             }
-            let next = (page < pages).then(|| (page + 1).to_string());
-            (data["result"].as_array(), next)
+            data["result"].as_array()
         }
     };
     let items = items.context("Invalid nhentai listing")?;
     ensure!(
-        numbered.is_some() || items.is_empty() || matches!(feed, Feed::Popular | Feed::Related(_)),
+        paging.numbered.is_some()
+            || items.is_empty()
+            || matches!(feed, Feed::Popular | Feed::Related(_)),
         "Results changed. Refresh the feed."
     );
     let count = data["total"].as_u64().map(ResultCount::Exact);
-    let range = if numbered.is_some() && !items.is_empty() {
+    paging.position = if paging.numbered.is_some() && !items.is_empty() {
         let per = data["per_page"].as_u64().unwrap_or(25);
         ensure!(
             per > 0 && items.len() as u64 <= per,
@@ -373,23 +444,15 @@ pub(super) fn listing(
     };
     if items.is_empty() {
         ensure!(
-            next.is_none() && data["total"].as_u64().unwrap_or(0) == 0,
+            paging.next.is_none() && data["total"].as_u64().unwrap_or(0) == 0,
             "Listing changed. Refresh the feed."
         );
         return Ok(SearchPage {
-            rows: vec![],
-            next: None,
             count,
-            numbered,
-            range,
+            paging,
             ..Default::default()
         });
     }
-    let (count, range) = if filters.excluded == 0 {
-        (count, range)
-    } else {
-        (None, None)
-    };
     let visible = items
         .iter()
         .filter(|v| v["blacklisted"].is_null() || v["blacklisted"] == false)
@@ -398,9 +461,11 @@ pub(super) fn listing(
         !visible.is_empty(),
         "This page is hidden by your nhentai filters."
     );
+    let added = discovery::span(visible.iter().filter_map(|v| v["upload_date"].as_u64()));
     let tags = resolve_tags(&visible)?;
     let mut seen = HashSet::new();
     let mut gallery_tags = HashMap::new();
+    let mut facts = HashMap::new();
     let mut category_misses = 0;
     let visible_count = visible.len();
     let mut books = visible
@@ -420,8 +485,15 @@ pub(super) fn listing(
                     _ => true,
                 }
         })
-        .filter_map(|v| row(v, &tags))
-        .filter_map(|(g, refs)| {
+        .filter_map(|v| {
+            let known = discovery::Facts {
+                rating: None,
+                added: v["upload_date"].as_u64(),
+                favorites: v["num_favorites"].as_u64(),
+            };
+            row(v, &tags).map(|(g, refs)| (g, refs, known))
+        })
+        .filter_map(|(g, refs, known)| {
             let unresolved = refs.iter().any(|(_, t)| t.is_none());
             if unresolved
                 && (q.chips.iter().any(|(_, exclude)| *exclude)
@@ -447,16 +519,16 @@ pub(super) fn listing(
                 return None;
             }
             gallery_tags.insert(g.url.clone(), refs);
+            facts.insert(g.url.clone(), known);
             Some(g)
         })
         .collect::<Vec<_>>();
-    if books.is_empty() && (next.is_some() || category_misses == visible_count) {
+    let count = count.filter(|_| category_misses == 0);
+    paging.position.take_if(|_| category_misses != 0);
+    if books.is_empty() && (paging.next.is_some() || category_misses == visible_count) {
         return Ok(SearchPage {
-            rows: books,
             count,
-            next,
-            numbered,
-            range,
+            paging,
             ..Default::default()
         });
     }
@@ -465,16 +537,17 @@ pub(super) fn listing(
         "No usable metadata matched the requested filters. Retry or adjust filters."
     );
     let config = cdn()?;
+    let root = config.best_first(&config.thumbs)[0];
     for g in &mut books {
-        g.cover = format!("{}/{}", config.thumbs[0], g.cover);
+        g.cover = format!("{root}/{}", g.cover);
     }
     Ok(SearchPage {
         rows: books,
-        next,
+        paging,
+        added,
         count,
-        numbered,
-        range,
         gallery_tags,
+        facts,
         ..Default::default()
     })
 }
@@ -524,11 +597,12 @@ pub(super) fn details(id: u64, refresh: bool) -> Result<Arc<Manifest>> {
             *slot = path(text(&entry["path"]))?.into();
         }
         let cover = path(text(&info["cover"]["path"]))?;
+        let config = cdn()?;
         let book = Gallery {
             site: Site::Nh,
             url: format!("https://nhentai.net/g/{id}/"),
             title,
-            cover: format!("{}/{cover}", cdn()?.thumbs[0]),
+            cover: format!("{}/{cover}", config.best_first(&config.thumbs)[0]),
             pages: pages.len(),
             tags,
         };
@@ -541,7 +615,7 @@ pub(super) fn details(id: u64, refresh: bool) -> Result<Arc<Manifest>> {
     })
 }
 
-pub(super) fn image(g: &Gallery, id: u64, n: usize) -> Result<Vec<u8>> {
+pub(super) fn image(g: &Gallery, id: u64, n: usize, out: &mut dyn Store) -> Result<()> {
     let p = if n == 0 {
         let url = https(&g.cover)?;
         ensure!(
@@ -563,8 +637,8 @@ pub(super) fn image(g: &Gallery, id: u64, n: usize) -> Result<Vec<u8>> {
     } else {
         &config.originals
     };
-    for base in roots.iter().take(2) {
-        match media(&format!("{base}/{p}")) {
+    for root in config.best_first(roots).into_iter().take(2) {
+        match config.picture(root, &p, out) {
             Err(e) if e.is::<Unavailable>() => continue,
             result => return result,
         }

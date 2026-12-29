@@ -14,25 +14,24 @@ macro_rules! palette {
 }
 
 palette! {
-    stage: "stage", 0xf7f4ee, 0x110f0d;
-    surface: "surface", 0xefeae0, 0x1a1714;
-    surface_1: "surface-1", 0xfbf9f5, 0x221e1a;
-    surface_2: "surface-2", 0xe6e0d4, 0x2b2621;
-    ink: "ink", 0x1c1815, 0xf5f0e6;
-    muted: "muted", 0x564e44, 0xb5aa9b;
-    rule: "rule", 0x7d7265, 0x6b6054;
-    selection: "selection", 0xf0ddd7, 0x352520;
-    focus: "focus", 0xb23624, 0xf08572;
-    info: "info", 0x1f558a, 0x8ec5f0;
-    primary: "primary", 0xb23624, 0xe86b56;
-    primary_hover: "primary-hover", 0x932a1b, 0xf48c7a;
-    on_primary: "on-primary", 0xffffff, 0x110f0d;
-    attention: "attention", 0x7a510c, 0xe8ba66;
-    attention_subtle: "attention-subtle", 0xfdf3e1, 0x241908;
-    danger: "danger", 0xa3262e, 0xf28585;
-    danger_subtle: "danger-subtle", 0xfdeced, 0x2b1111;
-    field: "field", 0xffffff, 0x151311;
-    reader: "reader", 0x0c0b0a, 0x0c0b0a;
+    ground: "ground", 0xf3f3f9, 0x0d0e13;
+    raised: "raised", 0xffffff, 0x181922;
+    hover: "hover", 0xededf8, 0x22232e;
+    selected: "selected", 0xe1e1f0, 0x2d2e3b;
+    recess: "recess", 0xebebf5, 0x0a0b0f;
+    rule: "rule", 0xc9c9dc, 0x34364a;
+    edge: "edge", 0x5f6177, 0x8e91a6;
+    ink: "ink", 0x191927, 0xf2f2fa;
+    second: "second", 0x4d5065, 0xb4b6c7;
+    third: "third", 0x5a5d72, 0x9a9db2;
+    accent: "accent", 0x06614a, 0x73e3bd;
+    on_accent: "on-accent", 0xffffff, 0x0d0e13;
+    violet: "violet", 0x5d4384, 0xcdb5f4;
+    teal: "teal", 0x1f6059, 0x8adad0;
+    blue: "blue", 0x2b5a84, 0x9cc5e8;
+    amber: "amber", 0x92400e, 0xf6c36b;
+    coral: "coral", 0x943700, 0xffb4a1;
+    reader: "reader", 0x0a0b0f, 0x0a0b0f;
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -40,11 +39,7 @@ pub const PIXEL: &str = "Geist Pixel Square";
 #[cfg(target_os = "macos")]
 pub const PIXEL: &str = "Geist Pixel";
 pub const BODY: &str = "Geist";
-pub const RAIL: f32 = 208.;
-pub const SPINE: f32 = 56.;
-pub const GUTTER: f32 = 20.;
-pub const BREAKPOINT: f32 = 960.;
-pub const WIDE: f32 = 1280.;
+pub const GUTTER: f32 = 8.;
 pub const MIN_WIDTH: f32 = 640.;
 pub const MIN_HEIGHT: f32 = 360.;
 pub const ENTER_MS: u64 = 140;
@@ -89,6 +84,14 @@ pub fn reading_font(family: &'static str) -> gpui::Font {
     font
 }
 
+/// The pixel face has no Cyrillic, and the system would draw it in a full-width
+/// Japanese face. A fallback cannot name Geist: only installed fonts are looked up.
+#[cfg(any(windows, target_os = "macos"))]
+pub fn heading_font(text: &str) -> gpui::Font {
+    let cyrillic = text.chars().any(|c| matches!(c, '\u{400}'..='\u{52f}'));
+    reading_font(if cyrillic { BODY } else { PIXEL })
+}
+
 pub fn columns(width: f32, cover: f32) -> usize {
     ((width + GUTTER) / (cover + GUTTER)).floor().max(1.) as usize
 }
@@ -107,78 +110,112 @@ pub fn placement(
     (x.clamp(left, right), y.clamp(top, bottom), w, h)
 }
 
+pub const fn accents(dark: bool) -> [(&'static str, Option<u32>); 5] {
+    if dark {
+        [
+            ("Mint", None),
+            ("Sky", Some(0x7bdaf2)),
+            ("Iris", Some(0xbca7ff)),
+            ("Rose", Some(0xff93b1)),
+            ("Amber", Some(0xffbd74)),
+        ]
+    } else {
+        [
+            ("Mint", None),
+            ("Sky", Some(0x0a5872)),
+            ("Iris", Some(0x5a3fae)),
+            ("Rose", Some(0x9c1f48)),
+            ("Amber", Some(0x7d4700)),
+        ]
+    }
+}
+
+pub fn tag_color(kind: &str, t: Theme) -> u32 {
+    match kind {
+        "artist" | "group" | "cosplayer" | "uploader" | "local" => t.teal,
+        "parody" | "character" => t.violet,
+        "female" => t.coral,
+        _ => t.blue,
+    }
+}
+
+pub fn screentone(width: f32, height: f32, (angle, stop): (f32, f32)) -> Vec<(f32, f32, f32)> {
+    let (sin, cos) = angle.to_radians().sin_cos();
+    let length = ((width * sin).abs() + (height * cos).abs()).max(1.);
+    let mut dots = vec![];
+    let mut line = 0;
+    while line as f32 * 8. < height + 4. {
+        let y = line as f32 * 8.;
+        let mut x = (line % 2) as f32 * 8.;
+        while x < width + 4. {
+            let along = ((x - width / 2.) * sin - (y - height / 2.) * cos) / length + 0.5;
+            let faded = (along / stop).max(0.);
+            if faded < 1. {
+                dots.push((x, y, faded));
+            }
+            x += 16.;
+        }
+        line += 1;
+    }
+    dots
+}
+
+fn luminance(rgb: u32) -> f64 {
+    let linear = |shift: u32| {
+        let value = f64::from((rgb >> shift) & 255) / 255.;
+        if value <= 0.04045 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * linear(16) + 0.7152 * linear(8) + 0.0722 * linear(0)
+}
+
+fn contrast(a: u32, b: u32) -> f64 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+pub fn mix(from: u32, to: u32, amount: f32) -> u32 {
+    let channel = |shift: u32| {
+        let (a, b) = ((from >> shift) & 255, (to >> shift) & 255);
+        let value = a as f32 + (b as f32 - a as f32) * amount.clamp(0., 1.);
+        (value.round() as u32) << shift
+    };
+    channel(16) | channel(8) | channel(0)
+}
+
 impl Theme {
     pub fn is_dark(self) -> bool {
-        self.stage < 0x808080
+        self.ground < 0x808080
     }
 
-    pub fn tag_colors(self, kind: &str) -> (u32, u32, u32) {
+    pub fn control(self) -> u32 {
+        if self.is_dark() { self.hover } else { 0xdcdcec }
+    }
+
+    pub fn control_on(self) -> u32 {
         if self.is_dark() {
-            match kind {
-                "artist" => (0xf29680, 0x2d1d19, 0x5c372d),
-                "group" => (0xebb273, 0x2c2116, 0x59422a),
-                "parody" => (0xd0a3f0, 0x261d2e, 0x4d385e),
-                "character" => (0x7bd1b5, 0x182923, 0x2e5246),
-                "female" => (0xf092a0, 0x2e1b1f, 0x5c343d),
-                "male" => (0x8cb3f0, 0x192230, 0x324561),
-                "mixed" => (0xc5a8eb, 0x241d2e, 0x48385c),
-                "language" => (0x8cc4f0, 0x182530, 0x304a61),
-                "category" => (0xe8bd6b, 0x2b2314, 0x574626),
-                "cosplayer" => (0xf0a3c2, 0x2e1c24, 0x5c3647),
-                "location" => (0x98d188, 0x1c2919, 0x385231),
-                "reclass" => (0xe3c36e, 0x2b2515, 0x544828),
-                "uploader" => (0x78d1cd, 0x172928, 0x2c5250),
-                "temp" => (0xbdb4a8, 0x24211d, 0x47413a),
-                _ => (0xb5bcc7, 0x212326, 0x42464d),
-            }
+            self.selected
         } else {
-            match kind {
-                "artist" => (0x9e321e, 0xfbeae6, 0xe3b8ae),
-                "group" => (0x874e0e, 0xfaf0e1, 0xdec49e),
-                "parody" => (0x6b2f94, 0xf4ebfa, 0xd0b4e3),
-                "character" => (0x176951, 0xe6f5ef, 0xa8d6c5),
-                "female" => (0x9e2840, 0xfcebf0, 0xe3b2be),
-                "male" => (0x1f4f96, 0xe8f0fc, 0xb0c8eb),
-                "mixed" => (0x5c338f, 0xf1ebfa, 0xcab8e3),
-                "language" => (0x195585, 0xe6f2fa, 0xa8cbe3),
-                "category" => (0x7d510c, 0xfaf2e1, 0xdec89c),
-                "cosplayer" => (0x992957, 0xfcebf3, 0xe3b2c8),
-                "location" => (0x2d6921, 0xebf5e9, 0xb6d6ae),
-                "reclass" => (0x75550a, 0xfaf3df, 0xdcca99),
-                "uploader" => (0x146662, 0xe6f5f4, 0xa6d4d1),
-                "temp" => (0x574f45, 0xf2eee9, 0xcfc7bd),
-                _ => (0x454c57, 0xedeff2, 0xc4c9d1),
-            }
+            self.raised
         }
     }
 
-    pub fn category_color(self, bit: u16) -> u32 {
+    pub fn switch_off(self) -> u32 {
         if self.is_dark() {
-            match bit {
-                2 => 0xe86b56,
-                4 => 0xe8a856,
-                8 => 0xe3c36e,
-                16 => 0x6bc5a8,
-                512 => 0x98d188,
-                256 => 0x8cc4f0,
-                32 => 0x8cb3f0,
-                64 => 0xd0a3f0,
-                128 => 0xf092a0,
-                _ => 0xb5aa9b,
-            }
+            self.selected
         } else {
-            match bit {
-                2 => 0xb23624,
-                4 => 0x9c5a12,
-                8 => 0x8c6811,
-                16 => 0x1c7559,
-                512 => 0x2f7024,
-                256 => 0x1f5c8f,
-                32 => 0x275091,
-                64 => 0x6b2f94,
-                128 => 0x9e2840,
-                _ => 0x564e44,
-            }
+            0xa9abc0
+        }
+    }
+
+    pub fn knob_off(self) -> u32 {
+        if self.is_dark() {
+            self.second
+        } else {
+            self.raised
         }
     }
 
@@ -187,30 +224,16 @@ impl Theme {
         let Some(color) = choice.filter(|c| *c <= 0xffffff) else {
             return theme;
         };
-        let toward = if dark { 255 } else { 0 };
-        let tint = |step: u32| {
-            let channel =
-                |shift: u32| (((color >> shift) & 255) * (32 - step) + toward * step) / 32;
-            channel(16) << 16 | channel(8) << 8 | channel(0)
+        let end = if dark { 0xffffff } else { 0 };
+        let readable = |rgb: u32| {
+            [theme.ground, theme.raised, theme.selected, theme.on_accent]
+                .iter()
+                .all(|surface| contrast(rgb, *surface) >= 4.5)
         };
-        let distinct = |rgb: u32| {
-            let linear = |shift: u32| {
-                let value = f64::from((rgb >> shift) & 255) / 255.;
-                if value <= 0.04045 {
-                    value / 12.92
-                } else {
-                    ((value + 0.055) / 1.055).powf(2.4)
-                }
-            };
-            let y = 0.2126 * linear(16) + 0.7152 * linear(8) + 0.0722 * linear(0);
-            if dark { y >= 0.34 } else { y <= 0.11 }
-        };
-        let step = (0..=32).find(|n| distinct(tint(*n))).unwrap_or(32);
-        theme.primary = tint(step);
-        theme.primary_hover = tint((step + 5).min(32));
-        if theme.primary_hover == theme.primary {
-            theme.primary_hover = if dark { 0xf5f0e6 } else { 0x1c1815 };
-        }
+        theme.accent = (0..=32)
+            .map(|step| mix(color, end, step as f32 / 32.))
+            .find(|rgb| readable(*rgb))
+            .unwrap_or(end);
         theme
     }
 }

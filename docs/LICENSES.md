@@ -1,6 +1,32 @@
-# Koma 0.2.0 third-party notices
+# Koma 0.4.0-alpha.1 third-party notices
 
-The Windows packaging script produces `Koma-0.2.0-sbom.cdx.json` (CycloneDX 1.5) alongside the packages. It lists Cargo.lock entries, the WebView2 SDK and font hashes. The lockfile includes build tools and other targets. It is not a list of linked Windows libraries or a license audit.
+The packaging scripts write a CycloneDX 1.5 list alongside the packages: `Koma-0.4.0-alpha.1-sbom.cdx.json` on Windows and `Koma-0.4.0-alpha.1-macos-sbom.cdx.json` on macOS. It lists Cargo.lock entries, the WebView2 SDK and font hashes. The lockfile includes build tools and other targets. It is not a list of linked Windows libraries or a license audit.
+
+## Koma
+
+```text
+MIT License
+
+Copyright (c) 2026 Althenia
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 ## Packaged notices
 
@@ -17,9 +43,9 @@ These are the licenses declared by the locked crate versions, in addition to GPU
 
 | License | Crates |
 | --- | --- |
-| MIT or Apache-2.0 | anyhow 1.0.105, argon2 0.6.0, async-channel 2.5.0, httpdate 1.0.4, image 0.25.10, keyring 3.6.3, regex 1.13.2, semver 1.0.28, serde 1.0.230, serde_json 1.0.157, sha2 0.11.3, tempfile 3.27.0, time 0.3.55, unicode-segmentation 1.14.0, ureq 3.6.1, url 2.5.9, windows 0.62.2, windows-future 0.3.2, windows-sys 0.61.2, zeroize 1.9.2 |
+| MIT or Apache-2.0 | anyhow 1.0.105, argon2 0.6.0, async-channel 2.5.0, httpdate 1.0.4, image 0.25.10, keyring 3.6.3 (Windows), regex 1.13.2, semver 1.0.28, serde 1.0.230, serde_json 1.0.157, sha2 0.11.3, tempfile 3.27.0, time 0.3.55, unicode-segmentation 1.14.0, ureq 3.6.1, url 2.5.9, windows 0.62.2, windows-future 0.3.2, windows-sys 0.61.2, zeroize 1.9.2 |
 | MIT, Apache-2.0 or Zlib | raw-window-handle 0.6.2 |
-| MIT | zip 4.6.1, embed-resource 3.0.12 (build tool) |
+| MIT | block2 0.6.2 (macOS), objc2 0.6.5 (macOS), objc2-foundation 0.3.2 (macOS), zip 4.6.1, embed-resource 3.0.12 (build tool) |
 | ISC | scraper 0.24.0 |
 | BSD-3-Clause | sha1_smol 1.0.1 (additional MIT notice for `src/simd.rs`) |
 

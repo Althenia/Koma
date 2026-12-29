@@ -1,6 +1,9 @@
 use super::*;
-use koma_desktop::theme::{COVER_MS, ENTER_MS, EXIT_MS};
-use std::time::{Duration, Instant};
+use koma_desktop::{
+    flight::{Flight, Frame},
+    theme::{ENTER_MS, EXIT_MS},
+};
+use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
 #[cfg(windows)]
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
@@ -33,88 +36,94 @@ pub(super) fn enabled() -> bool {
     !reduced
 }
 
-pub(super) struct Lift {
-    image: Arc<Image>,
-    started: Instant,
-    from: Bounds<Pixels>,
-    to: Bounds<Pixels>,
+#[derive(Default)]
+pub(super) struct Covers {
+    shown: Rc<RefCell<HashMap<String, Frame>>>,
+    flying: Option<(Gallery, Flight)>,
 }
 
-impl Lift {
-    fn at(&self) -> (Bounds<Pixels>, f32) {
-        let x = (self.started.elapsed().as_secs_f32() * 1000. / COVER_MS as f32).min(1.);
-        let k = 1. - (1. - x).powi(3);
-        let mix = |a: Pixels, b: Pixels| a + (b - a) * k;
-        (
-            Bounds::new(
-                point(
-                    mix(self.from.left(), self.to.left()),
-                    mix(self.from.top(), self.to.top()),
-                ),
-                size(
-                    mix(self.from.size.width, self.to.size.width),
-                    mix(self.from.size.height, self.to.size.height),
-                ),
-            ),
-            x,
-        )
+impl Covers {
+    pub(super) fn drawn_again(&self) {
+        self.shown.borrow_mut().clear();
+    }
+
+    pub(super) fn land(&mut self) {
+        self.flying = None;
+    }
+
+    /// Remembers where the first child of this box, a cover, stands in the window.
+    pub(super) fn watch(&self, holder: Div, url: &str) -> Div {
+        let (shown, url) = (self.shown.clone(), url.to_owned());
+        holder.on_children_prepainted(move |covers, _, _| {
+            if let Some(cover) = covers.first() {
+                shown.borrow_mut().insert(
+                    url.clone(),
+                    Frame {
+                        left: cover.left().into(),
+                        top: cover.top().into(),
+                        width: cover.size.width.into(),
+                        height: cover.size.height.into(),
+                    },
+                );
+            }
+        })
     }
 }
 
 impl Desk {
-    pub(super) fn lift(&mut self, g: &Gallery, back: bool) {
-        if !self.gallery_motion() {
-            self.lift = None;
-            return;
-        }
-        let Some(from) = self.cover_origin else {
-            return;
+    fn gallery_motion(&self) -> bool {
+        let count = match self.tab {
+            0 => self.lib.entries.len(),
+            3 => self.lib.transfers.len(),
+            tab => self.shelves[tab].items.len(),
         };
-        let Some(image) = self.image(g, 0) else {
-            return;
-        };
-        let width = (self.available * 0.27).clamp(128., 240.);
-        let to = Bounds::new(
-            point(px(self.rail_width() + self.margin()), px(self.top() + 48.)),
-            size(px(width), px(width * 1.5)),
-        );
-        let (from, to) = if back { (to, from) } else { (from, to) };
-        let from = self.lift.take().map_or(from, |lift| lift.at().0);
-        self.lift = Some(Lift {
-            image,
-            started: Instant::now(),
-            from,
-            to,
-        });
+        self.lib.maintenance.animate_gallery(self.motion, count)
     }
+
+    pub(super) fn lift(&mut self, g: &Gallery) {
+        let now = Instant::now();
+        let from = match self.covers.flying.take() {
+            Some((book, flight)) if book.url == g.url => Some(flight.place(now)),
+            _ => self.covers.shown.borrow().get(&g.url).copied(),
+        };
+        self.covers.drawn_again();
+        if self.gallery_motion() {
+            self.covers.flying = from.map(|from| (g.clone(), Flight::new(from)));
+        }
+    }
+
     pub(super) fn flying_cover(
         &mut self,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let lift = self.lift.as_ref()?;
-        let (rect, time) = lift.at();
-        if time >= 1. || !self.gallery_motion() {
-            self.lift = None;
+        let (book, mut flight) = self.covers.flying.take()?;
+        if !self.gallery_motion() {
             return None;
         }
+        let landing = self.covers.shown.borrow().get(&book.url).copied();
+        let (at, opacity) = flight.step(landing, Instant::now())?;
+        let image = self.picture_at(&book, 0, at.width.max(at.height / 1.5))?;
+        self.covers.flying = Some((book, flight));
         self.animation_frame(w, cx);
         Some(
             div()
                 .absolute()
-                .left(rect.left())
-                .top(rect.top())
-                .w(rect.size.width)
-                .h(rect.size.height)
-                .opacity(((1. - time) * 5.).min(1.))
-                .child(
-                    img(lift.image.clone())
-                        .size_full()
-                        .object_fit(ObjectFit::Contain),
-                )
+                .left(px(at.left))
+                .top(px(at.top))
+                .w(px(at.width))
+                .h(px(at.height))
+                .overflow_hidden()
+                .opacity(opacity)
+                .child(img(image).size_full().object_fit(if self.lib.whole_covers {
+                    ObjectFit::Contain
+                } else {
+                    ObjectFit::Cover
+                }))
                 .into_any_element(),
         )
     }
+
     pub(super) fn layer_opacity(&self, w: &mut Window, cx: &mut Context<Self>) -> f32 {
         if !self.motion {
             return if self.palette { 1. } else { 0. };

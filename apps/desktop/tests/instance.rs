@@ -194,7 +194,7 @@ fn h09_open_with_koma_translates_only_single_canonical_provider_links() {
         );
         assert_eq!(
             incoming.try_recv(),
-            Ok(Some(format!("https://{domain}/g/9/abcd123456/")))
+            Ok(Some("https://exhentai.org/g/9/abcd123456/".into()))
         );
     }
     assert!(incoming.is_empty());

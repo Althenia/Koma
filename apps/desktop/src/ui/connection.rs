@@ -1,21 +1,31 @@
 use super::*;
+use crate::ui::settings::actions;
+use koma_desktop::options::neighbor;
 use net::connection as network;
 use network::ReadControl;
 
 type Field = Entity<input::TextInput>;
-const BUDGETS: [&str; 5] = [
-    "Connect · seconds",
-    "Receive · seconds",
-    "Read retries",
-    "Pages · minutes",
-    "Images · minutes",
+const BUDGETS: [(&str, &str, &[u16]); 5] = [
+    ("Wait for a connection", "s", &[1, 5, 10, 15, 30, 60]),
+    ("Wait for an answer", "s", &[1, 10, 15, 30, 60, 120]),
+    ("Try again", "×", &[0, 1, 2]),
+    (
+        "Keep pages in memory",
+        "min",
+        &[0, 5, 15, 30, 60, 360, 1440],
+    ),
+    (
+        "Keep pictures in memory",
+        "min",
+        &[1, 5, 15, 30, 60, 360, 1440],
+    ),
 ];
 
 pub(super) struct Panel {
     mode: ProxyMode,
     endpoint: Field,
     auth: bool,
-    budgets: [Field; 5],
+    budgets: [u16; 5],
     addresses: [Field; 4],
     source: HostSource,
     file_hosts: std::collections::BTreeMap<String, std::net::IpAddr>,
@@ -32,7 +42,7 @@ impl Panel {
             mode: ProxyMode::Direct,
             endpoint: input::create(cx, "Proxy host:port"),
             auth: false,
-            budgets: BUDGETS.map(|label| input::create(cx, label)),
+            budgets: [0; 5],
             addresses: network::PROVIDERS
                 .map(|host| input::create(cx, &format!("{host} · use DNS"))),
             source: HostSource::Dns,
@@ -51,16 +61,13 @@ impl Panel {
         self.forget = None;
         self.endpoint
             .update(cx, |input, c| input.set(&p.endpoint, w, c));
-        let fields = [
+        self.budgets = [
             p.connect_seconds,
             p.receive_seconds,
             u16::from(p.retries),
             p.page_minutes,
             p.image_minutes,
         ];
-        for (field, value) in self.budgets.iter().zip(fields) {
-            field.update(cx, |input, c| input.set(&value.to_string(), w, c));
-        }
         self.source = p.mapping_source();
         self.file_hosts.clear();
         if self.source == HostSource::LocalFile {
@@ -78,14 +85,6 @@ impl Panel {
     }
 
     fn options(&self, cx: &App) -> anyhow::Result<ConnectionOptions> {
-        let value = |i: usize| {
-            self.budgets[i]
-                .read(cx)
-                .content
-                .trim()
-                .parse::<u16>()
-                .map_err(|_| anyhow::anyhow!("Enter a whole number for {}.", BUDGETS[i]))
-        };
         let mut p = ConnectionOptions {
             proxy: self.mode,
             endpoint: if self.mode.manual() {
@@ -94,11 +93,12 @@ impl Panel {
                 String::new()
             },
             authenticate: self.auth && self.mode == ProxyMode::Https,
-            connect_seconds: value(0)?,
-            receive_seconds: value(1)?,
-            retries: u8::try_from(value(2)?).map_err(|_| anyhow::anyhow!("Choose 0–2 retries."))?,
-            page_minutes: value(3)?,
-            image_minutes: value(4)?,
+            connect_seconds: self.budgets[0],
+            receive_seconds: self.budgets[1],
+            retries: u8::try_from(self.budgets[2])
+                .map_err(|_| anyhow::anyhow!("Choose 0–2 retries."))?,
+            page_minutes: self.budgets[3],
+            image_minutes: self.budgets[4],
             host_source: if self.mode == ProxyMode::Direct {
                 self.source
             } else {
@@ -206,10 +206,8 @@ impl Desk {
         {
             self.connection.forget = Some(p.endpoint.clone());
             self.connection_notice(
-                format!(
-                    "Remove the saved proxy sign-in for {} from Windows? This cannot be undone.",
-                    p.endpoint
-                ),
+                "Remove the saved proxy sign-in for {name} from Windows? This cannot be undone."
+                    .replace("{name}", &p.endpoint),
                 true,
             );
             return;
@@ -249,7 +247,7 @@ impl Desk {
                     p.authenticate = false;
                     network::forget(&p).map(|()| {
                         if cfg!(target_os = "macos") {
-                            "Proxy sign-in removed from macOS Keychain."
+                            "Proxy sign-in removed from this Mac."
                         } else {
                             "Proxy sign-in removed from Windows."
                         }
@@ -298,268 +296,266 @@ impl Desk {
         .detach();
     }
 
-    pub(super) fn connection_settings(&self, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn connection_settings(&self, cx: &Context<Self>) -> Div {
         let t = self.theme();
         let panel = &self.connection;
-        let mut view = column().gap_2().w_full().child(heading("Connection", 18.));
-        if panel.busy {
-            view = view.child(meta(panel.notice.clone(), t));
-            if panel.check.is_some() {
-                view = view.child(row().child(self.button(
-                    cx,
-                    "connection-stop",
-                    ButtonKind::Secondary,
-                    "Cancel test",
-                    |s, _, _| {
-                        if let Some(cancel) = s.connection.check.take() {
-                            cancel.cancel();
-                        }
-                        s.connection.busy = false;
-                        s.connection_notice("Test canceled.".into(), false);
-                    },
-                )));
-            }
-            return view.into_any_element();
-        }
-        let mut modes = row().flex_wrap();
-        for mode in [
-            ProxyMode::Direct,
-            ProxyMode::System,
-            ProxyMode::Http,
-            ProxyMode::Https,
-            ProxyMode::Socks4,
-            ProxyMode::Socks5,
-        ] {
-            modes = modes.child(self.button(
-                cx,
-                format!("proxy-{mode:?}"),
-                if mode == panel.mode {
-                    ButtonKind::Selected
+        let manual = panel.mode.manual();
+        let kind = match panel.mode {
+            ProxyMode::System => 0,
+            ProxyMode::Direct => 1,
+            _ => 2,
+        };
+        let route = self.choices(
+            cx,
+            "connection-kind",
+            &[
+                if cfg!(target_os = "macos") {
+                    "Like macOS"
                 } else {
-                    ButtonKind::Secondary
+                    "Like Windows"
                 },
-                mode.label(),
-                move |s, _, _| {
-                    s.connection.mode = mode;
-                    s.connection.forget = None;
+                "Direct",
+                "Proxy",
+            ],
+            kind,
+            |s, i, _, _| {
+                s.connection.forget = None;
+                s.connection.mode = match i {
+                    0 => ProxyMode::System,
+                    1 => ProxyMode::Direct,
+                    _ if s.connection.mode.manual() => s.connection.mode,
+                    _ => ProxyMode::Https,
+                };
+            },
+        );
+        let test = if panel.check.is_some() {
+            self.button(
+                cx,
+                "connection-stop",
+                ButtonKind::Secondary,
+                "Cancel test",
+                |s, _, _| {
+                    if let Some(cancel) = s.connection.check.take() {
+                        cancel.cancel();
+                    }
+                    s.connection.busy = false;
+                    s.connection_notice("Test canceled.".into(), false);
                 },
+            )
+        } else {
+            self.button(
+                cx,
+                "connection-test",
+                ButtonKind::Secondary,
+                "Test",
+                |s, w, c| s.connection_action(Action::Test, w, c),
+            )
+        };
+        let mut page = column().child(setting_row(
+            "Connection",
+            "",
+            actions().child(route).child(test).into_any_element(),
+            t,
+        ));
+        if !panel.notice.is_empty() {
+            page = page.child(setting_row(
+                "Last test",
+                panel.notice.clone(),
+                meta(if panel.failed { "Failed" } else { "" }, t)
+                    .text_color(rgb(t.coral))
+                    .into_any_element(),
+                t,
             ));
         }
-        view = view.child(meta("These settings apply to provider requests. Sign-in windows use Windows network settings.",t)).child(modes);
-        if panel.mode == ProxyMode::Direct {
-            let direct = "Direct ignores proxy settings. A host address overrides DNS, not the TLS name. Domain fronting is unavailable.";
-            let mut controls = row().flex_wrap().child(title("Address source"));
-            for (source, label) in [
-                (HostSource::Dns, "System DNS"),
-                (HostSource::Manual, "Manual"),
-                (HostSource::LocalFile, "Local file"),
-            ] {
-                controls = controls.child(self.button(
-                    cx,
-                    format!("host-source-{source:?}"),
-                    if source == panel.source {
-                        ButtonKind::Selected
-                    } else {
-                        ButtonKind::Secondary
-                    },
-                    label,
-                    move |s, _, c| {
-                        s.connection.source = source;
-                        if source == HostSource::LocalFile && s.connection.file_hosts.is_empty() {
-                            s.choose_hosts(c);
-                        }
-                    },
-                ));
+        if panel.busy {
+            return page;
+        }
+        if manual {
+            const PROTOCOLS: [ProxyMode; 4] = [
+                ProxyMode::Http,
+                ProxyMode::Https,
+                ProxyMode::Socks4,
+                ProxyMode::Socks5,
+            ];
+            let protocol = self.pick(
+                cx,
+                "proxy-mode",
+                "Proxy",
+                PROTOCOLS
+                    .iter()
+                    .map(|mode| (format!("proxy-{mode:?}"), self.tr(mode.label()).to_owned()))
+                    .collect(),
+                PROTOCOLS
+                    .iter()
+                    .position(|m| *m == panel.mode)
+                    .unwrap_or_default(),
+                |s, i, _, _| {
+                    s.connection.mode = PROTOCOLS[i];
+                    s.connection.forget = None;
+                },
+            );
+            page = page.child(setting_row(
+                "Proxy",
+                "Host and port, without a name or password",
+                actions()
+                    .child(protocol)
+                    .child(div().w(px(240.)).child(panel.endpoint.clone()))
+                    .into_any_element(),
+                t,
+            ));
+            if panel.mode == ProxyMode::Https {
+                page = page
+                    .child(self.toggle_row(
+                        cx,
+                        "proxy-auth",
+                        "Use saved sign-in",
+                        "",
+                        panel.auth,
+                        |s, _, _| s.connection.auth = !s.connection.auth,
+                    ))
+                    .child(
+                        actions()
+                            .py(px(8.))
+                            .child(self.button(
+                                cx,
+                                "proxy-login",
+                                ButtonKind::Secondary,
+                                "Sign in and apply",
+                                |s, w, c| s.connection_action(Action::SignIn, w, c),
+                            ))
+                            .child(self.button(
+                                cx,
+                                "proxy-forget",
+                                ButtonKind::Danger,
+                                if panel.forget.is_some() {
+                                    "Confirm removal"
+                                } else {
+                                    "Forget and apply"
+                                },
+                                |s, w, c| s.connection_action(Action::Forget, w, c),
+                            )),
+                    );
             }
-            view = view.child(meta(direct, t)).child(controls);
+        }
+        if panel.mode == ProxyMode::Direct {
+            const SOURCES: [HostSource; 3] =
+                [HostSource::Dns, HostSource::Manual, HostSource::LocalFile];
+            let source = self.pick(
+                cx,
+                "host-source",
+                "Own addresses",
+                SOURCES
+                    .iter()
+                    .zip(["None", "Typed here", "From a file"])
+                    .map(|(source, label)| {
+                        (format!("host-source-{source:?}"), self.tr(label).to_owned())
+                    })
+                    .collect(),
+                SOURCES
+                    .iter()
+                    .position(|s| *s == panel.source)
+                    .unwrap_or_default(),
+                |s, i, _, c| {
+                    s.connection.source = SOURCES[i];
+                    if SOURCES[i] == HostSource::LocalFile && s.connection.file_hosts.is_empty() {
+                        s.choose_hosts(c);
+                    }
+                },
+            );
+            page = page.child(setting_row(
+                "Own addresses",
+                "For networks that block a site by name",
+                source,
+                t,
+            ));
             if panel.source == HostSource::LocalFile {
-                let format = "UTF-8, up to 64 KiB. One public IP and provider name per line, separated by a space. Only listed providers are accepted. Other hosts use DNS.";
-                view = view.child(meta(format, t));
                 for host in network::PROVIDERS {
-                    let addr = panel
+                    let address = panel
                         .file_hosts
                         .get(host)
-                        .map_or_else(|| "System DNS".to_owned(), ToString::to_string);
-                    view = view.child(
-                        row()
-                            .flex_wrap()
-                            .child(div().w(px(145.)).child(host))
-                            .child(addr),
-                    );
+                        .map_or_else(|| self.tr("System DNS").to_owned(), ToString::to_string);
+                    page = page.child(setting_row(
+                        host,
+                        "",
+                        meta(address, t).into_any_element(),
+                        t,
+                    ));
                 }
-                view = view.child(row().child(self.button(
+                page = page.child(actions().py(px(8.)).child(self.button(
                     cx,
                     "replace-hosts-file",
-                    ButtonKind::Quiet,
-                    if panel.file_hosts.is_empty() {
-                        "Choose a file"
-                    } else {
-                        "Import another file"
-                    },
+                    ButtonKind::Secondary,
+                    "Choose a file",
                     |s, _, c| s.choose_hosts(c),
                 )));
             }
             if panel.source == HostSource::Manual {
-                view = view.child(meta(
-                    "Leave a field blank for system DNS. Use a public IP address to override it.",
-                    t,
-                ));
                 for (host, input) in network::PROVIDERS.into_iter().zip(&panel.addresses) {
-                    view = view.child(
-                        row()
-                            .flex_wrap()
-                            .child(div().w(px(145.)).child(host))
-                            .child(div().min_w(px(180.)).flex_1().child(input.clone())),
-                    );
+                    page = page.child(setting_row(
+                        host,
+                        "",
+                        div().w(px(240.)).child(input.clone()).into_any_element(),
+                        t,
+                    ));
                 }
             }
-        } else if panel.mode == ProxyMode::System {
-            let system = "Windows uses the current user's fixed proxy and host exceptions. Reapply after network changes. PAC scripts and automatic discovery are unavailable.";
-            view = view.child(meta(system, t));
-        } else {
-            let manual = "Enter host:port without credentials. Only manual HTTPS proxies support Basic sign-in. Windows stores it separately for each address.";
-            view = view.child(meta(manual, t)).child(panel.endpoint.clone());
-            if panel.mode == ProxyMode::Https {
-                view = view.child(
-                    row()
-                        .flex_wrap()
-                        .child(self.button(
-                            cx,
-                            "proxy-auth",
-                            if panel.auth {
-                                ButtonKind::Selected
-                            } else {
-                                ButtonKind::Secondary
-                            },
-                            "Use saved sign-in",
-                            |s, _, _| s.connection.auth = !s.connection.auth,
-                        ))
-                        .child(self.button(
-                            cx,
-                            "proxy-login",
-                            ButtonKind::Secondary,
-                            "Sign in and apply",
-                            |s, w, c| s.connection_action(Action::SignIn, w, c),
-                        ))
-                        .child(self.button(
-                            cx,
-                            "proxy-forget",
-                            ButtonKind::Danger,
-                            if panel.forget.is_some() {
-                                "Confirm removal"
-                            } else {
-                                "Forget and apply"
-                            },
-                            |s, w, c| s.connection_action(Action::Forget, w, c),
-                        ))
-                        .when(panel.forget.is_some(), |r| {
-                            r.child(self.button(
-                                cx,
-                                "proxy-cancel",
-                                ButtonKind::Quiet,
-                                "Cancel",
-                                |s, _, _| {
-                                    s.connection.forget = None;
-                                    s.connection.notice.clear();
-                                },
-                            ))
-                        }),
-                );
+        }
+        for (field, (name, unit, values)) in BUDGETS.into_iter().enumerate() {
+            let current = panel.budgets[field];
+            let stepper = self.stepper(
+                cx,
+                format!("budget-{field}"),
+                format!("{current} {unit}"),
+                move |s, delta, _, _| {
+                    s.connection.budgets[field] = neighbor(values, current, delta);
+                },
+            );
+            let mut control = actions().child(stepper);
+            if field == 3 {
+                control = control.child(self.button(
+                    cx,
+                    "cache-pages",
+                    ButtonKind::Secondary,
+                    "Empty",
+                    |s, _, _| {
+                        let n = network::clear_pages(false);
+                        s.connection_notice(
+                            format!("Page and suggestion entries cleared: {n}."),
+                            false,
+                        );
+                    },
+                ));
             }
+            page = page.child(setting_row(name, "", control.into_any_element(), t));
         }
-        let mut fields = row().flex_wrap();
-        for (name, input) in BUDGETS.into_iter().zip(&panel.budgets) {
-            fields = fields.child(
-                column()
-                    .gap_1()
-                    .w(px(138.))
-                    .child(meta(name, t))
-                    .child(input.clone()),
+        if self
+            .connection
+            .options(cx)
+            .map_or(true, |edited| edited != self.lib.connection)
+        {
+            page = page.child(
+                actions()
+                    .justify_start()
+                    .py(px(12.))
+                    .child(self.button(
+                        cx,
+                        "connection-apply",
+                        ButtonKind::Primary,
+                        "Apply",
+                        |s, w, c| s.connection_action(Action::Apply, w, c),
+                    ))
+                    .child(self.button(
+                        cx,
+                        "connection-reset",
+                        ButtonKind::Secondary,
+                        "Undo edits",
+                        |s, w, c| {
+                            s.connection.populate(&s.lib.connection, w, c);
+                            s.connection.notice.clear();
+                        },
+                    )),
             );
         }
-        let budget = "Connect 1–60 s · Receive 1–120 s · 0–2 retries for temporary read failures. Writes are never replayed.";
-        let cache = "Cache up to 1,440 minutes. Set pages to 0 to skip page and suggestion caching. Images need at least one minute.";
-        let controls = row()
-            .flex_wrap()
-            .child(self.button(
-                cx,
-                "connection-apply",
-                ButtonKind::Primary,
-                "Apply settings",
-                |s, w, c| s.connection_action(Action::Apply, w, c),
-            ))
-            .child(self.button(
-                cx,
-                "connection-reset",
-                ButtonKind::Quiet,
-                "Undo edits",
-                |s, w, c| {
-                    s.connection.populate(&s.lib.connection, w, c);
-                    s.connection.notice.clear();
-                },
-            ))
-            .child(self.button(
-                cx,
-                "connection-test",
-                ButtonKind::Secondary,
-                "Test active route",
-                |s, w, c| s.connection_action(Action::Test, w, c),
-            ));
-        let eviction = row()
-            .flex_wrap()
-            .child(self.button(
-                cx,
-                "cache-expired",
-                ButtonKind::Secondary,
-                "Clear expired pages",
-                |s, _, _| {
-                    let n = network::clear_pages(true);
-                    s.connection_notice(format!("Expired entries cleared: {n}."), false);
-                },
-            ))
-            .child(self.button(
-                cx,
-                "cache-pages",
-                ButtonKind::Secondary,
-                "Clear pages",
-                |s, _, _| {
-                    let n = network::clear_pages(false);
-                    s.connection_notice(
-                        format!("Page and suggestion entries cleared: {n}."),
-                        false,
-                    );
-                },
-            ))
-            .child(self.button(
-                cx,
-                "cache-images",
-                ButtonKind::Secondary,
-                "Clear images",
-                |s, _, c| {
-                    s.clear_images(c);
-                    s.connection_notice("Image cache cleared.".into(), false);
-                },
-            ));
-        view = view
-            .child(fields)
-            .child(meta(budget, t))
-            .child(meta(cache, t))
-            .child(controls)
-            .child(heading("Memory cache", 18.).mt_2())
-            .child(meta(
-                "Clearing the cache leaves books, downloads and sign-ins intact.",
-                t,
-            ))
-            .child(eviction);
-        if !panel.notice.is_empty() {
-            view = view.child(
-                meta(panel.notice.clone(), t).text_color(rgb(if panel.failed {
-                    t.danger
-                } else {
-                    t.muted
-                })),
-            );
-        }
-        view.into_any_element()
+        page
     }
 }

@@ -1,0 +1,676 @@
+import contextlib
+import pathlib
+import plistlib
+import shutil
+import subprocess
+import time
+
+from app import KEYS, SIZES, DeadRoute, Releases, Sites, World, bundle, end, pictures, running
+
+ALL = []
+DEBUG = None
+VERSION = "0.4.0-alpha.1"
+NEWER = "0.4.0-alpha.2"
+TITLE = 32
+BAR = 68
+NARROW = 1000
+PLACES = ("nav-0", "nav-1", "nav-8", "nav-2", "nav-3", "nav-7")
+CHORDS = ("cmd+1", "cmd+2", "cmd+3", "cmd+4", "cmd+5", "cmd+6", "cmd+7", "cmd+8", "cmd+9", "cmd+o")
+
+
+def flow(check):
+    ALL.append((check.__name__.replace("_", " "), check))
+    return check
+
+
+@contextlib.contextmanager
+def opened(work, binary, fixture="library", mode="refuse", **library):
+    route = DeadRoute()
+    route.mode = mode
+    world = World(work / "flow", binary, fixture, route, **library)
+    try:
+        world.start()
+        yield world, route
+    finally:
+        world.stop()
+        route.close()
+
+
+def inside(world, node):
+    return node["frame"][0] - world.window[0], node["frame"][1] - world.window[1] - TITLE
+
+
+def card(world, index=0):
+    return world.find(f"book-*-{world.url(index)}")
+
+
+@flow
+def the_places_and_their_keys_share_one_top_bar(work, binary, views):
+    with opened(work, binary) as (world, _):
+        for place in PLACES + ("commands",):
+            assert inside(world, world.reveal(place))[1] < BAR, f"{place} is not in the top bar"
+        for gone in ("rail-toggle", "bottom-nav-*", "src-seg-*", "global-search"):
+            assert not world.find(gone), f"{gone} is still shown"
+        for chord in CHORDS:
+            world.key(chord)
+            assert "Ctrl+" not in world.texts(), f"{chord}: a label still says Ctrl on macOS"
+            world.capture(views / f"key-{chord.replace('+', '-')}.png")
+        assert "E-Hentai" not in [n.get("title") for n in world.tree()], "E-Hentai is offered as a source"
+
+
+@flow
+def a_site_says_why_it_failed_and_retries(work, binary, views):
+    with opened(work, binary) as (world, route):
+        assert not [line for line in route.seen if "exhentai" in line or "nhentai" in line], "a site loaded at start"
+        world.key("cmd+3")
+        world.until(lambda: any("nhentai" in line for line in route.seen), "nhentai opened without loading", 10)
+        world.until(lambda: "Try again" in world.texts() or world.find("*retry*"), "the failure offers no retry", 15)
+        world.capture(views / "site-offline.png")
+        asked = len(route.seen)
+        retry = world.find("*retry*")
+        assert retry, "there is no retry control"
+        world.press(retry[0]["id"])
+        world.until(lambda: len(route.seen) > asked, "retry sends nothing", 10)
+
+
+@flow
+def a_book_opens_in_the_wall_and_esc_gives_the_place_back(work, binary, views):
+    with opened(work, binary) as (world, _):
+        world.key("cmd+4")
+        assert not world.find("detail-read"), "a book is open before one was chosen"
+        world.press(f"book-*-{world.url(1)}")
+        band = world.reveal("detail-read")
+        assert inside(world, band)[1] > inside(world, card(world, 1)[0])[1], "the book did not open below its row"
+        x, y, width, height = world.window
+        for _ in range(20):
+            if card(world) and card(world)[0]["frame"][1] > y + height / 4:
+                break
+            world.call(op="scroll", x=x + width / 2, y=y + height / 2, dy=240)
+            world.settle()
+        world.press(f"book-*-{world.url(0)}")
+        titles = [n.get("title") or n.get("label") or n.get("value") for n in world.find("detail-title")]
+        assert titles == [world.library["entries"][0]["title"]], f"a second book did not replace the first: {titles}"
+        world.capture(views / "book-in-wall.png")
+        world.key("escape")
+        assert not world.find("detail-read"), "Esc keeps the book open"
+        world.until(lambda: any(n.get("focused") for n in card(world)), "focus did not return to the book", 4)
+
+
+@flow
+def the_book_can_stand_beside_the_list(work, binary, views):
+    with opened(work, binary, shelf_options=dict(beside=True), window_size=[1440, 900]) as (world, _):
+        world.key("cmd+4")
+        world.resize(1440, 900)
+        world.press(f"book-*-{world.url(0)}")
+        band = world.reveal("detail-read")
+        assert card(world, 1), "the list left the screen"
+        edge = max(n["frame"][0] + n["frame"][2] for index in range(8) for n in card(world, index))
+        assert band["frame"][0] > edge, "the book is not to the right of the list"
+        world.capture(views / "book-beside.png")
+        world.resize(1199, 800)
+        assert world.reveal("detail-read")["frame"][0] - world.window[0] < world.window[2] / 2, (
+            "below 1200 px the book still stands beside the list"
+        )
+
+
+@flow
+def keyboard_opens_reads_and_returns(work, binary, views):
+    with opened(work, binary) as (world, _):
+        world.key("cmd+4")
+        world.tab_to(f"book-*-{world.url(0)}")
+        world.key("enter")
+        world.until(lambda: world.find("detail-read"), "Enter does not open the book")
+        world.key("enter")
+        world.until(lambda: not card(world), "a second Enter does not start reading")
+        world.key("right")
+        world.until(lambda: world.profile()["progress"][world.url(0)] > 4, "the page turn is not saved")
+        world.key("i")
+        world.capture(views / "reader.png")
+        world.press("reader-back")
+        world.until(lambda: world.find("detail-read") and card(world), "closing does not return to the book")
+
+
+@flow
+def labels_are_whole_where_there_is_room_in_every_language(work, binary, views):
+    fonts = pathlib.Path(__file__).resolve().parents[2] / "apps/desktop/assets/fonts"
+    cut = []
+    for language in ("en", "zh-CN", "zh-TW", "ko", "pt-BR", "ru"):
+        with opened(work, binary, locale=language) as (world, _):
+            world.resize(1366, 768)
+            for chord, names in (("cmd+4", (("import-folders", "SemiBold", 26), ("wall-sort", "Regular", 20),
+                                            ("wall-view", "Regular", 20))),
+                                 ("cmd+3", (("more-languages", "Regular", 20), ("more-kinds", "Regular", 20))),
+                                 ("cmd+5", (("download-options", "Regular", 20),)),
+                                 # The dead route makes the book's details fail, so its panel offers another try.
+                                 ("cmd+4", (("detail-retry", "Regular", 0), ("detail-transfers", "Regular", 26),
+                                            ("detail-favorite", "Regular", 26), ("detail-later", "Regular", 26)))):
+                world.key(chord)
+                if names[0][0] == "detail-retry":
+                    world.press(f"book-*-{world.url(0)}")
+                    world.until(lambda: world.find("detail-retry"), "a failed book offers no other try", 20)
+                for name, weight, beside in names:
+                    node = world.reveal(name)
+                    label = node.get("label") or node.get("title")
+                    needs = world.call(op="measure", text=label, font=str(fonts / f"Geist-{weight}.ttf"))["width"]
+                    has = node["frame"][2] - 12 - beside
+                    if has < needs - 1:
+                        cut.append(f"{language} {label!r} has {has:.0f} of {needs:.0f} px")
+            world.capture(views / f"labels-{language}.png")
+    assert not cut, "; ".join(cut)
+
+
+@flow
+def saved_books_are_counted_and_shown_as_finished(work, binary, views):
+    with opened(work, binary) as (world, _):
+        world.key("cmd+5")
+        rows = {n["id"] for n in world.until(lambda: world.find("inspect-*"), "no saved book is listed")}
+
+        def count(name):
+            node = world.find(name)[0]
+            return int((node.get("label") or node.get("title")).rsplit(" ", 1)[1])
+
+        assert (count("state-all"), count("state-Finished")) == (len(rows), len(rows)), (
+            f"All {count('state-all')} and Finished {count('state-Finished')} stand above {len(rows)} books"
+        )
+        world.capture(views / "downloads-finished.png")
+        world.press("state-Finished")
+        world.settle()
+        assert {n["id"] for n in world.find("inspect-*")} == rows, "Finished hides the saved books"
+        world.press("state-Paused")
+        world.until(lambda: not world.find("inspect-*"), "Paused shows finished books")
+        assert count("state-Finished") == len(rows), "a chosen state changes the other counts"
+
+
+@flow
+def a_long_list_of_downloads_scrolls_to_its_end(work, binary, views):
+    with opened(work, binary, "queue") as (world, _):
+        world.key("cmd+5")
+        jobs = world.library["transfers"]
+        first, last = (f"inspect-{jobs[index]['gallery']['url']}" for index in (0, -1))
+        drawn = world.until(lambda: world.find("inspect-*"), "no job is shown")
+        assert len(drawn) <= 24, f"{len(drawn)} of {len(jobs)} jobs are drawn at once"
+        left, top, width, height = world.window
+        for pattern, dy in ((last, -600), (first, 600)):
+            for _ in range(40):
+                if world.find(pattern):
+                    break
+                world.call(op="scroll", x=left + width / 2, y=top + height * 0.7, dy=dy)
+            world.reveal(pattern)
+            world.capture(views / f"downloads-{'end' if dy < 0 else 'start'}.png")
+
+
+@flow
+def the_pages_of_a_long_book_are_paged(work, binary, views):
+    with opened(work, binary) as (world, _):
+        world.key("cmd+4")
+        world.press(f"book-*-{world.url(7)}")
+        first = {n["id"] for n in world.find("preview-*")}
+        world.press("preview-next")
+        world.until(lambda: {n["id"] for n in world.find("preview-*")} - first, "the previews do not move on")
+
+
+@flow
+def folders_are_imported_with_the_system_dialog(work, binary, views):
+    with opened(work, binary, "empty") as (world, _):
+        source = world.root / "comics"
+        for name in ("[ito haru] Night Train [English]", "Blue Hours", "Salt"):
+            pictures(source / name, 4, len(name))
+        world.key("cmd+o")
+        world.press("*choose-folders*")
+        world.choose_in_dialog(source)
+        world.until(lambda: world.find("import-begin"), "the found books are not offered for review", 20)
+        world.capture(views / "import-review.png")
+        world.press("import-begin")
+        world.until(lambda: len(world.profile().get("entries", [])) == 3, "three folders did not become three books", 30)
+        assert any("Night Train" in e["title"] for e in world.profile()["entries"])
+        assert sorted(source.glob("*/*.png")), "importing moved or removed the originals"
+
+
+@flow
+def a_known_folder_is_looked_through_again(work, binary, views):
+    with opened(work, binary, "import") as (world, _):
+        world.key("cmd+o")
+        world.press("import-again-*")
+        world.until(lambda: world.find("import-begin"), "a new folder is not offered", 20)
+        world.press("import-begin")
+        world.until(lambda: len(world.profile()["entries"]) == 2, "the new folder was not added", 30)
+        world.key("cmd+o")
+        world.press("import-forget-*")
+        world.until(lambda: not world.profile().get("scan_roots"), "the folder is not forgotten")
+        assert len(world.profile()["entries"]) == 2, "forgetting a folder removed its books"
+
+
+@flow
+def another_cover_can_be_chosen(work, binary, views):
+    with opened(work, binary) as (world, _):
+        world.key("cmd+4")
+        local = next(i for i, e in enumerate(world.library["entries"]) if e["site"] == "Local")
+        world.click(f"book-*-{world.url(local)}", right=True)
+        world.press("menu-cover")
+        world.press("cover-page-3")
+        world.capture(views / "cover-chooser.png")
+        world.press("use-cover")
+        world.until(
+            lambda: world.profile().get("covers", {}).get(world.url(local), {}).get("page") == 3,
+            "the chosen cover is not saved",
+        )
+        world.stop()
+        world.start()
+        assert world.profile()["covers"][world.url(local)]["page"] == 3, "the cover did not survive a restart"
+
+
+@flow
+def e_hentai_data_moves_to_exhentai_once(work, binary, views):
+    with opened(work, binary, "ehentai") as (world, _):
+        world.key("cmd+4")
+        world.press("wall-view")
+        world.press("view-*")
+        world.until(lambda: world.profile().get("schema") == 2, "the moved library is not saved")
+        moved = world.profile()
+        assert "e-hentai.org/g/" not in (world.data / "library.json").read_text(), "an E-Hentai address is left"
+        url = "https://exhentai.org/g/300100/abcdef0123/"
+        assert [e["url"] for e in moved["entries"]] == [url], "the two copies of one gallery are not one book"
+        assert moved["progress"] == {url: 5}, "the further progress did not win"
+        assert moved["favorites"] == [url] and moved["later"] == [url] and moved["history"] == [url]
+        assert moved["searches"][0]["source"] == "Ex"
+        assert (world.data / "Downloads/exhentai.org-300100.zip").is_file(), "the download was not adopted"
+        world.stop()
+        world.start()
+        again = world.profile()
+        for key in ("entries", "progress", "favorites", "later"):
+            assert again[key] == moved[key], f"{key} changed on the second start"
+
+
+@flow
+def a_damaged_library_is_kept_and_replaced(work, binary, views):
+    with opened(work, binary, "damaged") as (world, _):
+        world.key("cmd+9")
+        world.press("settings-Storage")
+        world.press("recover-library")
+        world.press("backup-original")
+        world.until(lambda: list(world.data.glob("library-damaged-*.json")), "the damaged file was not kept")
+        world.until(lambda: (world.data / "library.json").exists() and world.profile()["entries"] == [],
+                    "no new library was started")
+
+
+@flow
+def every_place_fits_every_size_in_both_themes(work, binary, views):
+    faults, limits = [], set()
+    for dark in (True, False):
+        with opened(work, binary, dark=dark) as (world, _):
+            for width, height in SIZES:
+                got = world.resize(width, height)
+                if got[0] < width:
+                    limits.add(f"this screen stops at {got[0]} px, so {width} px was not checked")
+                for chord, place in (("cmd+1", "home"), ("cmd+2", "exhentai"), ("cmd+3", "nhentai"),
+                                     ("cmd+4", "library"), ("cmd+5", "downloads"), ("cmd+9", "settings"),
+                                     ("cmd+o", "import"), ("cmd+4", "book")):
+                    world.key(chord)
+                    if place == "book":
+                        world.press(f"book-*-{world.url(0)}")
+                    world.settle()
+                    name = f"{place}-{got[0]}x{got[1]}-{'dark' if dark else 'light'}"
+                    world.capture(views / f"{name}.png")
+                    left, _, wide, _ = world.window
+                    clipped = sorted(
+                        n["id"] for n in world.nodes
+                        if n.get("id") and world.visible(n)
+                        and (n["frame"][0] < left or n["frame"][0] + n["frame"][2] > left + wide + 1)
+                    )
+                    if clipped:
+                        faults.append(f"{name} clips {clipped[:3]}")
+                    if place == "book":
+                        world.key("escape")
+    assert not faults, "; ".join(faults)
+    return "pass", "; ".join(sorted(limits))
+
+
+@flow
+def an_update_is_found_stopped_put_off_and_installed(work, binary, views):
+    if not DEBUG:
+        return "not run", "needs a debug build: pass it with --debug-app"
+    if b"--releases" not in DEBUG.read_bytes():
+        return "not run", "--debug-app is a release build, which asks GitHub only; build it without --release"
+    stage = work / "update"
+    shutil.rmtree(stage, ignore_errors=True)
+    installed = bundle(stage / "installed", DEBUG, VERSION, work / "flow/home")
+    program = installed / "Contents/MacOS/Koma"
+    newer = bundle(stage / "newer", DEBUG, NEWER, work / "flow/home")
+    packed = stage / "Koma-macos-arm64.zip"
+    subprocess.run(["/usr/bin/ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", str(newer), str(packed)], check=True)
+    releases = Releases(NEWER, packed)
+    route = DeadRoute()
+    world = World(work / "flow", program, "library", route, maintenance=dict(automatic=False))
+
+    def version():
+        return plistlib.loads((installed / "Contents/Info.plist").read_bytes())["KomaVersion"]
+
+    try:
+        world.start("--releases", releases.address)
+        world.key("cmd+9")
+        world.press("settings-Help")
+        world.press("updates-now")
+        world.until(lambda: world.find("updates-install"), "the newer version is not offered", 30)
+        assert "/stored" not in releases.seen, "looking downloaded the update"
+        world.capture(views / "update-found.png")
+        world.press("updates-install")
+        world.until(lambda: "/stored" in releases.seen and world.find("updates-stop"), "no download to stop", 60)
+        world.press("updates-stop")
+        world.until(lambda: world.find("updates-install"), "Stop does not give the offer back", 30)
+        assert version() == VERSION, "a stopped download changed the app"
+        releases.stall = False
+        world.press("updates-install")
+        world.until(lambda: world.find("updates-restart"), "the download is never ready", 180)
+        world.press("updates-later")
+        assert not world.find("updates-later") and world.find("updates-restart"), "Later loses the way to restart"
+        assert version() == VERSION and world.process.poll() is None, "Later installed or closed Koma"
+        world.capture(views / "update-later.png")
+        world.press("updates-restart")
+        world.until(lambda: world.process.poll() is not None, "Restart now does not close Koma", 30)
+
+        def restarted():
+            if version() != NEWER:
+                return None
+            return running(f"{program} --updated")
+
+        pids = world.until(restarted, "the new version does not open", 120)
+        world.attach(max(pids))
+        world.until(lambda: world.find("nav-0"), "the new copy shows no window", 30)
+        world.capture(views / "update-installed.png")
+        assert world.profile()["entries"] == world.library["entries"], "the library changed across the update"
+    finally:
+        world.stop()
+        end(stage)
+        releases.close()
+        route.close()
+
+
+@flow
+def a_failed_cover_is_tried_again(work, binary, views):
+    with opened(work, binary) as (world, _):
+        index = next(i for i, e in enumerate(world.library["entries"]) if e["site"] == "Local")
+        path = pathlib.Path(world.url(index))
+        sound = path.read_bytes()
+        world.stop()
+        path.write_bytes(b"not a zip")
+        world.start()
+        world.key("cmd+4")
+        world.press(f"book-*-{world.url(index)}")
+        world.until(lambda: world.find("detail-cover-retry"), "the failed cover offers no retry", 15)
+        world.capture(views / "cover-failed.png")
+        path.write_bytes(sound)
+        world.press("detail-cover-retry")
+        world.until(lambda: not world.find("detail-cover-retry"), "the repaired cover still says it failed", 15)
+
+
+@flow
+def refreshing_home_loads_failed_covers_again(work, binary, views):
+    for refresh in (lambda world: world.key("cmd+r"), lambda world: command(world, "Refresh", "Refresh Home")):
+        with opened(work, binary) as (world, _):
+            world.stop()
+            world.library["entries"] = [e for e in world.library["entries"] if e["site"] == "Local"]
+            path = pathlib.Path(world.url())
+            sound = path.read_bytes()
+            path.write_bytes(b"not a zip")
+            world.write()
+            world.start()
+            world.key("cmd+1")
+            world.until(lambda: "No cover" in world.texts(), "Home does not say that the cover failed", 15)
+            path.write_bytes(sound)
+            refresh(world)
+            world.until(lambda: "No cover" not in world.texts(), "refreshing Home leaves the cover failed", 15)
+            world.capture(views / "home-refreshed.png")
+
+
+@flow
+def the_top_bar_hides_and_comes_back_as_chosen(work, binary, views):
+    def wheel(world, dy):
+        left, top, width, height = world.window
+        world.call(op="scroll", x=left + width / 2, y=top + height * 0.8, dy=dy)
+        world.settle()
+
+    def shown(world):
+        node = world.find("wall-view")[0]
+        return inside(world, node)[1] > BAR
+
+    for mode, hides, shows in (("HideDown", -240, 120), ("HideUp", 120, -240), ("Off", -240, 120), ("Always", -240, 120)):
+        with opened(work, binary, shelf_options={"bar": mode}) as (world, _):
+            world.resize(1000, 600)
+            world.key("cmd+4")
+            assert shown(world), f"{mode}: the bar is not there at first"
+            if mode == "HideUp":
+                wheel(world, shows)
+                assert shown(world), f"{mode}: scrolling down hid the bar"
+            wheel(world, hides)
+            stays = mode in ("Off", "Always")
+            assert shown(world) == stays, f"{mode}: the bar did not follow the choice"
+            world.capture(views / f"bar-{mode}.png")
+            if stays:
+                continue
+            wheel(world, shows)
+            assert shown(world), f"{mode}: the bar did not come back"
+            wheel(world, hides)
+            world.tab_to("nav-*")
+            assert shown(world), f"{mode}: focus in the bar did not bring it back"
+
+
+@flow
+def the_reader_turns_pages_by_its_buttons(work, binary, views):
+    with opened(work, binary) as (world, _):
+        world.key("cmd+4")
+        world.press(f"book-*-{world.url(0)}")
+        world.press("detail-read")
+        world.until(lambda: world.find("reader-right"), "the reader has no turn buttons")
+
+        def page():
+            return world.profile()["progress"][world.url(0)]
+
+        for first, second in (("reader-right", "reader-left"), ("reader-left", "reader-right")):
+            start = page()
+            world.press(first)
+            world.until(lambda: page() != start, f"{first} turns no page", 25)
+            world.press(second)
+            world.until(lambda: page() == start, f"{second} does not turn back", 25)
+        world.capture(views / "reader-buttons.png")
+
+
+@flow
+def the_archive_page_opens_sets_its_limit_and_goes_back(work, binary, views):
+    with opened(work, binary) as (world, _):
+        world.key("cmd+5")
+        world.press("open-archives")
+
+        def limit():
+            found = world.find("archive-jobs-more") + world.find("archive-jobs-less")
+            return sorted(n.get("title") or n.get("label") or "" for n in found)
+
+        before = world.until(limit, "the archive page has no limit for jobs")
+        world.press("archive-jobs-less")
+        if limit() == before:
+            world.press("archive-jobs-more")
+        world.until(lambda: limit() != before, "the limit does not change")
+        changed = limit()
+        world.capture(views / "archives.png")
+        world.press("archives-back")
+        world.until(lambda: world.find("download-options"), "Back does not return to Downloads")
+        world.stop()
+        world.start()
+        world.key("cmd+5")
+        world.press("open-archives")
+        world.until(lambda: limit() == changed, "the limit did not survive a restart")
+
+
+@flow
+def quitting_right_after_a_change_keeps_it(work, binary, views):
+    with opened(work, binary) as (world, _):
+        world.key("cmd+9")
+        world.press("settings-Library")
+        before = world.profile().get("simple_home", False)
+        node = world.reveal("simple-home")
+        assert world.call(op="press", node=node["i"])["ok"], "simple-home refused to be pressed"
+        time.sleep(0.3)
+        world.call(op="key", code=KEYS["q"], flags=["cmd"])
+        world.until(lambda: world.process.poll() is not None, "Cmd+Q does not quit", 4)
+        assert world.profile().get("simple_home", False) != before, "the change was lost on quit"
+        world.stop()
+        world.start()
+        world.key("cmd+9")
+        world.press("settings-Library")
+        assert world.profile().get("simple_home", False) != before, "the change is gone after a restart"
+        world.capture(views / "after-quit.png")
+
+
+SECRETS = dict(member="7314159", password="f00dfacecafe", igneous="0ddba11")
+
+
+@contextlib.contextmanager
+def stand_in(work, place):
+    server = Sites()
+    route = DeadRoute()
+    world = World(work / "flow", DEBUG, "empty", route)
+    try:
+        world.sign_in("exhentai.org", dict(cookie=(
+            f"ipb_member_id={SECRETS['member']}; ipb_pass_hash={SECRETS['password']}; "
+            f"igneous={SECRETS['igneous']}"
+        )))
+        world.start("--sites", server.address)
+        world.key(place)
+        world.until(lambda: world.find("book-*"), "the stand-in page shows no books", 30)
+        yield world, server
+    finally:
+        world.stop()
+        server.close()
+        route.close()
+
+
+def site_flow(run):
+    def check(work, binary, views):
+        if not DEBUG:
+            return "not run", "needs a debug build: pass it with --debug-app"
+        if b"--sites" not in DEBUG.read_bytes():
+            return "not run", "--debug-app has no --sites, so it can only ask the real sites"
+        run(work, views)
+
+    check.__name__ = run.__name__
+    return flow(check)
+
+
+def asked(world, server, part, what):
+    world.until(lambda: any(part in path for path in server.seen), what, 20)
+
+
+def command(world, typed, label):
+    world.key("cmd+k")
+    world.type(typed)
+    world.press(f"command-{label}")
+
+
+@site_flow
+def a_kind_preset_and_refresh_ask_the_site_again(work, views):
+    with stand_in(work, "cmd+2") as (world, server):
+        world.press("more-kinds")
+        world.press("cat-quick-1019")
+        asked(world, server, "f_cats=1019", "Only Manga is not sent")
+        world.settle()
+        before = len([p for p in server.seen if p.startswith("/exhentai.org/?")])
+        world.press("refresh-feed")
+        world.until(lambda: len([p for p in server.seen if p.startswith("/exhentai.org/?")]) > before,
+                    "Refresh does not ask the site again", 20)
+        world.capture(views / "site-preset.png")
+
+
+@site_flow
+def similar_books_open_and_lead_back_to_the_original(work, views):
+    with stand_in(work, "cmd+3") as (world, server):
+        world.press("book-*-https://nhentai.net/g/1001/")
+        world.press("book-tab-Versions")
+        world.press("versions-related")
+        asked(world, server, "/galleries/1001/related", "similar books are not asked for")
+        world.until(lambda: world.find("related-origin") and world.find("book-*-https://nhentai.net/g/7001/"),
+                    "the similar books are not shown", 20)
+        world.press("related-origin")
+        world.until(lambda: world.find("detail-read") and "Lantern 1001" in world.texts(),
+                    "the original book does not come back", 20)
+        world.capture(views / "site-original.png")
+
+
+@site_flow
+def a_numbered_list_jumps_by_percent_and_by_ten_pages(work, views):
+    with stand_in(work, "cmd+3") as (world, server):
+        for control, page in (("jump-pct-50", 15), ("jump-p-p10", 25), ("jump-p-m10", 15)):
+            server.seen.clear()
+            world.press("site-pager-date")
+            world.press(control)
+            asked(world, server, f"page={page}", f"{control} does not open page {page}")
+            world.until(lambda: world.find(f"book-*-https://nhentai.net/g/{page * 1000 + 1}/"),
+                        f"page {page} is not shown", 20)
+        world.press("site-pager-date")
+        world.press("jump-results")
+        target = "book-*-https://nhentai.net/g/15025/"
+        world.press("jump-idx-25")
+        world.until(lambda: world.find(target) and world.visible(world.find(target)[0]),
+                    "the chosen book does not come into view", 20)
+        world.capture(views / "site-jumped.png")
+
+
+@site_flow
+def a_dated_list_jumps_by_percent_and_by_gallery_number(work, views):
+    with stand_in(work, "cmd+2") as (world, server):
+        server.seen.clear()
+        world.press("site-pager-date")
+        world.press("jump-pct-50")
+        asked(world, server, "next=501", "50% does not ask for the middle of the list")
+        server.seen.clear()
+        world.press("site-pager-date")
+        world.press("jump-number")
+        for digit in "300":
+            world.key(digit)
+        world.press("go-index")
+        asked(world, server, "next=301", "gallery 300 is not asked for")
+
+
+@site_flow
+def the_command_list_goes_to_a_gallery_and_a_percent(work, views):
+    for typed, label, cursor in (
+        ("500", "Go to gallery 500", "next=501"),
+        ("25%", "Go to 25% of the list", "next=751"),
+    ):
+        with stand_in(work, "cmd+2") as (world, server):
+            server.seen.clear()
+            command(world, typed, label)
+            asked(world, server, cursor, f"{typed} does not ask for {cursor}")
+
+
+@site_flow
+def inspect_query_shows_what_is_sent_and_no_secret(work, views):
+    with stand_in(work, "cmd+2") as (world, server):
+        def hidden(extra=()):
+            shown = world.texts()
+            for secret in [*SECRETS.values(), "ipb_pass_hash", *extra]:
+                assert secret not in shown, f"Inspect query shows {secret}"
+
+        world.key("cmd+f")
+        world.type("harbor")
+        world.key("enter")
+        asked(world, server, "f_search=harbor", "the words are not sent")
+        command(world, "Inspect", "Inspect query")
+        world.until(lambda: world.find("inspect-close"), "Inspect query does not open")
+        lines = "\n".join(str(n.get("value", "")) for n in world.tree() if n.get("role") == "AXStaticText")
+        assert "harbor" in lines, "Inspect query does not show the words"
+        hidden()
+        world.capture(views / "site-inspect.png")
+        world.press("inspect-close")
+        world.press("more-filters")
+        world.press("in-notes")
+        world.key("escape")
+        world.key("cmd+f")
+        world.type("quietword")
+        command(world, "Inspect", "Inspect query")
+        world.until(lambda: "Private notes are not shown here." in world.texts(),
+                    "a notes search does not say its words are withheld")
+        panel = "\n".join(
+            str(n.get(key, "")) for n in world.tree() for key in ("title", "label", "value")
+            if n.get("role") not in ("AXTextField", "AXTextArea", "AXSearchField")
+        )
+        assert "quietword" not in panel, "Inspect query shows the private note words"
+        hidden()

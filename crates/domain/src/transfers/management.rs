@@ -39,6 +39,7 @@ pub struct DownloadPlan {
     pub previous: Option<Gallery>,
     pub supersedes: Vec<String>,
     pub lookup_hashes: bool,
+    pub tags_in_zip: bool,
 }
 impl Default for DownloadPlan {
     fn default() -> Self {
@@ -51,6 +52,7 @@ impl Default for DownloadPlan {
             previous: None,
             supersedes: Vec::new(),
             lookup_hashes: false,
+            tags_in_zip: false,
         }
     }
 }
@@ -60,6 +62,7 @@ impl DownloadPlan {
             original: options.original || g.site == Site::Nh,
             timeout: options.timeout,
             lookup_hashes: options.lookup_hashes,
+            tags_in_zip: options.tags_in_zip,
             ..Default::default()
         }
     }
@@ -88,7 +91,7 @@ impl DownloadMetadata {
 
 impl TransferOptions {
     pub fn needs_picker(&self, site: Site) -> bool {
-        self.choose_group || (self.ask_quality && matches!(site, Site::Eh | Site::Ex))
+        self.choose_group || (self.ask_quality && site == Site::Ex)
     }
     pub fn preferred_group(&self) -> &str {
         if self.prefer_recent && self.groups.contains(&self.recent_group) {
@@ -383,6 +386,7 @@ impl Library {
         } else {
             self.keep(&next);
         }
+        self.move_opened(&old.url, url);
         if let Some(page) = self.progress.remove(&old.url) {
             self.progress
                 .entry(url.into())

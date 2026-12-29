@@ -6,7 +6,7 @@ use std::fs;
 fn reopening_keeps_the_chosen_screen_and_private_display_options() {
     let home = tempfile::tempdir().unwrap();
     let file = home.path().join("library.json");
-    let options = json!({"schema":1,"dark":true,"manual_theme":true,"dark_accent":2229350,"light_accent":4346416,"no_images":true,"crop_covers":true,"show_sensitive":false,"window_size":[960,720],"window_position":[-1010,190],"display_uuid":"c380040a-1a0a-11e8-9e4e-cb1e33bbd133","fullscreen":true,"edge_swipe":true,"confirm_exit":true});
+    let options = json!({"schema":2,"dark":true,"manual_theme":true,"dark_accent":2229350,"light_accent":4346416,"no_images":true,"whole_covers":true,"show_sensitive":false,"window_size":[960,720],"window_position":[-1010,190],"display_uuid":"c380040a-1a0a-11e8-9e4e-cb1e33bbd133","fullscreen":true,"edge_swipe":true,"confirm_exit":true});
     fs::write(&file, options.to_string()).unwrap();
     let saved = Profile::load(&file).unwrap();
     Profile::save(&file, &saved).unwrap();
@@ -61,8 +61,8 @@ fn masked_images_require_a_deliberate_choice_and_no_images_has_priority() {
     let mut lib = Library::default();
     let mut book = Gallery {
         title: "A field guide".into(),
-        site: Site::Eh,
-        url: "https://e-hentai.org/g/1/bb/".into(),
+        site: Site::Ex,
+        url: "https://exhentai.org/g/1/bb/".into(),
         cover: String::new(),
         pages: 8,
         tags: vec![Tag::new("artist", "gore")],

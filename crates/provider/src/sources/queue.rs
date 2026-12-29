@@ -15,6 +15,28 @@ pub enum JobState {
 }
 use JobState::*;
 
+const OPENED: &str = "Opened in your torrent app";
+
+pub fn open_torrent(link: &str, system: impl FnOnce(&str) -> bool) -> bool {
+    let magnet = link
+        .strip_prefix("magnet:?xt=urn:btih:")
+        .is_some_and(|hash| hash.len() == 40 && hash.bytes().all(|c| c.is_ascii_hexdigit()));
+    magnet && system(link)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Ask {
+    Pay(String),
+    GoOn,
+    NewLink,
+}
+
+struct Quote {
+    listing: Listing,
+    index: usize,
+    ask: Ask,
+}
+
 pub struct Entry {
     pub id: u64,
     pub book: Gallery,
@@ -23,9 +45,50 @@ pub struct Entry {
     pub message: String,
     pub saved: Option<Gallery>,
     pub pages: Option<Gallery>,
+    pub link: Option<String>,
+    pub opened: bool,
+    pub paid: bool,
+    pub received: u64,
+    pub total: Option<u64>,
+    quote: Option<Quote>,
+    asked: bool,
     job: Option<ArchiveJob>,
     stop: Option<Arc<AtomicBool>>,
     remove: bool,
+}
+
+impl Entry {
+    fn new(id: u64, book: Gallery, offer: String, state: JobState, message: &str) -> Self {
+        Self {
+            id,
+            book,
+            offer,
+            state,
+            message: message.into(),
+            saved: None,
+            pages: None,
+            link: None,
+            opened: false,
+            paid: false,
+            received: 0,
+            total: None,
+            quote: None,
+            asked: false,
+            job: None,
+            stop: None,
+            remove: false,
+        }
+    }
+    pub fn ask(&self) -> Option<&Ask> {
+        self.quote.as_ref().map(|quote| &quote.ask)
+    }
+    pub fn unanswered(&self) -> bool {
+        self.asked && self.quote.is_none()
+    }
+    fn forget_quote(&mut self) {
+        self.quote = None;
+        self.asked = false;
+    }
 }
 
 pub struct RunningJob {
@@ -63,12 +126,87 @@ impl ArchiveQueue {
             .iter()
             .any(|e| e.job.is_some() || e.stop.is_some())
     }
-    pub fn restore(&mut self, book: Gallery, offer: String) {
-        if self.entries.iter().any(|e| e.book.url == book.url) || identity(&book).is_err() {
+    fn push(&mut self, book: Gallery, offer: String, state: JobState, message: &str) -> &mut Entry {
+        self.serial += 1;
+        self.entries
+            .push(Entry::new(self.serial, book, offer, state, message));
+        let last = self.entries.len() - 1;
+        &mut self.entries[last]
+    }
+    pub fn kept(&self) -> Vec<KeptArchive> {
+        self.entries
+            .iter()
+            .filter(|e| {
+                e.state != Complete || e.link.is_some() || e.saved.is_some() || e.pages.is_some()
+            })
+            .map(|e| KeptArchive {
+                book: e.book.clone(),
+                offer: e.offer.clone(),
+                link: e.link.clone(),
+                opened: e.opened,
+                paid: e.paid,
+                saved: e.saved.clone(),
+                pages: e.pages.clone(),
+            })
+            .collect()
+    }
+    pub fn restore(&mut self, kept: KeptArchive) {
+        let torrent = kept.link.is_some();
+        if self
+            .entries
+            .iter()
+            .any(|e| e.book.url == kept.book.url && e.link.is_some() == torrent)
+            || identity(&kept.book).is_err()
+        {
             return;
         }
-        self.serial += 1;
-        self.entries.push(Entry{id:self.serial,book,offer,state:Review,message:"Interrupted. Check the provider and saved files before re-authorizing. No request was repeated.".into(),saved:None,pages:None,job:None,stop:None,remove:false});
+        let done = torrent || kept.saved.is_some() || kept.pages.is_some();
+        let (state, message) = if torrent && kept.opened {
+            (Complete, OPENED)
+        } else if torrent {
+            (Complete, "Torrent link kept")
+        } else if done {
+            (
+                Complete,
+                "Original archive retained. Pages added to Library.",
+            )
+        } else if kept.paid {
+            (
+                Review,
+                "The site took the payment before Koma closed. Checking your archive session.",
+            )
+        } else {
+            (
+                Review,
+                "Interrupted. Check the provider and saved files before re-authorizing. No request was repeated.",
+            )
+        };
+        let entry = self.push(kept.book, kept.offer, state, message);
+        entry.link = kept.link;
+        entry.opened = kept.opened;
+        entry.paid = kept.paid;
+        entry.saved = kept.saved;
+        entry.pages = kept.pages;
+    }
+    pub fn keep_torrent(&mut self, book: Gallery, link: String) {
+        self.entries
+            .retain(|e| e.book.url != book.url || e.link.is_none());
+        self.push(book, "Torrent".into(), Complete, "Magnet link copied")
+            .link = Some(link);
+    }
+    pub fn torrent_opened(&mut self, link: &str, accepted: bool) {
+        if let Some(entry) = self
+            .entries
+            .iter_mut()
+            .find(|e| e.link.as_deref() == Some(link))
+        {
+            entry.opened = accepted;
+            entry.message = if accepted {
+                OPENED.into()
+            } else {
+                "No torrent app found. The link is copied.".into()
+            };
+        }
     }
     pub fn add(&mut self, job: ArchiveJob, remove: bool) -> Result<()> {
         let book = job.listing.book.clone();
@@ -79,22 +217,114 @@ impl ArchiveQueue {
                 .any(|e| e.book.url == book.url && !matches!(e.state, Failed | Review | Complete)),
             "This gallery already has a site task. Cancel it before changing sources."
         );
-        self.entries.retain(|e| e.book.url != book.url);
-        self.serial += 1;
-        let item = &job.listing.offers[job.index];
-        self.entries.push(Entry {
-            id: self.serial,
-            book,
-            offer: item.title.clone(),
-            state: Queued,
-            message: "Waiting for an archive slot".into(),
-            saved: None,
-            pages: None,
-            job: Some(job),
-            stop: None,
-            remove,
-        });
+        self.entries
+            .retain(|e| e.book.url != book.url || e.link.is_some());
+        let offer = job.listing.offers[job.index].title.clone();
+        let entry = self.push(book, offer, Queued, "Waiting for an archive slot");
+        entry.job = Some(job);
+        entry.remove = remove;
         Ok(())
+    }
+    pub fn next_quote(&mut self) -> Option<(u64, Gallery)> {
+        let entry = self
+            .entries
+            .iter_mut()
+            .find(|e| e.state == Review && !e.asked)?;
+        entry.asked = true;
+        Some((entry.id, entry.book.clone()))
+    }
+    pub fn ask_again(&mut self, id: u64) {
+        if let Some(entry) = self.entries.iter_mut().find(|e| e.id == id) {
+            entry.forget_quote();
+        }
+    }
+    pub fn quoted(&mut self, id: u64, listing: Result<Listing>, original: bool) {
+        let Some(entry) = self
+            .entries
+            .iter_mut()
+            .find(|e| e.id == id && e.state == Review)
+        else {
+            return;
+        };
+        let listing = match listing {
+            Ok(listing) => listing,
+            Err(error) => {
+                entry.message = error.to_string();
+                return;
+            }
+        };
+        let offers = &listing.offers;
+        let index = offers
+            .iter()
+            .position(|o| matches!(o.action, Action::Continue(_)))
+            .or_else(|| offers.iter().position(|o| o.title == entry.offer))
+            .or_else(|| listing.preferred(original));
+        let Some(index) = index else {
+            entry.message = "No archive is offered now. Check your funds and access.".into();
+            return;
+        };
+        let offer = &offers[index];
+        let ask = match offer.action {
+            Action::Continue(_) => Ask::GoOn,
+            Action::Unlock(_) => Ask::Pay(
+                offer
+                    .detail
+                    .rsplit(" · ")
+                    .next()
+                    .unwrap_or_default()
+                    .to_owned(),
+            ),
+            _ => Ask::NewLink,
+        };
+        entry.quote = Some(Quote {
+            listing,
+            index,
+            ask,
+        });
+    }
+    pub fn pay(
+        &mut self,
+        id: u64,
+        agreed: &Ask,
+        folder: &Path,
+        tags_in_zip: bool,
+        record: impl FnOnce(&[KeptArchive]) -> Result<()>,
+    ) -> Result<bool> {
+        let Some(at) = self
+            .entries
+            .iter()
+            .position(|e| e.id == id && e.state == Review && e.ask() == Some(agreed))
+        else {
+            return Ok(false);
+        };
+        let Some(quote) = self.entries[at].quote.take() else {
+            return Ok(false);
+        };
+        self.entries[at].asked = false;
+        if quote.listing.loaded.elapsed().as_secs() >= 300 {
+            return Ok(false);
+        }
+        let paid = std::mem::take(&mut self.entries[at].paid);
+        if let Err(error) = record(&self.kept()) {
+            self.entries[at].paid = paid;
+            self.entries[at].asked = false;
+            return Err(error);
+        }
+        let offer = quote.listing.offers.get(quote.index);
+        let title = offer
+            .filter(|o| !matches!(o.action, Action::Continue(_)))
+            .map(|o| o.title.clone());
+        let job = quote.listing.job(quote.index, folder, tags_in_zip)?;
+        let entry = &mut self.entries[at];
+        if let Some(title) = title {
+            entry.offer = title;
+        }
+        entry.job = Some(job);
+        entry.state = Queued;
+        entry.received = 0;
+        entry.total = None;
+        entry.message = "Waiting for an archive slot".into();
+        Ok(true)
     }
     pub fn next_job(&mut self, limit: usize) -> Option<RunningJob> {
         if self.entries.iter().filter(|e| e.stop.is_some()).count() >= limit.min(4) {
@@ -115,6 +345,7 @@ impl ArchiveQueue {
     }
     pub fn account_changed(&mut self) {
         for e in &mut self.entries {
+            e.forget_quote();
             if matches!(e.state, Complete | Review | Canceling) {
                 continue;
             }
@@ -172,6 +403,12 @@ impl ArchiveQueue {
         });
     }
     pub fn progress(&mut self, id: u64, progress: Progress) {
+        if matches!(progress, Progress::Paid) {
+            if let Some(e) = self.entries.iter_mut().find(|e| e.id == id) {
+                e.paid = true;
+            }
+            return;
+        }
         if let Some(e) = self
             .entries
             .iter_mut()
@@ -179,7 +416,15 @@ impl ArchiveQueue {
         {
             e.message = match progress {
                 Progress::Waiting => "Waiting for the provider…".into(),
-                Progress::Bytes(n) => format!("Downloaded {:.2} MiB", n as f64 / 1048576.),
+                Progress::Total(n) => {
+                    e.total = Some(n);
+                    return;
+                }
+                Progress::Bytes(n) => {
+                    e.received = n;
+                    format!("Downloaded {:.2} MiB", n as f64 / 1048576.)
+                }
+                Progress::Paid => return,
                 Progress::Verifying => "Checking original bytes and page order…".into(),
                 Progress::Extracting => "Extracting and checking pages…".into(),
             };
@@ -207,6 +452,11 @@ impl ArchiveQueue {
                     }
                     Outcome::Provider(message) => format!("Provider response: {message}"),
                     Outcome::Torrent(path) => {
+                        e.link = Some(
+                            task.job.listing.offers[task.job.index]
+                                .magnet()
+                                .unwrap_or_else(|| path.display().to_string()),
+                        );
                         format!("Saved {}. No client was started.", path.display())
                     }
                 };

@@ -1,5 +1,7 @@
-use super::controls::chosen;
+use super::controls::{arrows, chip};
 use super::*;
+use koma_desktop::options::neighbor;
+use koma_desktop::resolution::SHARPENS;
 
 impl Desk {
     pub(super) fn run_reader_command(
@@ -19,16 +21,16 @@ impl Desk {
             Reverse => self.set_mode(self.mode().reverse()),
             Spread => self.toggle_spread(),
             Fit => self.toggle_fit(),
-            Jump => self.open_panel(Panel::Jump, w, cx),
-            Strip => self.open_panel(Panel::Strip, w, cx),
+            Jump | Strip => self.open_panel(Panel::Pages, w, cx),
             Options => self.open_panel(Panel::Options, w, cx),
-            Tools => self.open_panel(Panel::Tools, w, cx),
+            Tools => self.open_page_menu(None, w, cx),
             Controls => self.reader.toggle_controls(!self.reader.controls),
             Play => self.reader.play(!self.reader.automatic),
             Retry => self.retry_visible(),
             ZoomIn => self.zoom(self.reader.zoom * 1.2),
             ZoomOut => self.zoom(self.reader.zoom / 1.2),
             ResetZoom => self.zoom(1.),
+            Sharpen => self.sharpen(w, cx),
         }
     }
     pub(in crate::ui) fn capture_reader_key(
@@ -44,6 +46,7 @@ impl Desk {
         let modifiers = e.keystroke.modifiers;
         if key == "escape" {
             self.close_reader_panel(w, cx);
+            w.focus(&self.focus, cx);
         } else if modifiers.control || modifiers.alt || modifiers.platform || modifiers.shift {
             self.reader.notice = "Use a key without modifiers. Esc cancels.".into();
         } else if !e.is_held {
@@ -103,240 +106,316 @@ impl Desk {
         }
         target
     }
-    pub(super) fn binding_controls(&self, cx: &Context<Self>) -> AnyElement {
+    fn key_row(&self, label: &'static str, keys: Vec<AnyElement>) -> AnyElement {
+        setting_row(
+            label,
+            "",
+            row()
+                .flex_wrap()
+                .justify_end()
+                .children(keys)
+                .into_any_element(),
+            self.theme(),
+        )
+    }
+    fn fixed_key(&self, key: &'static str) -> AnyElement {
+        chip(self.theme()).child(key).into_any_element()
+    }
+    fn command_row(
+        &self,
+        cx: &Context<Self>,
+        command: ReaderCommand,
+        fixed: &[&'static str],
+    ) -> AnyElement {
         let t = self.theme();
-        let mut area = column().gap(px(8.));
-        if let Some(command) = self.reader.capture {
-            let name = ReaderCommand::ALL
-                .iter()
-                .find(|(a, _, _)| *a == command)
-                .map_or("", |(_, name, _)| *name);
-            return area
-                .child(heading(name, 18.))
-                .child(meta("Press a key or mouse button 4 or 5. Esc cancels.", t))
-                .child(self.button(
-                    cx,
-                    "cancel-reader-key",
-                    ButtonKind::Secondary,
-                    "Cancel",
-                    |s, w, cx| {
-                        s.close_reader_panel(w, cx);
-                    },
-                ))
-                .into_any_element();
-        }
-        let fixed =
-            "Fixed: arrows, Page Up / Down, Space, Home / End, Shift+F10, F11, Tab, Enter and Esc.";
-        area = area.child(meta(fixed, t)).child(self.button(
-            cx,
-            "restore-reader-keys",
-            ButtonKind::Secondary,
-            "Restore default shortcuts",
-            |s, _, _| {
-                s.lib.reader.reset_bindings();
-                s.save();
-            },
-        ));
-        for (command, label, _) in ReaderCommand::ALL {
-            let key = self.lib.reader.binding(command);
-            let mut line = row().child(div().flex_1().child(label)).child(self.button(
-                cx,
+        let name = ReaderCommand::ALL
+            .iter()
+            .find(|(a, _, _)| *a == command)
+            .map_or("", |(_, name, _)| *name);
+        let mut keys = fixed
+            .iter()
+            .map(|key| self.fixed_key(key))
+            .collect::<Vec<_>>();
+        let key = self.lib.reader.binding(command);
+        let waiting = self.reader.capture == Some(command);
+        let shown = if waiting {
+            self.tr("Press a key").to_string()
+        } else if key.is_empty() {
+            "+".to_string()
+        } else {
+            key.to_uppercase()
+        };
+        keys.push(
+            self.trigger(
                 format!("assign-{command:?}"),
-                ButtonKind::Secondary,
-                if key.is_empty() {
-                    "Assign".to_string()
-                } else {
-                    key.to_uppercase()
-                },
+                format!("{} · {}", self.tr("Assign"), self.tr(name)),
+                cx,
                 move |s, w, cx| {
                     s.reader.capture = Some(command);
                     s.reader.notice.clear();
                     w.focus(&s.focus, cx);
                 },
-            ));
+            )
+            .rounded(px(4.))
+            .child(
+                chip(t)
+                    .when(waiting, |el| el.text_color(rgb(t.coral)))
+                    .child(shown),
+            )
+            .into_any_element(),
+        );
+        if waiting {
             if !key.is_empty() {
-                line = line.child(self.button(
+                keys.push(self.button(
                     cx,
                     format!("clear-{command:?}"),
                     ButtonKind::Quiet,
                     "Clear key",
                     move |s, _, _| {
                         s.lib.reader.clear_binding(command);
+                        s.reader.capture = None;
                         s.save();
                     },
                 ));
             }
-            for (index, action) in self.lib.reader.side_actions.iter().enumerate() {
-                if *action == Some(command) {
-                    line = line.child(self.button(
-                        cx,
-                        format!("clear-side-{index}"),
-                        ButtonKind::Quiet,
-                        format!("Clear mouse {}", index + 4),
-                        move |s, _, _| {
-                            s.lib.reader.side_actions[index] = None;
-                            s.save();
-                        },
-                    ));
-                }
-            }
-            area = area.child(line);
+            keys.push(self.button(
+                cx,
+                "cancel-reader-key",
+                ButtonKind::Quiet,
+                "Cancel",
+                |s, _, _| s.reader.capture = None,
+            ));
         }
-        area.into_any_element()
+        self.key_row(name, keys)
     }
-    pub(super) fn zone_editor(&self, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn key_rows(&self, cx: &Context<Self>) -> Div {
+        use ReaderCommand::*;
+        let (next, previous) = arrows(self.mode().rtl());
+        let mut area = column()
+            .child(self.command_row(cx, Next, &[next, "Space"]))
+            .child(self.command_row(cx, Previous, &[previous]))
+            .child(self.key_row(
+                "First and last page",
+                vec![self.fixed_key("Home"), self.fixed_key("End")],
+            ));
+        for command in [
+            Strip,
+            Spread,
+            Reverse,
+            Fit,
+            Play,
+            Controls,
+            Left,
+            Right,
+            PreviousBook,
+            NextBook,
+            Jump,
+            Options,
+            Tools,
+            Retry,
+            ZoomIn,
+            ZoomOut,
+            ResetZoom,
+        ] {
+            area = area.child(self.command_row(cx, command, &[]));
+        }
+        if SHARPENS {
+            area = area.child(self.command_row(cx, Sharpen, &[]));
+        }
+        for (index, label) in ["Mouse button 4", "Mouse button 5"].into_iter().enumerate() {
+            let action = self.lib.reader.side_actions[index];
+            let name = ReaderCommand::ALL
+                .iter()
+                .find(|(a, _, _)| Some(*a) == action)
+                .map_or("None", |(_, name, _)| *name);
+            let control = if action.is_some() {
+                self.button(
+                    cx,
+                    format!("clear-side-{index}"),
+                    ButtonKind::Secondary,
+                    name,
+                    move |s, _, _| {
+                        s.lib.reader.side_actions[index] = None;
+                        s.save();
+                    },
+                )
+            } else {
+                self.fixed_key(name)
+            };
+            area = area.child(self.key_row(label, vec![control]));
+        }
+        let t = self.theme();
+        area.child(
+            row()
+                .flex_wrap()
+                .mt(px(18.))
+                .gap(px(16.))
+                .text_color(rgb(t.second))
+                .child(local_label("Click a key, then press the new one.", cx))
+                .child(self.button(
+                    cx,
+                    "restore-reader-keys",
+                    ButtonKind::Quiet,
+                    "Reset all",
+                    |s, _, _| {
+                        s.lib.reader.reset_bindings();
+                        s.reader.capture = None;
+                        s.save();
+                    },
+                )),
+        )
+    }
+    pub(super) fn zone_rows(&self, cx: &Context<Self>) -> Div {
+        const PRESETS: [(TapPreset, &str, &str); 3] = [
+            (TapPreset::Classic, "zones-classic", "Three columns"),
+            (TapPreset::Vertical, "zones-vertical", "Three rows"),
+            (TapPreset::Custom, "zones-custom", "Custom"),
+        ];
         let o = &self.lib.reader;
         let t = self.theme();
-        let mut presets = row().flex_wrap();
-        for (preset, label) in [
-            (TapPreset::Classic, "Classic"),
-            (TapPreset::Vertical, "Vertical"),
-            (TapPreset::Custom, "Custom"),
+        let preset = self.pick(
+            cx,
+            "reader-zones",
+            "Tap areas",
+            PRESETS
+                .map(|(_, id, label)| (id.to_string(), self.tr(label).to_string()))
+                .to_vec(),
+            PRESETS.iter().position(|p| p.0 == o.preset).unwrap_or(0),
+            |s, i, _, _| {
+                s.lib.reader.preset = PRESETS[i].0;
+                s.save();
+            },
+        );
+        let mut area = column().child(setting_row("Tap areas", "", preset, t));
+        if o.preset != TapPreset::Custom {
+            let edge = o.tap_zone;
+            return area.child(setting_row(
+                "Edge tap",
+                "",
+                self.stepper(
+                    cx,
+                    "reader-tap",
+                    format!("{edge}%"),
+                    move |s, delta, _, _| {
+                        s.lib.reader.tap_zone =
+                            neighbor(&[0, 20, 25, 33, 40, 45], u32::from(edge), delta) as u8;
+                        s.save();
+                    },
+                ),
+                t,
+            ));
+        }
+        let (columns, rows) = o.grid.ratios();
+        for (axis, parts, names) in [
+            (0, columns, ["Left", "Center", "Right"]),
+            (1, rows, ["Top", "Middle", "Bottom"]),
         ] {
-            presets = presets.child(self.button(
-                cx,
-                format!("zones-{preset:?}"),
-                chosen(preset == o.preset),
-                label,
-                move |s, _, _| {
-                    s.lib.reader.preset = preset;
-                    s.save();
-                },
-            ));
-        }
-        if self.page > 0 {
-            presets = presets.child(self.button(
-                cx,
-                "zone-preview",
-                ButtonKind::Secondary,
-                "Preview zones",
-                |s, w, cx| s.open_panel(Panel::Guide, w, cx),
-            ));
-        }
-        let mut area = column()
-            .gap(px(8.))
-            .child(heading("Tap zones", 18.))
-            .child(presets);
-        if o.preset == TapPreset::Custom {
-            let (columns, rows) = o.grid.ratios();
-            area=area.child(meta("Adjust a section by 5% at its neighbor’s expense. Select a cell to cycle its action.",t));
-            for (axis, parts, names) in [
-                (0, columns, ["Left", "Center", "Right"]),
-                (1, rows, ["Top", "Middle", "Bottom"]),
-            ] {
-                let mut line = row().flex_wrap();
-                for (i, part) in parts.into_iter().enumerate() {
-                    let mut section = row();
-                    for delta in [-5i16, 5] {
-                        if delta > 0 {
-                            section = section.child(meta(format!("{} {part}%", names[i]), t));
-                        }
-                        let mut next = parts;
-                        let j = (i + 1) % 3;
-                        let a = i16::from(parts[i]) + delta;
-                        let b = i16::from(parts[j]) - delta;
-                        if a < 10 || b < 10 {
-                            continue;
-                        }
-                        next[i] = a as u8;
-                        next[j] = b as u8;
-                        section = section.child(self.icon_button(
-                            cx,
-                            format!("zone-size-{axis}-{i}-{delta}"),
-                            if delta > 0 { Icon::Plus } else { Icon::Minus },
-                            format!("{} {delta:+}%", names[i]),
-                            move |s, _, _| {
-                                let (c, r) = if axis == 0 {
-                                    (next, rows)
-                                } else {
-                                    (columns, next)
-                                };
-                                if s.lib.reader.grid.resize(c, r) {
-                                    s.save();
-                                }
-                            },
-                        ));
-                    }
-                    line = line.child(section);
-                }
-                area = area.child(line);
-            }
-            for r in 0..3 {
-                let mut line = row();
-                for c in 0..3 {
-                    let i = r * 3 + c;
-                    let action = o.grid.cells[i];
-                    line = line.child(div().flex_1().child(self.button(
+            for (i, part) in parts.into_iter().enumerate() {
+                area = area.child(setting_row(
+                    names[i],
+                    "",
+                    self.stepper(
                         cx,
-                        format!("zone-{i}"),
-                        ButtonKind::Secondary,
-                        action.label(),
-                        move |s, _, _| {
-                            let actions = TapAction::ALL;
-                            let pos = actions
-                                .iter()
-                                .position(|a| *a == action)
-                                .unwrap_or_default();
-                            s.lib.reader.grid.cells[i] = actions[(pos + 1) % actions.len()];
-                            s.save();
+                        format!("zone-size-{axis}-{i}"),
+                        format!("{part}%"),
+                        move |s, delta, _, _| {
+                            let j = (i + 1) % 3;
+                            let step = 5 * delta as i16;
+                            let a = i16::from(parts[i]) + step;
+                            let b = i16::from(parts[j]) - step;
+                            if a < 10 || b < 10 {
+                                return;
+                            }
+                            let mut next = parts;
+                            next[i] = a as u8;
+                            next[j] = b as u8;
+                            let (c, r) = if axis == 0 {
+                                (next, rows)
+                            } else {
+                                (columns, next)
+                            };
+                            if s.lib.reader.grid.resize(c, r) {
+                                s.save();
+                            }
                         },
-                    )));
-                }
-                area = area.child(line);
+                    ),
+                    t,
+                ));
             }
         }
-        area.into_any_element()
+        area
     }
-    pub(super) fn guide(&self, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn tap_areas(&self, cx: &Context<Self>) -> AnyElement {
         let (cols, rows, cells) = self.lib.reader.zones();
+        let custom = self.lib.reader.preset == TapPreset::Custom;
+        let rtl = self.mode().rtl();
         let t = self.theme();
+        let (width, height) = self.stage_size();
         let mut overlay = div()
             .absolute()
-            .inset_0()
-            .occlude()
-            .bg(rgb(t.surface_2))
-            .text_color(rgb(t.ink));
+            .top_0()
+            .left_0()
+            .w(px(width))
+            .h(px(height))
+            .occlude();
         let mut y = 0.;
-        for (r, height) in rows.into_iter().enumerate() {
+        for (r, row_height) in rows.into_iter().enumerate() {
             let mut x = 0.;
-            let h = f32::from(height) / 100.;
-            for (c, width) in cols.into_iter().enumerate() {
-                let w = f32::from(width) / 100.;
-                if width != 0 && height != 0 {
+            let h = f32::from(row_height) / 100.;
+            for (c, column_width) in cols.into_iter().enumerate() {
+                let w = f32::from(column_width) / 100.;
+                let index = r * 3 + c;
+                let action = cells[index];
+                let meaning = match action {
+                    TapAction::Left if !custom && rtl => TapAction::Next,
+                    TapAction::Left if !custom => TapAction::Previous,
+                    TapAction::Right if !custom && rtl => TapAction::Previous,
+                    TapAction::Right if !custom => TapAction::Next,
+                    other => other,
+                };
+                let ink = match meaning {
+                    TapAction::Next => t.accent,
+                    TapAction::Previous => t.coral,
+                    _ => t.ink,
+                };
+                if column_width != 0 && row_height != 0 {
+                    let cell = if custom {
+                        self.trigger(
+                            format!("zone-{index}"),
+                            meaning.label(),
+                            cx,
+                            move |s, _, _| {
+                                let at = TapAction::ALL
+                                    .iter()
+                                    .position(|a| *a == action)
+                                    .unwrap_or_default();
+                                s.lib.reader.grid.cells[index] =
+                                    TapAction::ALL[(at + 1) % TapAction::ALL.len()];
+                                s.save();
+                            },
+                        )
+                    } else {
+                        div().id(("zone", index))
+                    };
                     overlay = overlay.child(
-                        div()
-                            .absolute()
+                        cell.absolute()
                             .top(relative(y))
                             .left(relative(x))
                             .w(relative(w))
                             .h(relative(h))
                             .border_1()
-                            .border_color(rgb(t.rule))
+                            .border_color(rgb(t.edge))
+                            .bg(rgba(t.ground << 8 | 0xbd))
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(cells[r * 3 + c].label()),
+                            .child(heading(meaning.label(), 22.).text_color(rgb(ink))),
                     );
                 }
                 x += w;
             }
             y += h;
         }
-        overlay
-            .child(
-                div()
-                    .absolute()
-                    .top(px(8.))
-                    .right(px(12.))
-                    .child(meta("Tap anywhere or press Esc to close", t)),
-            )
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|s, _, w, cx| {
-                    s.close_reader_panel(w, cx);
-                    cx.stop_propagation();
-                }),
-            )
-            .into_any_element()
+        overlay.into_any_element()
     }
 }

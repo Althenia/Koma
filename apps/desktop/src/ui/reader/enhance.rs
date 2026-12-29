@@ -1,10 +1,9 @@
 use super::*;
-use koma_desktop::resolution::{Enhancement, Model, Variant, auto_enhance};
-use std::sync::atomic::{AtomicBool, Ordering};
-use ureq::{
-    Agent,
-    tls::{RootCerts, TlsConfig, TlsProvider},
+use koma_desktop::resolution::{
+    Enhancement, Model, SHARPENS, Variant, auto_enhance, graphics_chip,
 };
+use std::sync::atomic::{AtomicBool, Ordering};
+use ureq::Agent;
 
 #[derive(Default)]
 struct Fetch {
@@ -34,12 +33,7 @@ fn download_model(
         })
         .timeout_global(Some(Duration::from_secs(120)))
         .timeout_per_read(Some(Duration::from_secs(15)))
-        .tls_config(
-            TlsConfig::builder()
-                .provider(TlsProvider::NativeTls)
-                .root_certs(RootCerts::PlatformVerifier)
-                .build(),
-        )
+        .tls_config(koma_provider::connection::tls())
         .build();
     let agent = Agent::new_with_config(config);
     let mut response = agent.get(spec.url).call()?;
@@ -294,7 +288,8 @@ impl Desk {
             return;
         };
         let offline = g.site == Site::Local || self.offline(g);
-        if self.reader.sr.selecting
+        if !SHARPENS
+            || self.reader.sr.selecting
             || self.reader.sr.pages.active().is_some()
             || self.page == 0
             || self.lib.no_images
@@ -344,7 +339,7 @@ impl Desk {
             return;
         }
         let url = g.url.clone();
-        let direct_x = self.lib.reader.direct_x;
+        let direct_x = self.lib.reader.direct_x && graphics_chip();
         let sr = &mut self.reader.sr;
         let Some(job) = sr.pages.start(original.id) else {
             return;
@@ -384,7 +379,7 @@ impl Desk {
                     sr.preview = true;
                     format!("Page {page} enhanced. Only the last enhanced page is kept in memory.")
                 } else if direct_x {
-                    "DirectX could not process this image. Select CPU and try again.".into()
+                    "DirectX could not process this image. Select Processor and try again.".into()
                 } else {
                     "Windows ML could not process this image. The original is available.".into()
                 };
@@ -396,17 +391,225 @@ impl Desk {
         })
         .detach();
     }
-    pub(super) fn enhancement_controls(&self, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn sharpen(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if !SHARPENS {
+            return;
+        }
+        self.open_panel(Panel::Sharper, w, cx);
+        let done = self.active.as_ref().is_some_and(|g| {
+            self.reader.sr.current(g, self.page)
+                && self
+                    .image(g, self.page)
+                    .is_some_and(|i| self.reader.sr.pages.processed(i.id).is_some())
+        });
+        if done {
+            self.reader.sr.preview = true;
+        } else {
+            self.enhance_page(cx);
+        }
+    }
+    pub(super) fn comparison(&self, g: &Gallery) -> Option<AnyElement> {
+        let original = self.image(g, self.page)?;
+        if !self.reader.sr.current(g, self.page) {
+            return None;
+        }
+        let sharp = self.reader.sr.pages.processed(original.id)?.clone();
+        let t = self.theme();
+        let (w, h) = self.stage_size();
+        let (width, height) = page_size(self.image_size(g, self.page)?, (w, h), ReaderFit::Contain);
+        let label = |text: &'static str| {
+            div()
+                .absolute()
+                .bottom(px(16.))
+                .px(px(10.))
+                .py(px(4.))
+                .bg(rgb(t.ground))
+                .child(heading(text, 14.))
+        };
+        let pictures = div()
+            .relative()
+            .w(px(width))
+            .h(px(height))
+            .child(img(sharp).size_full().object_fit(ObjectFit::Contain))
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .w(px(width / 2.))
+                    .h_full()
+                    .overflow_hidden()
+                    .child(
+                        img(original)
+                            .w(px(width))
+                            .h(px(height))
+                            .object_fit(ObjectFit::Contain),
+                    ),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left(px(width / 2. - 1.))
+                    .w(px(2.))
+                    .h_full()
+                    .bg(rgb(t.accent)),
+            )
+            .child(label("Before").left(px(16.)))
+            .child(label("After").right(px(16.)));
+        Some(
+            div()
+                .w(px(w))
+                .h(px(h))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(pictures)
+                .into_any_element(),
+        )
+    }
+    fn choose_variant(&mut self, variant: Variant, cx: &mut Context<Self>) {
+        if Variant::selected(&self.lib.reader.model_variant) != Some(variant) {
+            self.clear_enhanced(cx);
+            self.reader.sr.model = None;
+            self.reader.sr.attempted = None;
+            self.lib.reader.model_variant = variant.spec().id.to_owned();
+            self.lib.reader.model_scale = 0;
+            self.save();
+        }
+    }
+    fn set_automatic(&mut self, offline: bool, on: bool) {
+        if offline {
+            self.lib.reader.enhance_offline = on;
+        } else {
+            self.lib.reader.enhance_online = on;
+        }
+        if on {
+            self.reader.sr.loaded = false;
+            self.reader.sr.attempted = None;
+        }
+        self.save();
+    }
+    pub(super) fn sharpening_rows(&self, cx: &Context<Self>) -> Div {
         let sr = &self.reader.sr;
         let t = self.theme();
         let options = &self.lib.reader;
         let selected = Variant::selected(&options.model_variant);
         let variant = selected.unwrap_or(Variant::Subpixel);
         let spec = variant.spec();
-        let mut area = column().gap(px(8.)).child(heading("Super-resolution", 18.));
-        if !sr.message.is_empty() {
-            area = area.child(meta(sr.message.clone(), t));
+        let kind = |v: Variant| match v {
+            Variant::Subpixel => "Fast, brightness only",
+            Variant::X4Plus => "Photos and textures",
+            Variant::Anime => "Line art",
+        };
+        let size = |bytes: usize| format!("{} MB", bytes.div_ceil(1 << 20));
+        let mut area = column().child(setting_row(
+            "Kind of picture",
+            "",
+            self.pick(
+                cx,
+                "sr-kind",
+                "Kind of picture",
+                Variant::ALL
+                    .map(|v| (format!("sr-{}", v.spec().id), self.tr(kind(v)).to_string()))
+                    .to_vec(),
+                Variant::ALL.iter().position(|v| *v == variant).unwrap_or(0),
+                |s, i, _, cx| {
+                    s.choose_variant(Variant::ALL[i], cx);
+                    s.load_model(false, None, cx);
+                },
+            ),
+            t,
+        ));
+        let factors = (2..=spec.native).collect::<Vec<_>>();
+        area = area.child(setting_row(
+            "Size",
+            "",
+            self.segmented(
+                cx,
+                "sr-scale",
+                &factors
+                    .iter()
+                    .map(|factor| format!("{factor}×").into())
+                    .collect::<Vec<SharedString>>(),
+                factors
+                    .iter()
+                    .position(|factor| *factor == variant.scale(options.model_scale))
+                    .unwrap_or(0),
+                move |s, i, _, cx| {
+                    s.clear_enhanced(cx);
+                    s.reader.sr.attempted = None;
+                    s.lib.reader.model_scale = factors[i];
+                    s.save();
+                },
+            ),
+            t,
+        ));
+        if graphics_chip() {
+            area = area.child(setting_row(
+                "Computed by",
+                "",
+                self.pick(
+                    cx,
+                    "sr-device",
+                    "Computed by",
+                    vec![
+                        ("sr-cpu".into(), self.tr("Processor").to_string()),
+                        ("sr-gpu".into(), self.tr("Graphics chip").to_string()),
+                    ],
+                    usize::from(options.direct_x),
+                    |s, i, _, _| {
+                        s.reader.sr.attempted = None;
+                        s.lib.reader.direct_x = i == 1;
+                        s.save();
+                    },
+                ),
+                t,
+            ));
         }
+        let book = self
+            .active
+            .as_ref()
+            .filter(|_| self.page > 0)
+            .map(|g| g.site == Site::Local || self.offline(g));
+        for (offline, enabled, label, hint) in [
+            (
+                true,
+                options.enhance_offline,
+                "Sharpen every downloaded page",
+                "Downloaded and local books",
+            ),
+            (
+                false,
+                options.enhance_online,
+                "Sharpen every online page",
+                "Online books",
+            ),
+        ] {
+            if book.is_some_and(|current| current != offline) {
+                continue;
+            }
+            area = area.child(setting_row(
+                if book.is_some() {
+                    "Sharpen every page"
+                } else {
+                    label
+                },
+                hint,
+                self.switch(
+                    cx,
+                    format!("sr-auto-{offline}"),
+                    label,
+                    enabled,
+                    move |s, _, _| s.set_automatic(offline, !enabled),
+                ),
+                t,
+            ));
+        }
+        if !sr.message.is_empty() {
+            area = area.child(told(sr.message.clone(), t).mt(px(8.)));
+        }
+        let working = sr.pages.active().is_some() || sr.selecting;
         if let Some(job) = sr.pages.active() {
             let (done, total) = sr.progress;
             let progress = if job.canceled() {
@@ -418,7 +621,7 @@ impl Desk {
             } else {
                 format!("{done} of {total} tiles")
             };
-            let mut line = row().child(meta(progress, t));
+            let mut line = row().mt(px(12.)).child(told(progress, t));
             if !job.canceled() {
                 line = line.child(self.button(
                     cx,
@@ -428,250 +631,174 @@ impl Desk {
                     |s, _, _| s.reader.sr.pages.cancel(),
                 ));
             }
-            return area
+            area = area
                 .child(line)
-                .child(meter(done, total, t))
-                .into_any_element();
-        }
-        if sr.selecting {
-            if let Some(fetch) = &sr.fetch {
-                let bytes = fetch.bytes;
-                let stopped = fetch.stop.load(Ordering::Acquire);
-                let mut line = row().child(meta(
-                    if stopped {
-                        "Canceling download…".into()
-                    } else {
-                        format!(
-                            "Downloading {} · {} / {} KiB",
-                            spec.name,
-                            bytes / 1024,
-                            spec.bytes.div_ceil(1024)
-                        )
+                .child(progress_cells(done, total, t.accent, t));
+        } else if let Some(fetch) = &sr.fetch {
+            let stopped = fetch.stop.load(Ordering::Acquire);
+            let mut line = row().mt(px(12.)).child(told(
+                if stopped {
+                    "Canceling download…".to_string()
+                } else {
+                    format!("{} / {}", size(fetch.bytes), size(spec.bytes))
+                },
+                t,
+            ));
+            if !stopped {
+                line = line.child(self.button(
+                    cx,
+                    "sr-cancel-fetch",
+                    ButtonKind::Secondary,
+                    "Cancel",
+                    |s, _, _| {
+                        if let Some(f) = &s.reader.sr.fetch {
+                            f.stop.store(true, Ordering::Release);
+                        }
                     },
-                    t,
                 ));
-                if !stopped {
-                    line = line.child(self.button(
-                        cx,
-                        "sr-cancel-fetch",
-                        ButtonKind::Secondary,
-                        "Cancel",
-                        |s, _, _| {
-                            if let Some(f) = &s.reader.sr.fetch {
-                                f.stop.store(true, Ordering::Release);
-                            }
-                        },
-                    ));
-                }
-                return area
-                    .child(line)
-                    .child(meter(bytes, spec.bytes, t))
-                    .into_any_element();
             }
-            return area
-                .child(meta("Checking local model…", t))
-                .into_any_element();
+            area = area
+                .child(line)
+                .child(progress_cells(fetch.bytes, spec.bytes, t.accent, t));
+        } else if sr.selecting {
+            area = area.child(meta("Checking local model…", t).mt(px(12.)));
         }
-        let mut models = row().flex_wrap();
+        area = area.child(section_title("Downloaded for this", t));
+        let folder = self.model_directory();
         for choice in Variant::ALL {
             let info = choice.spec();
-            models = models.child(self.button(
-                cx,
-                format!("sr-{}", info.id),
-                super::controls::chosen(selected == Some(choice)),
-                info.name,
-                move |s, _, cx| {
-                    s.clear_enhanced(cx);
-                    s.reader.sr.model = None;
-                    s.reader.sr.attempted = None;
-                    s.lib.reader.model_variant = choice.spec().id.to_owned();
-                    s.lib.reader.model_scale = 0;
-                    s.save();
-                    s.load_model(false, None, cx);
-                },
-            ));
+            let used = sr.model.as_ref().is_some_and(|m| m.variant() == choice);
+            let here = folder.join(info.filename).is_file();
+            let control = if used {
+                heading("In use", 14.)
+                    .text_color(rgb(t.accent))
+                    .into_any_element()
+            } else {
+                self.button(
+                    cx,
+                    format!("sr-get-{}", info.id),
+                    ButtonKind::Secondary,
+                    if here { "Use" } else { "Download" },
+                    move |s, _, cx| {
+                        if !working {
+                            s.choose_variant(choice, cx);
+                            s.load_model(!here, None, cx);
+                        }
+                    },
+                )
+            };
+            let ready = if here {
+                format!("{}, {}", size(info.bytes), self.tr("ready"))
+            } else {
+                size(info.bytes)
+            };
+            area = area.child(setting_row(kind(choice), ready, control, t));
         }
-        area = area.child(models);
-        if selected.is_none() {
-            return area
-                .child(meta("Unknown model. Choose a listed variant.", t))
-                .into_any_element();
-        }
-        let mut scale = row().flex_wrap().child(meta("Output size", t));
-        for factor in 2..=spec.native {
-            scale = scale.child(self.button(
+        area = area.child(setting_row(
+            "Your own model file",
+            "ONNX",
+            self.button(
                 cx,
-                format!("sr-scale-{factor}"),
-                super::controls::chosen(factor == variant.scale(options.model_scale)),
-                format!("{factor}×"),
-                move |s, _, cx| {
-                    s.clear_enhanced(cx);
-                    s.reader.sr.attempted = None;
-                    s.lib.reader.model_scale = factor;
-                    s.save();
-                },
-            ));
-        }
-        let mut automatic = row().flex_wrap().child(meta("Enhance automatically", t));
-        for (local, enabled, label) in [
-            (true, options.enhance_offline, "Local and downloaded"),
-            (false, options.enhance_online, "Online"),
-        ] {
-            automatic = automatic.child(self.button(
-                cx,
-                format!("sr-auto-{local}"),
-                super::controls::chosen(enabled),
-                label,
-                move |s, _, _| {
-                    if local {
-                        s.lib.reader.enhance_offline = !enabled;
-                    } else {
-                        s.lib.reader.enhance_online = !enabled;
-                    }
-                    if !enabled {
-                        s.reader.sr.loaded = false;
-                        s.reader.sr.attempted = None;
-                    }
-                    s.save();
-                },
-            ));
-        }
-        let directory = self.model_directory();
-        area = area
-            .child(scale)
-            .child(automatic)
-            .child(meta(
-                format!(
-                    "{} · {} KiB · {}× native",
-                    spec.filename,
-                    spec.bytes.div_ceil(1024),
-                    spec.native
-                ),
-                t,
-            ))
-            .child(meta(spec.license, t))
-            .child(meta(
-                match variant {
-                    Variant::Subpixel => "Fast luminance enhancement. Download from GitHub.",
-                    Variant::X4Plus => {
-                        "For detailed photos and textures. Download from Hugging Face."
-                    }
-                    Variant::Anime => "For illustrations and line art. Download from Hugging Face.",
-                },
-                t,
-            ))
-            .child(meta(format!("SHA-256 · {}", spec.sha256), t))
-            .child(meta(format!("Folder · {}", directory.display()), t));
-        let mut actions = row()
-            .flex_wrap()
-            .child(self.button(
-                cx,
-                "sr-folder",
+                "sr-select",
                 ButtonKind::Secondary,
-                "Choose folder…",
-                |s, _, cx| s.select_model(true, cx),
-            ))
-            .child(self.button(
-                cx,
-                "sr-source",
-                ButtonKind::Quiet,
-                "Copy model source",
-                move |s, _, cx| {
-                    s.reader.sr.message = if copy_text(spec.source, cx) {
-                        "Model source link copied."
-                    } else {
-                        "Could not copy the model link. Check the clipboard and try again."
-                    }
-                    .into();
-                },
-            ));
-        if sr.model.as_ref().is_none_or(|m| m.variant() != variant) {
-            actions = actions
-                .child(self.button(
-                    cx,
-                    "sr-download",
-                    ButtonKind::Secondary,
-                    "Download model",
-                    |s, _, cx| s.load_model(true, None, cx),
-                ))
-                .child(self.button(
-                    cx,
-                    "sr-load",
-                    ButtonKind::Secondary,
-                    "Load from folder",
-                    |s, _, cx| s.load_model(false, None, cx),
-                ))
-                .child(self.button(
-                    cx,
-                    "sr-select",
-                    ButtonKind::Secondary,
-                    "Open local model…",
-                    |s, _, cx| s.select_model(false, cx),
-                ));
-        } else {
-            for (gpu, label) in [(false, "CPU"), (true, "DirectX GPU")] {
-                actions = actions.child(self.button(
-                    cx,
-                    if gpu { "sr-gpu" } else { "sr-cpu" },
-                    if self.lib.reader.direct_x == gpu {
-                        ButtonKind::Selected
-                    } else {
-                        ButtonKind::Quiet
-                    },
-                    label,
-                    move |s, _, _| {
-                        s.reader.sr.attempted = None;
-                        s.lib.reader.direct_x = gpu;
-                        s.save();
-                    },
-                ));
-            }
-            if self.page > 0
-                && let Some(g) = &self.active
-                && let Some(image) = self.image(g, self.page)
-            {
-                actions = actions.child(self.button(
-                    cx,
-                    "sr-run",
-                    ButtonKind::Secondary,
-                    format!("Enhance page {}", self.page),
-                    |s, _, cx| s.enhance_page(cx),
-                ));
-                if sr.current(g, self.page) && sr.pages.processed(image.id).is_some() {
-                    actions = actions.child(self.button(
-                        cx,
-                        "sr-preview",
-                        ButtonKind::Secondary,
-                        if sr.preview {
-                            "Show original"
-                        } else {
-                            "Show enhanced"
-                        },
-                        |s, _, _| s.reader.sr.preview = !s.reader.sr.preview,
-                    ));
+                "Choose",
+                |s, _, cx| s.select_model(false, cx),
+            ),
+            t,
+        ));
+        let mut actions = vec![
+            MenuItem::new("sr-folder", "Choose folder…", |s, _, cx| {
+                s.select_model(true, cx)
+            }),
+            MenuItem::new("sr-load", "Load from folder", |s, _, cx| {
+                s.load_model(false, None, cx)
+            }),
+            MenuItem::new("sr-source", "Copy model source", move |s, _, cx| {
+                s.reader.sr.message = if copy_text(spec.source, cx) {
+                    "Model source link copied."
+                } else {
+                    "Could not copy the model link. Check the clipboard and try again."
                 }
-            }
-            if sr.pages.has_image() {
-                actions = actions.child(self.button(
-                    cx,
-                    "sr-remove",
-                    ButtonKind::Quiet,
-                    "Remove enhanced image",
-                    |s, _, cx| s.clear_enhanced(cx),
-                ));
-            }
-            actions = actions.child(self.button(
-                cx,
-                "sr-unload",
-                ButtonKind::Quiet,
-                "Unload model",
-                |s, _, cx| {
-                    s.clear_enhanced(cx);
-                    s.reader.sr.model = None;
-                    s.reader.sr.loaded = true;
-                },
+                .into();
+            }),
+        ];
+        if sr.model.is_some() {
+            actions.push(MenuItem::new("sr-unload", "Unload model", |s, _, cx| {
+                s.clear_enhanced(cx);
+                s.reader.sr.model = None;
+                s.reader.sr.loaded = true;
+            }));
+        }
+        if sr.pages.has_image() {
+            actions.push(MenuItem::new(
+                "sr-remove",
+                "Remove enhanced image",
+                |s, _, cx| s.clear_enhanced(cx),
             ));
         }
-        area.child(actions).into_any_element()
+        area.child(
+            row()
+                .mt(px(12.))
+                .child(self.reader_choice(cx, "sr-more", "More", actions)),
+        )
+        .child(meta(
+            format!(
+                "{} · {}× · {} · SHA-256 {} · {}",
+                spec.filename,
+                spec.native,
+                spec.license,
+                spec.sha256,
+                folder.display()
+            ),
+            t,
+        ))
+    }
+    pub(super) fn sharper_panel(&self, cx: &Context<Self>) -> AnyElement {
+        let mut body = self.sharpening_rows(cx);
+        let ready = self.active.as_ref().and_then(|g| {
+            let original = self.image(g, self.page)?;
+            Some(
+                self.reader.sr.current(g, self.page)
+                    && self.reader.sr.pages.processed(original.id).is_some(),
+            )
+        });
+        let footer = row().flex_wrap().mt(px(22.)).gap(px(26.));
+        if ready == Some(true) {
+            body = body.child(
+                footer
+                    .child(self.button(
+                        cx,
+                        "sr-keep",
+                        ButtonKind::Primary,
+                        "Keep the sharp one",
+                        |s, w, cx| {
+                            s.reader.sr.preview = true;
+                            s.close_reader_panel(w, cx);
+                        },
+                    ))
+                    .child(self.button(
+                        cx,
+                        "sr-original",
+                        ButtonKind::Quiet,
+                        "Back to the original",
+                        |s, w, cx| {
+                            s.reader.sr.preview = false;
+                            s.close_reader_panel(w, cx);
+                        },
+                    )),
+            );
+        } else if ready == Some(false)
+            && self.reader.sr.model.is_some()
+            && self.reader.sr.pages.active().is_none()
+        {
+            body = body.child(footer.child(self.button(
+                cx,
+                "sr-run",
+                ButtonKind::Primary,
+                "Sharpen this page",
+                |s, _, cx| s.enhance_page(cx),
+            )));
+        }
+        self.side_panel(cx, "A sharper picture", body)
     }
 }

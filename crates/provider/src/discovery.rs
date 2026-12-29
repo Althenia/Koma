@@ -1,17 +1,34 @@
 use super::*;
+mod ages;
+#[cfg(test)]
+mod page_cases;
+mod paging;
 #[cfg(test)]
 mod tests;
-pub use nhentai::{NH_KINDS, NhConfig, NhTag, NhTags, TagRefs, nh_config, nh_tag_slug, nh_tags};
+use ages::Ages;
+pub use nhentai::{
+    NH_KINDS, NhConfig, NhTag, NhTags, TagRefs, nh_config, nh_servers, nh_tag_slug, nh_tags,
+    use_nh_server,
+};
+pub use paging::Paging;
+use paging::{at_start, forum_cursor, page_number};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Facts {
+    pub rating: Option<u16>,
+    pub added: Option<u64>,
+    pub favorites: Option<u64>,
+}
 
 #[derive(Debug, Default)]
 pub struct SearchPage {
     pub rows: Vec<Gallery>,
-    pub next: Option<String>,
+    pub paging: Paging,
+    pub lists: Vec<(String, u64)>,
+    pub added: Option<(u64, u64)>,
     pub count: Option<ResultCount>,
-    pub numbered: Option<(u32, u32)>,
-    pub range: Option<(u64, u64)>,
-    pub ranks: Vec<u32>,
     pub gallery_tags: HashMap<String, TagRefs>,
+    pub facts: HashMap<String, Facts>,
     pub announcement: Option<String>,
 }
 
@@ -73,23 +90,14 @@ pub fn discover(
 }
 
 pub fn search(site: Site, q: &Query) -> Result<Vec<Gallery>> {
-    Ok(search_page(site, q, None)?.0)
+    Ok(search_page(site, q, None)?.rows)
 }
 
-pub fn search_page(
-    site: Site,
-    q: &Query,
-    cursor: Option<&str>,
-) -> Result<(Vec<Gallery>, Option<String>)> {
+pub fn search_page(site: Site, q: &Query, cursor: Option<&str>) -> Result<SearchPage> {
     feed_page(site, Feed::Newest, q, cursor)
 }
 
-pub fn feed_page(
-    site: Site,
-    feed: Feed,
-    q: &Query,
-    cursor: Option<&str>,
-) -> Result<(Vec<Gallery>, Option<String>)> {
+pub fn feed_page(site: Site, feed: Feed, q: &Query, cursor: Option<&str>) -> Result<SearchPage> {
     feed_with_params(site, feed, q, cursor, &[])
 }
 
@@ -99,12 +107,12 @@ pub fn feed_with_params(
     q: &Query,
     cursor: Option<&str>,
     params: &[(String, String)],
-) -> Result<(Vec<Gallery>, Option<String>)> {
+) -> Result<SearchPage> {
     let mut filters = Advanced::default();
     let mut masks = params.iter().filter(|(key, _)| key == "f_cats");
     if let Some((_, value)) = masks.next() {
         ensure!(
-            matches!(site, Site::Eh | Site::Ex)
+            site == Site::Ex
                 && matches!(feed, Feed::Newest | Feed::Watched)
                 && masks.next().is_none(),
             "Invalid category parameter."
@@ -115,8 +123,7 @@ pub fn feed_with_params(
             .filter(|n| *n < CATEGORY_MASK)
             .context("Invalid category mask.")?;
     }
-    let page = counted_feed(site, feed, q, cursor, params, &filters)?;
-    Ok((page.rows, page.next))
+    counted_feed(site, feed, q, cursor, params, &filters)
 }
 
 pub(super) fn counted_feed(
@@ -130,7 +137,7 @@ pub(super) fn counted_feed(
     let note = filters.scope == SearchScope::Notes
         && feed == Feed::Favorites
         && q.source == Some(site)
-        && matches!(site, Site::Ex | Site::Eh);
+        && site == Site::Ex;
     ensure!(
         note || public_text(&q.text),
         "Private terms cannot be used in a public query."
@@ -198,12 +205,9 @@ pub(super) fn counted_feed(
             _ => bail!("This feed is not available on nhentai"),
         };
         if matches!(feed, Feed::Newest | Feed::Tagged(_) | Feed::Favorites) {
-            page = cursor
-                .unwrap_or("1")
-                .parse::<u32>()
-                .context("Invalid page number")?;
+            page = page_number(cursor)?;
             ensure!(
-                page > 0 && (feed != Feed::Favorites || page <= 100_000),
+                feed != Feed::Favorites || page <= 100_000,
                 "Invalid page number"
             );
             args.append_pair("page", &page.to_string());
@@ -212,31 +216,15 @@ pub(super) fn counted_feed(
         }
         format!("/api/v2/{path}")
     } else if let Some(board) = feed.board() {
-        ensure!(site == Site::Eh, "Rankings are available on E-Hentai only");
-        page = cursor
-            .unwrap_or("0")
-            .parse::<u32>()
-            .context("Invalid ranking page")?;
+        page = page_number(cursor)?;
         args.append_pair("tl", &board.to_string())
-            .append_pair("p", &page.to_string());
+            .append_pair("p", &(page - 1).to_string());
         "/toplist.php".into()
     } else {
         if !term.is_empty() {
             args.append_pair("f_search", &term);
         }
-        if let Some(next) = cursor {
-            if let Some(date) = next.strip_prefix("seek:") {
-                ensure!(
-                    matches!(feed, Feed::Newest | Feed::Watched | Feed::Favorites)
-                        && valid_seek(date),
-                    "Choose a valid date no later than today (YYYY-MM-DD)."
-                );
-                args.append_pair("seek", date);
-            } else {
-                ensure!(valid_next(next), "Invalid page cursor");
-                args.append_pair("next", next);
-            }
-        }
+        args.extend_pairs(forum_cursor(feed, cursor)?);
         match feed {
             Feed::Newest => "/",
             Feed::Watched => "/watched",
@@ -250,7 +238,16 @@ pub(super) fn counted_feed(
         ensure!(
             !matches!(
                 name.as_str(),
-                "page" | "next" | "seek" | "p" | "tl" | "query" | "q" | "tag_id" | "f_search"
+                "page"
+                    | "next"
+                    | "prev"
+                    | "seek"
+                    | "p"
+                    | "tl"
+                    | "query"
+                    | "q"
+                    | "tag_id"
+                    | "f_search"
             ) && !name.is_empty()
                 && public_text(value),
             "Conflicting provider parameter"
@@ -258,17 +255,33 @@ pub(super) fn counted_feed(
         args.append_pair(name, value);
     }
     let args = args.finish();
-    let path = if args.is_empty() {
+    let start = if args.is_empty() {
         path
     } else {
         format!("{path}?{args}")
     };
     if site == Site::Nh {
-        return nhentai::listing(&path, feed, q, page, filters);
+        return nhentai::listing(&start, feed, q, page, filters);
     }
-    let raw = request(site, &path)?;
-    let mut result = forum_listing(site, q, &raw, feed.board().map(|id| (id, page)), filters)?;
-    result.next = result.next.filter(|s| Some(s.as_str()) != cursor);
+    let ages = Ages::of(filters)?;
+    let mut raw = request(site, &start)?;
+    if at_start(cursor)
+        && let Some(date) = ages.first_day()
+    {
+        let paging = Paging::linked(site, &Html::parse_document(&raw));
+        if let Some(cursor) = paging.next.as_ref().and(paging.at_date(&date)) {
+            let mark = if start.contains('?') { '&' } else { '?' };
+            raw = request(site, &format!("{start}{mark}{cursor}"))?;
+        }
+    }
+    let mut result = forum_listing(site, q, &raw, feed, page, filters, &ages)?;
+    if at_start(cursor) && ages.first_day().is_some() {
+        result.paging.first = None;
+        result.paging.previous = None;
+    }
+    for link in [&mut result.paging.previous, &mut result.paging.next] {
+        link.take_if(|link| Some(link.as_str()) == cursor);
+    }
     Ok(result)
 }
 
@@ -317,74 +330,26 @@ pub fn valid_seek(date: &str) -> bool {
         .is_ok_and(|now| u64::from(ordinal) <= now.as_secs() / 86400)
 }
 
-fn valid_next(next: &str) -> bool {
-    !next.is_empty()
-        && next.len() <= 64
-        && next
-            .split('-')
-            .all(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
-}
-
-pub fn parse_listing(site: Site, q: &Query, raw: &str) -> Result<(Vec<Gallery>, Option<String>)> {
-    ensure!(
-        matches!(site, Site::Eh | Site::Ex),
-        "Unsupported listing source"
-    );
-    let page = forum_listing(site, q, raw, None, &Advanced::default())?;
-    Ok((page.rows, page.next))
-}
-
 fn forum_listing(
     site: Site,
     q: &Query,
     raw: &str,
-    board: Option<(u8, u32)>,
+    feed: Feed,
+    page: u32,
     filters: &Advanced,
+    ages: &Ages,
 ) -> Result<SearchPage> {
     let doc = Html::parse_document(raw);
-    let rows = eh(site, &doc)?;
-    let mut ranks = Vec::new();
-    let next = if let Some((board, current)) = board {
-        for a in doc.select(&css(".ptt a[href]")) {
-            let Ok(link) = gallery::same_site(site, a.attr("href").unwrap_or_default()) else {
-                continue;
-            };
-            if link.path() != "/toplist.php" {
-                continue;
-            }
-            let mut number = None;
-            let mut period = None;
-            for (k, v) in link.query_pairs() {
-                match k.as_ref() {
-                    "tl" => period = v.parse::<u8>().ok(),
-                    "p" => number = v.parse::<u32>().ok(),
-                    _ => {}
-                }
-            }
-            if period == Some(board)
-                && let Some(p) = number
-                && p != current
-                && let Some(n) = p.checked_add(1)
-            {
-                ranks.push(n);
-            }
-        }
-        ranks.sort_unstable();
-        ranks.dedup();
-        ranks
-            .iter()
-            .copied()
-            .find(|p| current.checked_add(2) == Some(*p))
-            .map(|p| (p - 1).to_string())
+    let board = feed.board();
+    let host = if board.is_some() {
+        transport::FORUM_HOST
     } else {
-        doc.select(&css("#unext[href]"))
-            .next()
-            .and_then(|el| el.attr("href"))
-            .and_then(|href| gallery::same_site(site, href).ok())
-            .and_then(|u| {
-                u.query_pairs()
-                    .find_map(|(k, v)| (k == "next" && valid_next(&v)).then(|| v.into_owned()))
-            })
+        site.host()
+    };
+    let rows = forum_rows(host, &doc)?;
+    let mut paging = match board {
+        Some(board) => Paging::ranked(&doc, board, page),
+        None => Paging::linked(site, &doc),
     };
     let mut range = None;
     let count = doc.select(&css(".searchtext,.searchwarn")).find_map(|el| {
@@ -396,7 +361,9 @@ fn forum_listing(
         let (prefix, _) = label
             .split_once(" result")
             .or_else(|| label.split_once(" galler"))?;
-        let amount = prefix.split_whitespace().next_back()?.parse().ok()?;
+        let written = prefix.split_whitespace().next_back()?;
+        let digits = written.trim_end_matches('+');
+        let amount = digits.parse().ok()?;
         if let Some((shown, _)) = prefix.split_once(" of ") {
             let pair = shown
                 .trim_start_matches("showing ")
@@ -411,7 +378,11 @@ fn forum_listing(
             }
         }
         Some(
-            if prefix.contains("about") || prefix.contains("approx") || prefix.contains("over ") {
+            if digits != written
+                || prefix.contains("about")
+                || prefix.contains("approx")
+                || prefix.contains("over ")
+            {
                 ResultCount::Approximate(amount)
             } else {
                 ResultCount::Exact(amount)
@@ -419,49 +390,92 @@ fn forum_listing(
         )
     });
     let mut found = vec![];
-    let mut category_misses = 0;
+    let mut misses = 0;
+    let mut posted = Vec::new();
+    let mut facts = HashMap::new();
     for group in rows.chunks(25) {
         let ids = group
             .iter()
             .map(gallery::identity)
             .collect::<Result<Vec<_>>>()?;
         let mut batch = forum_batch(site, &ids, filters)?;
-        category_misses += batch.category_misses;
+        misses += batch.category_misses;
+        posted.extend(batch.facts.values().filter_map(|known| known.added));
         for (g, key) in group.iter().zip(ids) {
             if let Some(mut book) = batch.books.remove(&key) {
+                let known = batch.facts.get(&key).copied().unwrap_or_default();
+                if known.added.is_some_and(|at| !ages.hold(at)) {
+                    misses += 1;
+                    continue;
+                }
                 book.title.clone_from(&g.title);
                 if book.cover.is_empty() {
                     book.cover.clone_from(&g.cover);
                 }
                 if matches_chips(&book, q) {
+                    facts.insert(book.url.clone(), known);
                     found.push(book);
                 }
             }
         }
     }
     ensure!(
-        rows.is_empty() || !found.is_empty() || category_misses == rows.len() || next.is_some(),
+        rows.is_empty() || !found.is_empty() || misses == rows.len() || paging.next.is_some(),
         "No gallery metadata matched the requested filters. Retry or adjust filters."
     );
-    let reliable_count = filters.excluded == 0 || found.len() == rows.len();
+    let added = span(posted);
+    if let Some((oldest, newest)) = added {
+        if ages.too_old(oldest) {
+            paging.next = None;
+        }
+        if ages.too_new(newest) {
+            paging.previous = None;
+        }
+    }
+    paging.last.take_if(|_| ages.has_end());
+    let reliable_count = !ages.limited() && (filters.excluded == 0 || found.len() == rows.len());
+    paging.position = range.filter(|_| reliable_count);
     Ok(SearchPage {
         rows: found,
-        next,
+        paging,
+        added,
+        facts,
+        lists: if feed == Feed::Favorites {
+            favorite_lists(&doc)
+        } else {
+            Vec::new()
+        },
         count: count.filter(|_| reliable_count),
-        range: range.filter(|_| reliable_count),
-        ranks,
         ..Default::default()
     })
+}
+
+pub(super) fn span(times: impl IntoIterator<Item = u64>) -> Option<(u64, u64)> {
+    times.into_iter().fold(None, |span, at| {
+        let (oldest, newest) = span.unwrap_or((at, at));
+        Some((at.min(oldest), at.max(newest)))
+    })
+}
+
+fn favorite_lists(doc: &Html) -> Vec<(String, u64)> {
+    let words = |cell: scraper::ElementRef| cell.text().collect::<String>().trim().to_owned();
+    doc.select(&css(".fp"))
+        .filter_map(|list| {
+            let cells: Vec<_> = list.child_elements().map(words).collect();
+            let [count, _, name] = cells.as_slice() else {
+                return None;
+            };
+            Some((name.clone(), count.replace(',', "").parse().ok()?))
+        })
+        .take(10)
+        .collect()
 }
 
 pub(super) fn matches_chips(g: &Gallery, q: &Query) -> bool {
     q.chips.iter().all(|(tag, excluded)| {
         let has = if *excluded {
             g.tags.contains(tag)
-        } else if tag.kind == "language"
-            && tag.name == "japanese"
-            && matches!(g.site, Site::Eh | Site::Ex)
-        {
+        } else if tag.kind == "language" && tag.name == "japanese" && g.site == Site::Ex {
             g.tags.contains(tag) || g.effective_language() == Some("japanese")
         } else if tag.kind == "language"
             && matches!(tag.name.as_str(), "textless narrative" | "speechless")
@@ -474,7 +488,7 @@ pub(super) fn matches_chips(g: &Gallery, q: &Query) -> bool {
     })
 }
 
-pub(super) fn eh(site: Site, doc: &Html) -> Result<Vec<Gallery>> {
+pub(super) fn forum_rows(host: &str, doc: &Html) -> Result<Vec<Gallery>> {
     let mut seen = HashSet::new();
     let mut rows = vec![];
     let titles = css(".glink");
@@ -493,7 +507,7 @@ pub(super) fn eh(site: Site, doc: &Html) -> Result<Vec<Gallery>> {
             .select(&links)
             .filter_map(|e| e.attr("href"))
             .find_map(|s| {
-                gallery::same_site(site, s)
+                gallery::on_host(host, s)
                     .ok()
                     .filter(|u| u.path().starts_with("/g/"))
             })
@@ -518,8 +532,8 @@ pub(super) fn eh(site: Site, doc: &Html) -> Result<Vec<Gallery>> {
             })
             .collect();
         let book = Gallery {
-            site,
-            url: format!("https://{}{}", site.host(), url.path()),
+            site: Site::Ex,
+            url: format!("https://{}{}", Site::Ex.host(), url.path()),
             title,
             cover: cover.into(),
             pages,
@@ -553,10 +567,24 @@ pub(super) fn forum_metadata(
     Ok(forum_batch(site, ids, &Advanced::default())?.books)
 }
 
+fn forum_facts(item: &Value) -> Facts {
+    let (rating, posted) = (&item["rating"], &item["posted"]);
+    Facts {
+        rating: rating
+            .as_f64()
+            .or_else(|| text(rating).parse().ok())
+            .filter(|rating| (0. ..=5.).contains(rating))
+            .map(|rating| (rating * 100.).round() as u16),
+        added: posted.as_u64().or_else(|| text(posted).parse().ok()),
+        favorites: None,
+    }
+}
+
 #[derive(Default)]
 struct ForumBatch {
     books: HashMap<(u64, String), Gallery>,
     category_misses: usize,
+    facts: HashMap<(u64, String), Facts>,
 }
 
 fn forum_batch(site: Site, ids: &[(u64, String)], filters: &Advanced) -> Result<ForumBatch> {
@@ -599,12 +627,12 @@ fn forum_batch(site: Site, ids: &[(u64, String)], filters: &Advanced) -> Result<
             if !item["error"].is_null() || !ids.contains(&key) {
                 continue;
             }
+            let known = forum_facts(item);
+            result.facts.insert(key.clone(), known);
             if filters.rating.is_some_and(|min| {
-                let rating = &item["rating"];
-                rating
-                    .as_f64()
-                    .or_else(|| text(rating).parse().ok())
-                    .is_none_or(|r| !(f64::from(min)..=5.).contains(&r))
+                known
+                    .rating
+                    .is_none_or(|rating| rating < u16::from(min) * 100)
             }) || filters.torrent
                 && item["torrentcount"]
                     .as_u64()

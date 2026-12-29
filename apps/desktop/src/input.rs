@@ -31,11 +31,14 @@ actions!(
     ]
 );
 
+const DOT: &str = "•";
+
 pub struct TextInput {
     focus_handle: FocusHandle,
     pub content: SharedString,
     placeholder: SharedString,
     secure: bool,
+    inline: bool,
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
@@ -207,7 +210,7 @@ impl TextInput {
         }
         let index = line.closest_index_for_x(position.x - bounds.left() + self.scroll_x);
         if self.secure {
-            self.offset_from_utf16(index)
+            self.offset_from_utf16(index / DOT.len())
         } else if line.text == self.content {
             index
         } else {
@@ -217,7 +220,7 @@ impl TextInput {
 
     fn painted(&self, index: usize) -> usize {
         if self.secure {
-            self.offset_to_utf16(index)
+            self.offset_to_utf16(index) * DOT.len()
         } else {
             index
         }
@@ -294,6 +297,12 @@ impl TextInput {
         self.marked_range.is_some()
     }
 
+    pub fn set_placeholder(&mut self, text: &'static str, cx: &mut Context<Self>) {
+        if self.placeholder.as_ref() != text {
+            self.placeholder = text.into();
+            cx.notify();
+        }
+    }
     pub fn set(&mut self, text: &str, window: &Window, cx: &mut Context<Self>) {
         self.content = text.to_owned().into();
         self.selected_range = text.len()..text.len();
@@ -484,7 +493,7 @@ impl EntityInputHandler for TextInput {
         }
         let utf8_index = last_layout.closest_index_for_x(line_point.x + self.scroll_x);
         if self.secure {
-            Some(utf8_index)
+            Some(utf8_index / DOT.len())
         } else {
             Some(self.offset_to_utf16(utf8_index))
         }
@@ -538,7 +547,7 @@ impl Element for TextElement {
     ) -> Self::PrepaintState {
         let input = self.input.read(cx);
         let content = if input.secure {
-            SharedString::from("*".repeat(input.content.encode_utf16().count()))
+            SharedString::from(DOT.repeat(input.content.encode_utf16().count()))
         } else {
             input.content.clone()
         };
@@ -549,7 +558,7 @@ impl Element for TextElement {
         let theme = cx.global::<AppTheme>().0;
 
         let (display_text, text_color) = if content.is_empty() {
-            (input.hint(cx), rgb(theme.muted).into())
+            (input.hint(cx), rgb(theme.third).into())
         } else {
             (content, style.color)
         };
@@ -613,7 +622,7 @@ impl Element for TextElement {
                         point(left + cursor_pos, bounds.top()),
                         size(px(2.), bounds.bottom() - bounds.top()),
                     ),
-                    rgb(theme.focus),
+                    rgb(theme.accent),
                 )),
             )
         } else {
@@ -623,7 +632,7 @@ impl Element for TextElement {
                         point(left + line.x_for_index(selected_range.start), bounds.top()),
                         point(left + line.x_for_index(selected_range.end), bounds.bottom()),
                     ),
-                    rgb(theme.selection),
+                    rgb(theme.selected),
                 )),
                 None,
             )
@@ -718,21 +727,24 @@ impl Render for TextInput {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
-            .bg(rgb(t.field))
             .text_color(rgb(t.ink))
-            .border_2()
-            .border_color(rgb(if focus { t.focus } else { t.rule }))
-            .rounded(px(4.))
-            .line_height(px(24.))
-            .text_size(px(14.))
-            .h(px(36.))
-            .px(px(8.))
             .items_center()
+            .map(|d| {
+                if self.inline {
+                    d
+                } else {
+                    let line = if focus { t.accent } else { t.edge };
+                    d.h(px(42.))
+                        .line_height(px(24.))
+                        .border_color(rgb(line))
+                        .when(focus, |d| d.border_b_2())
+                        .when(!focus, |d| d.border_b_1())
+                }
+            })
             .child(
                 div()
                     .overflow_hidden()
                     .w_full()
-                    .h(px(24.))
                     .child(TextElement { input: cx.entity() }),
             )
     }
@@ -771,16 +783,21 @@ pub fn bind(cx: &mut App) {
 }
 
 pub fn create(cx: &mut App, placeholder: &str) -> Entity<TextInput> {
-    field(cx, placeholder, false)
+    field(cx, placeholder, false, false)
+}
+
+pub fn inline(cx: &mut App, placeholder: &str) -> Entity<TextInput> {
+    field(cx, placeholder, false, true)
 }
 
 pub fn password(cx: &mut App, placeholder: &str) -> Entity<TextInput> {
-    field(cx, placeholder, true)
+    field(cx, placeholder, true, false)
 }
 
-fn field(cx: &mut App, placeholder: &str, secure: bool) -> Entity<TextInput> {
+fn field(cx: &mut App, placeholder: &str, secure: bool, inline: bool) -> Entity<TextInput> {
     cx.new(|cx| TextInput {
         secure,
+        inline,
         focus_handle: cx.focus_handle().tab_stop(true),
         content: "".into(),
         placeholder: placeholder.to_owned().into(),

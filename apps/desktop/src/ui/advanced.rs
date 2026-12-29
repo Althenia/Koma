@@ -1,67 +1,32 @@
 use super::*;
-use net::advanced::{Translations, compile, file_hash, upload_for_similarity};
+use crate::ui::{discover::today, shell::FILTERS};
+use ButtonKind::*;
+use koma_desktop::catalog::{Day, age_days};
+use net::advanced::{Translations, file_hash, upload_for_similarity};
 use std::cell::RefCell;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Section {
-    Terms,
-    Gallery,
-    Numeric,
-    Named,
-    Chinese,
-}
-
-struct StepperSpec {
-    prefix: &'static str,
-    label: &'static str,
-    display: String,
-    small: i32,
-    big: i32,
-    has_value: bool,
-}
+const NESTED: &str = "filters-";
+const UPLOADERS: usize = 60;
 
 type TranslatedHints = (Query, bool, Vec<(Tag, u8)>);
-struct TabResults {
-    session: u64,
-    catalog: Catalog,
-    shelf: collections::Shelf,
-}
 
 pub(super) struct Panel {
-    pub(super) filters: Advanced,
-    pub(super) browse: discover::Browse,
-    pub(super) draft: Advanced,
-    name_input: Entity<input::TextInput>,
-    section: Option<Section>,
-    edit: Option<String>,
-    active: Option<String>,
-    icon: QuickIcon,
-    tab: bool,
-    tabs: HashMap<String, TabResults>,
-    pending_delete: Option<String>,
     lookup: Option<Task<()>>,
+    exact_file: bool,
+    uploaders: Vec<String>,
     translations: Option<Translations>,
     loading: bool,
     attempted: bool,
     hints: RefCell<Option<TranslatedHints>>,
-    pub(super) error: String,
+    error: String,
 }
 
 impl Panel {
-    pub(super) fn new(cx: &mut App) -> Self {
+    pub(super) fn new() -> Self {
         Self {
-            filters: Advanced::default(),
-            browse: discover::Browse::new(cx),
-            draft: Advanced::default(),
-            name_input: input::create(cx, "Search name"),
-            section: None,
-            edit: None,
-            active: None,
-            icon: QuickIcon::Search,
-            tab: false,
-            tabs: HashMap::new(),
-            pending_delete: None,
             lookup: None,
+            exact_file: false,
+            uploaders: vec![],
             translations: None,
             loading: false,
             attempted: false,
@@ -69,271 +34,32 @@ impl Panel {
             error: String::new(),
         }
     }
-
-    pub(super) fn translation_ready(&self) -> bool {
-        self.translations.is_some()
-    }
-
-    pub(super) fn private(&self) -> bool {
-        self.filters.scope == SearchScope::Notes || self.draft.scope == SearchScope::Notes
-    }
-
-    pub(super) fn is_open(&self) -> bool {
-        self.section.is_some()
-    }
-
-    fn name_value(&self, cx: &App) -> String {
-        self.name_input.read(cx).content.trim().to_owned()
-    }
-
-    fn set_name(&self, value: &str, w: &Window, cx: &mut App) {
-        self.name_input
-            .update(cx, |entry, cx| entry.set(value, w, cx));
-    }
-
-    pub(super) fn set_draft(&mut self, a: Advanced, _w: &Window, _cx: &mut App) {
-        self.lookup = None;
-        self.error.clear();
-        self.draft = a;
-    }
-
-    fn read(&self) -> Advanced {
-        let mut a = self.draft.clone();
-        a.language.clear();
-        if a.scope != SearchScope::Tags {
-            a.namespace.clear();
-            a.exact = false;
-            a.power = TagPower::Active;
-        }
-        a
-    }
 }
 
-fn selected(yes: bool) -> ButtonKind {
-    if yes {
-        ButtonKind::Selected
-    } else {
-        ButtonKind::Secondary
-    }
+fn stepped(value: Option<u32>, delta: i32, step: u32) -> Option<u32> {
+    let next = i64::from(value.unwrap_or(0)) + i64::from(delta) * i64::from(step);
+    u32::try_from(next).ok().filter(|next| *next > 0)
 }
 
-fn quick_icon(icon: QuickIcon) -> Icon {
-    match icon {
-        QuickIcon::Search => Icon::Search,
-        QuickIcon::Star => Icon::Bookmark,
-        QuickIcon::Book => Icon::Read,
-        QuickIcon::Heart => Icon::Heart,
-    }
+fn day_of(age: &str) -> Option<Day> {
+    age_days(age).map(|days| Day::from_number(today().number() - days))
 }
 
-fn quick_feed(feed: QuickFeed) -> net::Feed {
-    match feed {
-        QuickFeed::Newest => net::Feed::Newest,
-        QuickFeed::Watched => net::Feed::Watched,
-        QuickFeed::Favorites => net::Feed::Favorites,
-    }
+fn age_of(day: Day) -> String {
+    format!("{}d", (today().number() - day.number()).max(1))
 }
 
-fn parse_age(raw: &str) -> Option<(u32, char)> {
-    let trimmed = raw.trim();
-    let unit = trimmed.chars().last().filter(|u| matches!(u, 'd' | 'm'))?;
-    let count = trimmed[..trimmed.len() - 1]
-        .parse::<u32>()
-        .ok()
-        .filter(|&n| n > 0)?;
-    Some((count, unit))
-}
-
-fn step_age(current: &str, delta: i32) -> String {
-    match parse_age(current) {
-        Some((n, unit)) => {
-            let next = (n as i32 + delta).max(0) as u32;
-            if next == 0 {
-                String::new()
-            } else {
-                format!("{next}{unit}")
-            }
-        }
-        None if delta > 0 => format!("{}d", delta as u32),
-        None => String::new(),
-    }
-}
-
-fn set_age_unit(current: &str, unit: char) -> String {
-    match parse_age(current) {
-        Some((n, _)) => format!("{n}{unit}"),
-        None => format!("1{unit}"),
-    }
-}
-
-fn step_opt(current: Option<u32>, delta: i32, min_val: u32) -> Option<u32> {
-    let base = current.unwrap_or(0) as i32;
-    let next = base + delta;
-    if next < min_val as i32 {
-        None
-    } else {
-        Some(next as u32)
-    }
+pub(super) fn day_label(day: Day, s: &Desk) -> String {
+    format!("{} {} {}", day.day, s.tr(day.month_name()), day.year)
 }
 
 impl Desk {
-    pub(super) fn toggle_advanced(&mut self) {
-        self.hint_open = false;
-        self.search_tools = discover::Tools::Closed;
-        self.advanced.section = if self.advanced.section.is_some() {
-            None
-        } else {
-            Some(Section::Terms)
-        };
+    pub(super) fn translation_ready(&self) -> bool {
+        self.advanced.translations.is_some()
     }
 
-    pub(super) fn toggle_quick(&mut self) {
-        self.hint_open = false;
-        self.search_tools = discover::Tools::Closed;
-        self.advanced.section = if self.advanced.section == Some(Section::Named) {
-            None
-        } else {
-            Some(Section::Named)
-        };
-    }
-
-    pub(super) fn select_category(&mut self, bit: Option<u16>) -> bool {
-        let p = &mut self.advanced;
-        let changed = self
-            .catalog
-            .select_category(&mut p.filters, &mut p.draft, bit);
-        if changed {
-            p.error.clear();
-        }
-        changed
-    }
-
-    pub(super) fn switch_search_source(
-        &mut self,
-        site: Option<Site>,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.tab == 1 && self.query.source != site {
-            if self.advanced.private() {
-                self.query.text.clear();
-                self.input.update(cx, |entry, c| entry.set("", w, c));
-                let excluded = self.advanced.filters.excluded;
-                self.reset_advanced(w, cx);
-                self.advanced.filters.excluded = excluded;
-                self.advanced.draft.excluded = excluded;
-            }
-            let p = &mut self.advanced;
-            p.lookup = None;
-            for filters in [&mut p.filters, &mut p.draft] {
-                filters.hash.clear();
-                filters.similar = None;
-                if site == Some(Site::Nh) && filters.language_status == LanguageStatus::Rewrite {
-                    filters.language_status = LanguageStatus::Any;
-                }
-            }
-            if site == Some(Site::Nh) && self.feed == net::Feed::Watched {
-                self.feed = net::Feed::Newest;
-            }
-        }
-        self.query.source = site;
-    }
-
-    pub(super) fn reset_advanced(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        self.suspend_tab();
-        let p = &mut self.advanced;
-        p.section = None;
-        p.filters = Advanced::default();
-        p.set_draft(Advanced::default(), w, cx);
-        p.active = None;
-        p.edit = None;
-        p.pending_delete = None;
-        p.tab = false;
-        p.icon = QuickIcon::Search;
-        p.set_name("", w, cx);
-    }
-
-    fn checked_filters(&self) -> Result<Advanced, String> {
-        if self.advanced.lookup.is_some() {
-            return Err("Wait for the file lookup to finish.".into());
-        }
-        let a = self.advanced.read();
-        if self.advanced.filters.scope == SearchScope::Notes
-            && a.scope != SearchScope::Notes
-            && !self.query.text.is_empty()
-        {
-            return Err("Reset the private search before changing scope.".into());
-        }
-        if a == Advanced::default() && self.query.is_empty() {
-            return Err("Enter a search term or choose at least one filter.".into());
-        }
-        let mut errors = vec![];
-        for site in Site::ALL {
-            if self.query.source.is_some_and(|s| s != site) {
-                continue;
-            }
-            match compile(site, self.feed, &self.query, &a) {
-                Ok(_) => return Ok(a),
-                Err(e) => errors.push(format!("{}: {e}", site.name())),
-            }
-        }
-        Err(if errors.is_empty() {
-            "Choose an online source.".into()
-        } else {
-            errors.join(" · ")
-        })
-    }
-
-    fn apply_filters(&mut self) {
-        self.advanced.section = None;
-        self.advanced.error.clear();
-        self.submit_applied();
-    }
-
-    fn choose_lookup(&mut self, upload: Option<Site>, cx: &mut Context<Self>) {
-        if self.advanced.lookup.is_some() {
-            return;
-        }
-        let selected = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some(match upload {
-                Some(site) => format!("Upload image to {}", site.name()).into(),
-                None => "Choose a file or image for exact lookup".into(),
-            }),
-        });
-        self.advanced.error.clear();
-        self.advanced.lookup = Some(cx.spawn(async move |this, cx| {
-            let value = match selected.await {
-                Ok(Ok(Some(paths))) if !paths.is_empty() => {
-                    let work = cx.background_spawn(async move {
-                        match upload {
-                            Some(site) => upload_for_similarity(site, &paths[0]),
-                            None => file_hash(&paths[0]),
-                        }
-                    });
-                    work.await.map(Some).map_err(|e| e.to_string())
-                }
-                Ok(Ok(_)) => Ok(None),
-                _ => Err("Could not open the file picker.".to_string()),
-            };
-            let _ = this.update(cx, |s, cx| {
-                s.advanced.lookup = None;
-                match value {
-                    Ok(Some(_)) if upload.is_some() && upload != s.query.source => {
-                        s.advanced.error = "Source changed. Image lookup discarded.".into()
-                    }
-                    Ok(Some(hash)) => {
-                        s.advanced.draft.hash = hash;
-                        s.advanced.draft.similar = upload;
-                    }
-                    Ok(None) => {}
-                    Err(err) => s.advanced.error = err,
-                }
-                cx.notify();
-            });
-        }));
+    pub(super) fn wants_translations(&self) -> bool {
+        self.lib.chinese_tags && !self.advanced.attempted
     }
 
     pub(super) fn load_translations(&mut self, update: bool, cx: &mut Context<Self>) {
@@ -348,7 +74,7 @@ impl Desk {
             if update {
                 Translations::update(&path)
             } else {
-                Translations::load(&path)
+                Translations::load(&path).or_else(|_| Translations::update(&path))
             }
         });
         cx.spawn(async move |this, cx| {
@@ -356,20 +82,14 @@ impl Desk {
             let _ = this.update(cx, |s, cx| {
                 s.advanced.loading = false;
                 match result {
-                    Ok(dict) => {
-                        s.advanced.translations = Some(dict);
+                    Ok(names) => {
+                        s.advanced.translations = Some(names);
                         s.advanced.hints.replace(None);
-                        if update {
-                            s.status = "Chinese tag translations updated.".into();
-                        }
                     }
                     Err(_) => {
-                        s.advanced.error = if s.advanced.translations.is_some() {
-                            "Update failed. Previous translations are still available."
-                        } else {
-                            "No translation data available. Choose Update translations to download it."
-                        }
-                        .into();
+                        s.advanced.error = s
+                            .tr("The Chinese tag names could not be loaded. Try again later.")
+                            .to_owned();
                     }
                 }
                 cx.notify();
@@ -378,1333 +98,858 @@ impl Desk {
         .detach();
     }
 
-    pub(super) fn advanced_suggestions(&self) -> Vec<(Tag, u8)> {
-        if !self.lib.chinese_tags || self.advanced.private() {
-            return vec![];
-        }
-        let Some(dict) = &self.advanced.translations else {
+    pub(super) fn translated_hints(&self) -> Vec<(Tag, u8)> {
+        let Some(names) = self
+            .advanced
+            .translations
+            .as_ref()
+            .filter(|_| self.lib.chinese_tags)
+        else {
             return vec![];
         };
         let mut cache = self.advanced.hints.borrow_mut();
-        if let Some((q, order, hits)) = cache.as_ref()
-            && q == &self.query
-            && *order == self.lib.chinese_first
+        if let Some((query, first, hits)) = cache.as_ref()
+            && *query == self.query
+            && *first == self.lib.chinese_first
         {
             return hits.clone();
         }
-        let hits = dict.scores(&self.query, self.lib.chinese_first);
+        let hits = names.scores(&self.query, self.lib.chinese_first);
         *cache = Some((self.query.clone(), self.lib.chinese_first, hits.clone()));
         hits
     }
 
-    pub(super) fn history_label(&self, q: &Query) -> String {
-        if !self.lib.discovery.translate_history || matches!(q.source, Some(Site::Nh | Site::Local))
-        {
-            return q.label();
-        }
-        let Some(dict) = &self.advanced.translations else {
-            return q.label();
-        };
-        let mut display = q.clone();
-        for (tag, _) in &mut display.chips {
-            if let Some(name) = dict.label(tag) {
-                tag.name = format!("{} · {name}", tag.name);
+    pub(super) fn history_label(&self, query: &Query) -> String {
+        let names = self.advanced.translations.as_ref().filter(|_| {
+            self.lib.discovery.translate_history
+                && !matches!(query.source, Some(Site::Nh | Site::Local))
+        });
+        let mut shown = query.clone();
+        shown.source = None;
+        if let Some(names) = names {
+            for (tag, _) in &mut shown.chips {
+                if let Some(name) = names.label(tag) {
+                    tag.name = format!("{} {name}", tag.name);
+                }
             }
         }
-        display.label()
+        shown.label()
     }
 
     pub(super) fn tag_label(&self, tag: &Tag) -> String {
-        if self.lib.chinese_tags
-            && !matches!(self.query.source, Some(Site::Nh | Site::Local))
-            && let Some(name) = self
-                .advanced
-                .translations
-                .as_ref()
-                .and_then(|d| d.label(tag))
-        {
-            return format!("{} · {name}", tag.name);
-        }
-        tag.name.clone()
-    }
-
-    fn suspend_tab(&mut self) {
-        let session = self.search_pool.session();
-        let p = &mut self.advanced;
-        p.tabs.retain(|_, tab| tab.session == session);
-        if let Some(old) = p.active.take()
-            && !p.private()
-            && self.lib.quick_searches.iter().any(|item| {
-                item.tab
-                    && item.name == old
-                    && item.query == self.query
-                    && item.filters == p.filters
-                    && quick_feed(item.feed) == self.feed
-            })
-            && let Some(catalog) = self.catalog.suspend()
-        {
-            p.tabs.insert(
-                old,
-                TabResults {
-                    session,
-                    catalog,
-                    shelf: std::mem::take(&mut self.shelves[1]),
-                },
-            );
-        }
-    }
-
-    fn quick_select(&mut self, name: &str, edit: bool, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(item) = self
-            .lib
-            .quick_searches
-            .iter()
-            .find(|q| q.name == name)
-            .cloned()
-        else {
-            return;
-        };
-        if item.filters.scope == SearchScope::Notes || !item.query.public_terms() {
-            self.status = "Private searches cannot be replayed. Remove this saved search.".into();
-            return;
-        }
-        self.suspend_tab();
-        let p = &mut self.advanced;
-        p.pending_delete = None;
-        p.active = item.tab.then(|| item.name.clone());
-        p.edit = edit.then(|| item.name.clone());
-        p.tab = item.tab;
-        p.icon = item.icon;
-        p.set_name(if edit { &item.name } else { "" }, w, cx);
-        p.filters = item.filters.clone();
-        p.set_draft(item.filters, w, cx);
-        self.feed = quick_feed(item.feed);
-        self.restore_query(item.query, w, cx);
-        if edit {
-            self.advanced.section = Some(Section::Terms);
-        } else {
-            self.advanced.section = None;
-            if let Some(tab) = self.advanced.tabs.remove(name) {
-                for job in self.catalog.resume(tab.catalog) {
-                    self.send_request(job);
-                }
-                self.shelves[1] = tab.shelf;
-                self.shelves[1].dirty = true;
-            } else {
-                self.search();
-            }
-        }
-    }
-
-    fn save_quick_search(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.advanced.private() {
-            self.advanced.error = "Private notes cannot be saved.".into();
-            return;
-        }
-        let filters = match self.checked_filters() {
-            Ok(a) => a,
-            Err(e) => {
-                self.advanced.error = e;
-                return;
-            }
-        };
-        let p = &mut self.advanced;
-        let feed = match self.feed {
-            net::Feed::Newest => QuickFeed::Newest,
-            net::Feed::Watched => QuickFeed::Watched,
-            net::Feed::Favorites => QuickFeed::Favorites,
-            _ => {
-                p.error = "Choose Newest, Watched or Favorites for a saved configuration.".into();
-                return;
-            }
-        };
-        let name = p.name_value(cx);
-        let item = QuickSearch {
-            name: name.clone(),
-            query: self.query.clone(),
-            filters,
-            feed,
-            tab: p.tab,
-            icon: p.icon,
-        };
-        let index = p
-            .edit
+        let site = self.active.as_ref().map(|g| g.site).or(self.place().site());
+        self.advanced
+            .translations
             .as_ref()
-            .and_then(|name| self.lib.quick_searches.iter().position(|q| q.name == *name));
-        if let Err(e) = self.lib.store_quick(index, item) {
-            p.error = e.into();
-            return;
-        }
-        if let Some(old) = p.edit.take() {
-            p.tabs.remove(&old);
-            if p.active.as_ref() == Some(&old) {
-                p.active = None;
-            }
-        }
-        p.set_name("", w, cx);
-        p.error.clear();
-        self.status = format!("Saved {name}.");
-        self.save();
+            .filter(|_| self.lib.chinese_tags && site != Some(Site::Nh))
+            .and_then(|names| names.label(tag))
+            .map_or_else(|| tag.name.clone(), |name| format!("{} {name}", tag.name))
     }
 
-    fn filter_choice(
+    pub(super) fn filters_open(&self) -> bool {
+        self.layer
+            .as_ref()
+            .is_some_and(|open| &**open == FILTERS || open.starts_with(NESTED))
+    }
+
+    fn find_picture(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let exact = self.advanced.exact_file;
+        self.advanced.error.clear();
+        self.advanced.lookup = Some(cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    if exact {
+                        file_hash(&path)
+                    } else {
+                        upload_for_similarity(Site::Ex, &path)
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |s, cx| {
+                s.advanced.lookup = None;
+                match result {
+                    Ok(hash) => {
+                        s.catalog.list_mut(Site::Ex).search.feed = net::Feed::Newest;
+                        s.change_filters(Site::Ex, cx, |a| {
+                            a.hash = hash;
+                            a.similar = (!exact).then_some(Site::Ex);
+                        });
+                    }
+                    Err(error) => s.advanced.error = error.to_string(),
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn choose_picture(&mut self, cx: &mut Context<Self>) {
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(self.tr("Choose a picture").into()),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = chosen.await
+                && let Some(path) = paths.into_iter().next()
+            {
+                let _ = this.update(cx, |s, cx| s.find_picture(path, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn set_scope(
+        &mut self,
+        site: Site,
+        scope: SearchScope,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let notes = SearchScope::Notes;
+        if self.private(site) != (scope == notes) {
+            self.query.text.clear();
+            self.input.update(cx, |input, c| input.set("", w, c));
+        }
+        if scope == notes {
+            self.catalog
+                .list_mut(site)
+                .search
+                .show(site, net::Feed::Favorites);
+        }
+        self.change_filters(site, cx, |a| {
+            a.scope = scope;
+            if scope != SearchScope::Tags {
+                a.power = TagPower::Active;
+                a.namespace.clear();
+                a.exact = false;
+            }
+        });
+    }
+
+    fn nested(
         &self,
         cx: &Context<Self>,
-        id: impl Into<SharedString>,
-        text: impl Caption,
+        name: &'static str,
+        label: impl Caption,
+        items: Vec<MenuItem>,
+    ) -> AnyElement {
+        let id = format!("{NESTED}{name}");
+        let key = id.clone();
+        let button = self.dropdown(
+            cx,
+            id.clone(),
+            label,
+            self.layer_open(&id),
+            move |s, w, c| s.toggle_layer(key.clone(), w, c),
+        );
+        self.under(cx, button, &id, 240., false, items)
+    }
+
+    pub(super) fn under(
+        &self,
+        cx: &Context<Self>,
+        button: AnyElement,
+        id: &str,
+        width: f32,
+        right: bool,
+        items: Vec<MenuItem>,
+    ) -> AnyElement {
+        let open = self.layer_open(id);
+        div()
+            .relative()
+            .flex_shrink_0()
+            .child(button)
+            .when(open, |d| {
+                let panel = self
+                    .popover(Some(width), self.menu(cx, format!("{id}-menu"), items))
+                    .absolute()
+                    .top(px(38.));
+                d.child(
+                    deferred(if right {
+                        panel.right_0()
+                    } else {
+                        panel.left_0()
+                    })
+                    .with_priority(2),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn choice(
+        site: Site,
+        id: String,
+        label: impl Caption,
         on: bool,
         change: impl Fn(&mut Advanced) + 'static,
-    ) -> AnyElement {
-        self.button(cx, id, selected(on), text, move |s, _, _| {
-            s.advanced.error.clear();
-            change(&mut s.advanced.draft);
+    ) -> MenuItem {
+        MenuItem::new(id, label, move |s, _, c| {
+            s.change_filters(site, c, &change);
+            s.layer = Some(FILTERS.into());
         })
+        .on(on)
     }
 
-    fn stepper_group(
-        &self,
-        cx: &Context<Self>,
-        spec: StepperSpec,
-        step: impl Fn(&mut Advanced, i32) + Clone + 'static,
-        clear: impl Fn(&mut Advanced) + 'static,
-    ) -> Div {
-        let StepperSpec {
-            prefix,
-            label,
-            display,
-            small,
-            big,
-            has_value,
-        } = spec;
-        let t = self.theme();
-        let s1 = step.clone();
-        let s2 = step.clone();
-        let s3 = step.clone();
-        let s4 = step;
-        let mut bar = row()
-            .gap(px(4.))
-            .child(section_kicker(label, t).w(px(76.)).flex_shrink_0())
-            .child(self.button(
-                cx,
-                format!("{prefix}-dec-big"),
-                ButtonKind::Quiet,
-                format!("−{big}"),
-                move |s, _, _| {
-                    s.advanced.error.clear();
-                    s1(&mut s.advanced.draft, -big);
-                },
-            ))
-            .child(self.button(
-                cx,
-                format!("{prefix}-dec"),
-                ButtonKind::Quiet,
-                format!("−{small}"),
-                move |s, _, _| {
-                    s.advanced.error.clear();
-                    s2(&mut s.advanced.draft, -small);
-                },
-            ))
-            .child(
-                div()
-                    .min_w(px(64.))
-                    .h(px(30.))
-                    .px(px(8.))
-                    .rounded(px(6.))
-                    .bg(rgb(t.surface_2))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(folio_num(display, 12.)),
-            )
-            .child(self.button(
-                cx,
-                format!("{prefix}-inc"),
-                ButtonKind::Quiet,
-                format!("+{small}"),
-                move |s, _, _| {
-                    s.advanced.error.clear();
-                    s3(&mut s.advanced.draft, small);
-                },
-            ))
-            .child(self.button(
-                cx,
-                format!("{prefix}-inc-big"),
-                ButtonKind::Quiet,
-                format!("+{big}"),
-                move |s, _, _| {
-                    s.advanced.error.clear();
-                    s4(&mut s.advanced.draft, big);
-                },
-            ));
-        if has_value {
-            bar = bar.child(self.button(
-                cx,
-                format!("{prefix}-clear"),
-                ButtonKind::Quiet,
-                "Clear",
-                move |s, _, _| {
-                    s.advanced.error.clear();
-                    clear(&mut s.advanced.draft);
-                },
-            ));
-        }
-        bar
-    }
-
-    fn age_stepper(
-        &self,
-        cx: &Context<Self>,
-        prefix: &str,
-        label: &'static str,
-        current: &str,
-        is_newer: bool,
-    ) -> Div {
-        let t = self.theme();
-        let parsed = parse_age(current);
-        let display = parsed
-            .map(|(n, u)| format!("{n}{u}"))
-            .unwrap_or_else(|| "Any".into());
-        let current_unit = parsed.map(|(_, u)| u).unwrap_or('d');
-        let update = move |a: &mut Advanced, delta: i32| {
-            let slot = if is_newer { &mut a.newer } else { &mut a.older };
-            *slot = step_age(slot, delta);
+    fn date_choice(&self, site: Site, newer: bool, cx: &Context<Self>) -> AnyElement {
+        let a = &self.search_of(site).filters;
+        let (name, age) = if newer {
+            ("from", &a.newer)
+        } else {
+            ("until", &a.older)
         };
-        let mut bar = row()
-            .flex_wrap()
-            .gap(px(4.))
-            .child(section_kicker(label, t).w(px(82.)).flex_shrink_0())
-            .child(self.button(
-                cx,
-                format!("{prefix}-dec-10"),
-                ButtonKind::Quiet,
-                "−10",
-                move |s, _, _| {
-                    s.advanced.error.clear();
-                    update(&mut s.advanced.draft, -10);
-                },
-            ))
-            .child(self.button(
-                cx,
-                format!("{prefix}-dec-1"),
-                ButtonKind::Quiet,
-                "−1",
-                move |s, _, _| {
-                    s.advanced.error.clear();
-                    update(&mut s.advanced.draft, -1);
-                },
-            ))
-            .child(
-                div()
-                    .min_w(px(56.))
-                    .h(px(30.))
-                    .px(px(8.))
-                    .rounded(px(6.))
-                    .bg(rgb(t.surface_2))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(folio_num(display, 12.)),
-            )
-            .child(self.button(
-                cx,
-                format!("{prefix}-inc-1"),
-                ButtonKind::Quiet,
-                "+1",
-                move |s, _, _| {
-                    s.advanced.error.clear();
-                    update(&mut s.advanced.draft, 1);
-                },
-            ))
-            .child(self.button(
-                cx,
-                format!("{prefix}-inc-10"),
-                ButtonKind::Quiet,
-                "+10",
-                move |s, _, _| {
-                    s.advanced.error.clear();
-                    update(&mut s.advanced.draft, 10);
-                },
-            ));
-        for (unit, caption) in [('d', "Days"), ('m', "Months")] {
-            bar = bar.child(self.button(
-                cx,
-                format!("{prefix}-unit-{unit}"),
-                selected(parsed.is_some() && current_unit == unit),
-                caption,
-                move |s, _, _| {
-                    s.advanced.error.clear();
-                    let slot = if is_newer {
-                        &mut s.advanced.draft.newer
-                    } else {
-                        &mut s.advanced.draft.older
-                    };
-                    *slot = set_age_unit(slot, unit);
-                },
-            ));
-        }
-        if parsed.is_some() {
-            bar = bar.child(self.button(
-                cx,
-                format!("{prefix}-clear"),
-                ButtonKind::Quiet,
-                "Clear",
-                move |s, _, _| {
-                    s.advanced.error.clear();
-                    if is_newer {
-                        s.advanced.draft.newer.clear();
-                    } else {
-                        s.advanced.draft.older.clear();
-                    }
-                },
-            ));
-        }
-        bar
+        let id = format!("{NESTED}{name}");
+        let day = day_of(age);
+        let label = day.map_or_else(
+            || self.tr(if newer { "Any time" } else { "Today" }).to_owned(),
+            |day| day_label(day, self),
+        );
+        let open = self.layer_open(&id);
+        let key = id.clone();
+        let button = self.dropdown(cx, id.clone(), label, open, move |s, w, c| {
+            s.set_month(day);
+            s.toggle_layer(key.clone(), w, c)
+        });
+        div()
+            .relative()
+            .flex_shrink_0()
+            .child(button)
+            .when(open, |d| {
+                d.child(
+                    deferred(
+                        self.calendar(cx, &id, day, move |s, day, _, c| {
+                            s.change_filters(site, c, |a| {
+                                let age = age_of(day);
+                                if newer {
+                                    a.newer = age;
+                                } else {
+                                    a.older = age;
+                                }
+                                let days = |age: &str| age_days(age).unwrap_or(0);
+                                if !a.newer.is_empty() && days(&a.newer) <= days(&a.older) {
+                                    if newer {
+                                        a.older.clear();
+                                    } else {
+                                        a.newer.clear();
+                                    }
+                                }
+                            });
+                            s.layer = Some(FILTERS.into());
+                        })
+                        .absolute()
+                        .top(px(38.))
+                        .left_0(),
+                    )
+                    .with_priority(2),
+                )
+            })
+            .into_any_element()
     }
 
-    fn term_filters(&self, cx: &Context<Self>) -> Div {
-        let t = self.theme();
-        let a = &self.advanced.draft;
-        let nh_only = self.query.source == Some(Site::Nh);
-        let mut scopes = row().flex_wrap().gap(px(6.));
-        for (scope, label) in [
-            (SearchScope::Anywhere, "Anywhere"),
-            (SearchScope::Title, "Title"),
-            (SearchScope::Tags, "Tags"),
-            (SearchScope::Description, "Description"),
-            (SearchScope::Uploader, "Uploader"),
-            (SearchScope::Notes, "Favorite note"),
-        ] {
-            scopes = scopes.child(self.button(
+    fn search_in(&self, site: Site, cx: &Context<Self>) -> Div {
+        use SearchScope::*;
+        let a = &self.search_of(site).filters;
+        let scope = a.scope;
+        let pick = |id: &'static str, label: &'static str, on: bool, to: SearchScope| {
+            self.check(cx, id, label, on, move |s, w, c| {
+                s.set_scope(site, to, w, c)
+            })
+        };
+        let titles = matches!(scope, Anywhere | Title);
+        let tags = matches!(scope, Anywhere | Tags);
+        let mut rows = vec![];
+        if site == Site::Nh {
+            rows.push(pick(
+                "in-tags",
+                "Tags only",
+                scope == Tags,
+                if scope == Tags { Anywhere } else { Tags },
+            ));
+        } else {
+            rows.push(pick(
+                "in-titles",
+                "Titles",
+                titles,
+                match scope {
+                    Anywhere => Tags,
+                    Tags | Title => Anywhere,
+                    _ => Title,
+                },
+            ));
+            rows.push(pick(
+                "in-tags",
+                "Tags",
+                tags,
+                match scope {
+                    Anywhere => Title,
+                    Tags | Title => Anywhere,
+                    _ => Tags,
+                },
+            ));
+            rows.push(pick(
+                "in-descriptions",
+                "Descriptions",
+                scope == Description,
+                if scope == Description {
+                    Anywhere
+                } else {
+                    Description
+                },
+            ));
+            let down = a.power == TagPower::Downvoted;
+            rows.push(self.check(
                 cx,
-                format!("scope-{scope:?}"),
-                selected(a.scope == scope),
-                label,
+                "in-voted-down",
+                "Tags voted down",
+                down,
                 move |s, w, c| {
-                    if (s.advanced.draft.scope == SearchScope::Notes)
-                        != (scope == SearchScope::Notes)
-                    {
-                        s.query.text.clear();
-                        s.input.update(c, |input, c| input.set("", w, c));
-                        s.query_changed();
-                        s.advanced.filters.scope = SearchScope::Anywhere;
-                    }
-                    s.advanced.error.clear();
-                    let d = &mut s.advanced.draft;
-                    d.scope = scope;
-                    if scope != SearchScope::Tags {
-                        d.exact = false;
-                        d.power = TagPower::Active;
-                        d.namespace.clear();
+                    s.set_scope(site, if down { Anywhere } else { Tags }, w, c);
+                    if !down {
+                        s.change_filters(site, c, |a| a.power = TagPower::Downvoted);
                     }
                 },
             ));
-        }
-        scopes = scopes.child(self.filter_choice(
-            cx,
-            "scope-exclude",
-            "Exclude phrase",
-            a.exclude,
-            |d| d.exclude = !d.exclude,
-        ));
-        let mut panel = column()
-            .gap(px(10.))
-            .child(section_kicker("QUERY SCOPE", t))
-            .child(scopes);
-        if a.scope == SearchScope::Tags {
-            let mut ns_row = row().flex_wrap().gap(px(4.)).child(self.filter_choice(
-                cx,
-                "adv-ns-any",
-                "Any namespace",
-                a.namespace.is_empty(),
-                |d| d.namespace.clear(),
+            rows.push(pick(
+                "in-notes",
+                "My favorite notes",
+                scope == Notes,
+                if scope == Notes { Anywhere } else { Notes },
             ));
-            for &(slug, label) in namespaces_for(self.query.source) {
-                let on = a.namespace == slug;
-                let (fg, bg, border) = t.tag_colors(slug);
-                ns_row = ns_row.child(
-                    self.trigger(format!("adv-ns-{slug}"), label, cx, move |s, _, _| {
-                        s.advanced.error.clear();
-                        s.advanced.draft.namespace = if s.advanced.draft.namespace == slug {
-                            String::new()
-                        } else {
-                            slug.to_owned()
-                        };
-                    })
-                    .flex()
-                    .items_center()
-                    .gap(px(5.))
-                    .h(px(28.))
-                    .px(px(8.))
-                    .rounded(px(6.))
-                    .bg(rgb(if on { bg } else { t.surface_2 }))
-                    .border_1()
-                    .border_color(rgb(if on { border } else { t.rule }))
-                    .text_color(rgb(if on { fg } else { t.ink }))
-                    .text_size(px(12.))
-                    .when(on, |d| {
-                        d.aria_selected(true).font_weight(FontWeight::SEMIBOLD)
-                    })
-                    .hover(move |d| d.bg(rgb(bg)).text_color(rgb(fg)))
-                    .child(div().size(px(6.)).rounded_full().bg(rgb(fg)))
-                    .child(label),
-                );
-            }
-            let mut tag_opts = row().flex_wrap().gap(px(6.)).child(self.filter_choice(
-                cx,
-                "scope-exact",
-                "Exact match",
-                a.exact,
-                |d| d.exact = !d.exact,
-            ));
-            for (power, label) in [
-                (TagPower::Active, "Active"),
-                (TagPower::Weak, "Weak"),
-                (TagPower::Downvoted, "Downvoted"),
-            ] {
-                tag_opts = tag_opts.child(self.filter_choice(
+            if scope == Tags {
+                rows.push(self.check(
                     cx,
-                    format!("power-{power:?}"),
-                    label,
-                    a.power == power,
-                    move |d| d.power = power,
+                    "whole-tags",
+                    "Whole tags only",
+                    a.exact,
+                    move |s, _, c| s.change_filters(site, c, |a| a.exact = !a.exact),
                 ));
             }
-            panel = panel
-                .child(section_kicker("NAMESPACE & TAG POWER", t))
-                .child(ns_row)
-                .child(tag_opts);
         }
-        let langs = a.effective_languages();
-        let lang_summary = if langs.is_empty() {
-            "Any language".to_owned()
-        } else {
-            langs
-                .iter()
-                .map(|l| language_label(l))
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
-        let mut lang_bar = row()
-            .flex_wrap()
-            .gap(px(6.))
-            .child(meta(lang_summary, t).text_color(rgb(t.ink)))
-            .child(self.button(
-                cx,
-                "adv-open-languages",
-                ButtonKind::Secondary,
-                "Choose languages…",
-                |s, _, _| {
-                    s.advanced.section = None;
-                    s.open_languages_tool();
-                },
-            ));
-        for status in LanguageStatus::ALL {
-            if nh_only && status == LanguageStatus::Rewrite {
-                continue;
-            }
-            lang_bar = lang_bar.child(self.filter_choice(
-                cx,
-                format!("adv-lang-status-{status:?}"),
-                status.label(),
-                a.language_status == status,
-                move |d| d.language_status = status,
-            ));
-        }
-        if a.has_language_filter() {
-            lang_bar =
-                lang_bar.child(
-                    self.filter_choice(cx, "adv-lang-clear", "Clear", false, |d| {
-                        d.clear_languages()
-                    }),
-                );
-        }
-        panel = panel
-            .child(section_kicker("LANGUAGE & STATUS", t))
-            .child(lang_bar);
-        let mut inherit = row()
-            .flex_wrap()
-            .gap(px(6.))
-            .child(section_kicker("FOLLOW TAG", t));
-        for (mode, label) in [
-            (Inherit::None, "Tag only"),
-            (Inherit::Filters, "Keep filters"),
-            (Inherit::All, "Keep query and filters"),
-        ] {
-            inherit = inherit.child(self.button(
-                cx,
-                format!("inherit-{mode:?}"),
-                selected(self.lib.discovery.inherit == mode),
-                label,
-                move |s, _, _| {
-                    s.lib.discovery.inherit = mode;
-                    s.save();
-                },
-            ));
-        }
-        panel.child(inherit)
+        rows.push(self.check(
+            cx,
+            "leave-out",
+            "Leave out these words",
+            a.exclude,
+            move |s, _, c| s.change_filters(site, c, |a| a.exclude = !a.exclude),
+        ));
+        self.filter_column("Search in").children(rows)
     }
 
-    fn gallery_filters(&self, cx: &Context<Self>) -> Div {
+    fn filter_column(&self, label: &'static str) -> Div {
+        column().child(heading(label, 18.).mb(px(10.)))
+    }
+
+    fn only_show(&self, site: Site, cx: &Context<Self>) -> Div {
+        let a = &self.search_of(site).filters;
+        let flag = |id: &'static str, label: &'static str, on: bool, change: fn(&mut Advanced)| {
+            self.check(cx, id, label, on, move |s, _, c| {
+                s.change_filters(site, c, change)
+            })
+        };
+        self.filter_column("Only show")
+            .child(flag(
+                "with-torrent",
+                "Books with a torrent",
+                a.torrent,
+                |a| a.torrent = !a.torrent,
+            ))
+            .child(flag("deleted-too", "Deleted books too", a.expunged, |a| {
+                a.expunged = !a.expunged
+            }))
+            .child(flag(
+                "rated-two",
+                "Rated 2 and up",
+                a.rating == Some(2),
+                |a| a.rating = if a.rating == Some(2) { None } else { Some(2) },
+            ))
+            .child(div().h(px(12.)))
+            .child(flag(
+                "my-languages",
+                "My language filter",
+                !a.ignore_language,
+                |a| a.ignore_language = !a.ignore_language,
+            ))
+            .child(flag(
+                "my-uploaders",
+                "My uploader filter",
+                !a.ignore_uploader,
+                |a| a.ignore_uploader = !a.ignore_uploader,
+            ))
+            .child(flag("my-tags", "My tag filter", !a.ignore_tags, |a| {
+                a.ignore_tags = !a.ignore_tags
+            }))
+    }
+
+    fn uploader_choice(&self, site: Site, cx: &Context<Self>) -> AnyElement {
+        let chosen = self
+            .query
+            .chips
+            .iter()
+            .find(|(tag, out)| tag.kind == "uploader" && !out)
+            .map(|(tag, _)| tag.name.clone());
+        let pick = |name: Option<String>, on: bool| {
+            let label = name.clone().unwrap_or_else(|| self.tr("Anyone").to_owned());
+            MenuItem::new(
+                format!("uploader-{}", name.as_deref().unwrap_or_default()),
+                label,
+                move |s, _, c| {
+                    s.query
+                        .chips
+                        .retain(|(tag, out)| tag.kind != "uploader" || *out);
+                    if let Some(name) = &name {
+                        s.query.add(Tag::new("uploader", name), false);
+                    }
+                    s.search_soon(site, c);
+                    s.layer = Some(FILTERS.into());
+                },
+            )
+            .on(on)
+        };
+        let mut items = vec![pick(None, chosen.is_none())];
+        items.extend(
+            self.advanced
+                .uploaders
+                .iter()
+                .map(|name| pick(Some(name.clone()), chosen.as_ref() == Some(name))),
+        );
+        let id = format!("{NESTED}uploader");
+        let open = self.layer_open(&id);
+        let label = chosen.unwrap_or_else(|| self.tr("Anyone").to_owned());
+        let key = id.clone();
+        let button = self.dropdown(cx, id.clone(), label, open, move |s, w, c| {
+            s.collect_uploaders(site);
+            s.toggle_layer(key.clone(), w, c);
+        });
+        self.under(cx, button, &id, 260., false, items)
+    }
+
+    fn collect_uploaders(&mut self, site: Site) {
+        let mut seen = HashSet::new();
+        self.advanced.uploaders = self
+            .catalog
+            .items(site)
+            .iter()
+            .chain(self.lib.entries.iter().filter(|g| g.site == site))
+            .flat_map(|g| &g.tags)
+            .filter(|tag| tag.kind == "uploader" && seen.insert(tag.name.as_str()))
+            .take(UPLOADERS)
+            .map(|tag| tag.name.clone())
+            .collect();
+    }
+
+    fn number_range(
+        &self,
+        cx: &Context<Self>,
+        site: Site,
+        id: &'static str,
+        range: (Option<u32>, Option<u32>),
+        step: u32,
+        set: fn(&mut Advanced, Option<u32>, Option<u32>),
+    ) -> Div {
         let t = self.theme();
-        let a = &self.advanced.draft;
-        let mut categories = row().flex_wrap().gap(px(4.)).child(self.filter_choice(
-            cx,
-            "adv-cat-all",
-            "All",
-            a.excluded == 0,
-            |d| d.excluded = 0,
-        ));
-        for &(label, bit) in &CATEGORIES {
-            let on = a.category_selected(bit);
-            let dot = t.category_color(bit);
-            categories = categories.child(
-                self.trigger(format!("adv-cat-{bit}"), label, cx, move |s, _, _| {
-                    s.advanced.error.clear();
-                    s.advanced.draft.toggle_category(bit);
-                })
+        let shown = |value: Option<u32>| {
+            value.map_or_else(
+                || self.tr("Any").to_owned(),
+                |value| frame::grouped(value as usize),
+            )
+        };
+        div()
+            .flex()
+            .items_center()
+            .child(self.stepper(
+                cx,
+                format!("{id}-least"),
+                shown(range.0),
+                move |s, delta, _, c| {
+                    let least = stepped(range.0, delta, step);
+                    let most = range.1.map(|most| most.max(least.unwrap_or(0)));
+                    s.change_filters(site, c, |a| set(a, least, most));
+                },
+            ))
+            .child(
+                div()
+                    .mx(px(10.))
+                    .text_color(rgb(t.second))
+                    .child(self.tr("to")),
+            )
+            .child(self.stepper(
+                cx,
+                format!("{id}-most"),
+                shown(range.1),
+                move |s, delta, _, c| {
+                    let from = range.1.or(range.0);
+                    let most =
+                        stepped(from, delta, step).filter(|_| range.1.is_some() || delta > 0);
+                    let least = range.0.map(|least| least.min(most.unwrap_or(least)));
+                    s.change_filters(site, c, |a| set(a, least, most));
+                },
+            ))
+    }
+
+    fn exact_column(&self, site: Site, cx: &Context<Self>) -> Div {
+        let t = self.theme();
+        let search = self.search_of(site);
+        let a = &search.filters;
+        let line = |label: &'static str, control: AnyElement| {
+            div()
                 .flex()
                 .items_center()
-                .gap(px(6.))
-                .h(px(30.))
-                .px(px(9.))
-                .rounded(px(6.))
-                .bg(rgb(if on { t.selection } else { t.surface_2 }))
-                .border_1()
-                .border_color(rgb(if on { t.focus } else { t.rule }))
-                .text_color(rgb(t.ink))
-                .text_size(px(12.))
-                .when(on, |d| {
-                    d.aria_selected(true).font_weight(FontWeight::SEMIBOLD)
-                })
-                .hover(move |d| d.bg(rgb(t.selection)))
-                .child(div().size(px(8.)).rounded_full().bg(rgb(dot)))
-                .child(label),
-            );
-        }
-        let mut rating = row().flex_wrap().gap(px(6.)).child(self.filter_choice(
+                .min_h(px(46.))
+                .child(
+                    div()
+                        .w(px(112.))
+                        .flex_shrink_0()
+                        .text_color(rgb(t.second))
+                        .child(self.tr(label)),
+                )
+                .child(control)
+        };
+        let pages = self.number_range(
             cx,
-            "stars-any",
-            "Any",
-            a.rating.is_none(),
-            |d| d.rating = None,
-        ));
-        for i in 2..=5 {
-            let caption = if i == 5 {
-                "5★".to_owned()
-            } else {
-                format!("{i}★+")
-            };
-            rating = rating.child(self.filter_choice(
+            site,
+            "exact-pages",
+            (a.min_pages, a.max_pages),
+            5,
+            |a, least, most| {
+                a.min_pages = least;
+                a.max_pages = most;
+                if let Some(least) = least
+                    && !valid_eh_page_range(a.min_pages, a.max_pages)
+                {
+                    a.max_pages = Some(least + 20);
+                }
+            },
+        );
+        let dates = div()
+            .flex()
+            .items_center()
+            .child(self.date_choice(site, true, cx))
+            .child(
+                div()
+                    .mx(px(10.))
+                    .text_color(rgb(t.second))
+                    .child(self.tr("to")),
+            )
+            .child(self.date_choice(site, false, cx));
+        let mut list = self
+            .filter_column("Exact")
+            .child(line("Pages", pages.into_any_element()));
+        list = list.child(line("Added", dates.into_any_element()));
+        if site == Site::Nh {
+            let range = self.number_range(
                 cx,
-                format!("stars-{i}"),
-                caption,
-                a.rating == Some(i),
-                move |d| d.rating = Some(i),
-            ));
-        }
-        let mut page_presets = row().flex_wrap().gap(px(4.));
-        for &(label, lo, hi) in PAGE_PRESETS {
-            let on = a.min_pages == lo && a.max_pages == hi;
-            page_presets = page_presets.child(self.filter_choice(
-                cx,
-                format!("adv-pages-{lo:?}-{hi:?}"),
-                label,
-                on,
-                move |d| {
-                    d.min_pages = lo;
-                    d.max_pages = hi;
+                site,
+                "exact-favorites",
+                (a.min_favorites, a.max_favorites),
+                100,
+                |a, least, most| {
+                    a.min_favorites = least;
+                    a.max_favorites = most;
                 },
-            ));
-        }
-        let page_min = self.stepper_group(
-            cx,
-            StepperSpec {
-                prefix: "adv-pmin",
-                label: "MIN PAGES",
-                display: a
-                    .min_pages
-                    .map(|n| n.to_string())
-                    .unwrap_or_else(|| "Any".into()),
-                small: 10,
-                big: 50,
-                has_value: a.min_pages.is_some(),
-            },
-            |d, delta| {
-                d.min_pages = step_opt(d.min_pages, delta, 1);
-                if let (Some(lo), Some(hi)) = (d.min_pages, d.max_pages)
-                    && lo > hi
-                {
-                    d.max_pages = Some(lo);
-                }
-            },
-            |d| d.min_pages = None,
-        );
-        let page_max = self.stepper_group(
-            cx,
-            StepperSpec {
-                prefix: "adv-pmax",
-                label: "MAX PAGES",
-                display: a
-                    .max_pages
-                    .map(|n| n.to_string())
-                    .unwrap_or_else(|| "Any".into()),
-                small: 10,
-                big: 50,
-                has_value: a.max_pages.is_some(),
-            },
-            |d, delta| {
-                d.max_pages = step_opt(d.max_pages, delta, 1);
-                if let (Some(lo), Some(hi)) = (d.min_pages, d.max_pages)
-                    && hi < lo
-                {
-                    d.min_pages = Some(hi);
-                }
-            },
-            |d| d.max_pages = None,
-        );
-        let flags = row()
-            .flex_wrap()
-            .gap(px(6.))
-            .child(
-                self.filter_choice(cx, "filter-torrent", "Torrents only", a.torrent, |d| {
-                    d.torrent = !d.torrent
-                }),
-            )
-            .child(
-                self.filter_choice(cx, "filter-expunged", "Show expunged", a.expunged, |d| {
-                    d.expunged = !d.expunged
-                }),
-            )
-            .child(self.filter_choice(
-                cx,
-                "ignore-language",
-                "Ignore site language filter",
-                a.ignore_language,
-                |d| d.ignore_language = !d.ignore_language,
-            ))
-            .child(self.filter_choice(
-                cx,
-                "ignore-uploader",
-                "Ignore uploader filter",
-                a.ignore_uploader,
-                |d| d.ignore_uploader = !d.ignore_uploader,
-            ))
-            .child(self.filter_choice(
-                cx,
-                "ignore-tags",
-                "Ignore tag filter",
-                a.ignore_tags,
-                |d| d.ignore_tags = !d.ignore_tags,
-            ));
-        let mut lookup = row().flex_wrap().gap(px(6.));
-        if self.advanced.lookup.is_some() {
-            lookup = lookup.child(meta("Looking up file…", t));
-        } else {
-            lookup = lookup.child(self.button(
-                cx,
-                "lookup",
-                ButtonKind::Secondary,
-                "Exact file or image",
-                |s, _, cx| s.choose_lookup(None, cx),
-            ));
-            if let Some(site @ (Site::Eh | Site::Ex)) = self.query.source
-                && self.feed == net::Feed::Newest
-            {
-                lookup = lookup.child(self.button(
-                    cx,
-                    "lookup-similar",
-                    ButtonKind::Secondary,
-                    format!("Upload image to {} for similar results", site.name()),
-                    move |s, _, cx| s.choose_lookup(Some(site), cx),
-                ));
-            }
-        }
-        if !a.hash.is_empty() {
-            lookup = lookup
-                .child(meta(
-                    format!(
-                        "{} · {}…",
-                        if a.similar.is_some() {
-                            "Similar"
-                        } else {
-                            "SHA-1"
-                        },
-                        a.hash.chars().take(10).collect::<String>()
-                    ),
-                    t,
-                ))
-                .child(self.button(
-                    cx,
-                    "remove-lookup",
-                    ButtonKind::Quiet,
-                    "Remove file",
-                    |s, _, _| {
-                        s.advanced.draft.hash.clear();
-                        s.advanced.draft.similar = None;
-                    },
-                ));
-        }
-        let mut panel = column()
-            .gap(px(10.))
-            .child(section_kicker("CATEGORIES", t))
-            .child(categories)
-            .child(section_kicker("MINIMUM RATING", t))
-            .child(rating)
-            .child(section_kicker("PAGE RANGE", t))
-            .child(page_presets)
-            .child(
-                row()
-                    .flex_wrap()
-                    .gap(px(12.))
-                    .child(page_min)
-                    .child(page_max),
             );
-        if !valid_eh_page_range(a.min_pages, a.max_pages) {
-            panel = panel.child(
-                row()
-                    .flex_wrap()
-                    .gap(px(8.))
-                    .p(px(8.))
-                    .rounded(px(6.))
-                    .bg(rgb(t.attention_subtle))
-                    .child(
-                        meta(
-                            "E-Hentai requires a wider page span (at least 20 pages or ≤80% ratio).",
-                            t,
-                        )
-                        .text_color(rgb(t.attention)),
-                    )
-                    .child(self.button(
-                        cx,
-                        "adv-widen-pages",
-                        ButtonKind::Secondary,
-                        "Widen range",
-                        |s, _, _| {
-                            if let Some(lo) = s.advanced.draft.min_pages {
-                                let hi = s.advanced.draft.max_pages.unwrap_or(lo);
-                                s.advanced.draft.max_pages = Some((lo + 20).max(hi));
+            list = list.child(line("Favorited", range.into_any_element()));
+        } else {
+            list = list.child(line("Uploader", self.uploader_choice(site, cx)));
+            let strengths = [
+                (TagPower::Active, "Any"),
+                (TagPower::Weak, "Weak"),
+                (TagPower::Downvoted, "Voted down"),
+            ];
+            let strength = strengths
+                .iter()
+                .find(|(power, _)| *power == a.power)
+                .map_or("Any", |(_, label)| *label);
+            let items = strengths
+                .map(|(power, label)| {
+                    Self::choice(
+                        site,
+                        format!("strength-{power:?}"),
+                        label,
+                        a.power == power,
+                        move |a| {
+                            a.power = power;
+                            if power != TagPower::Active {
+                                a.scope = SearchScope::Tags;
+                                a.exclude &= power != TagPower::Weak;
                             }
                         },
+                    )
+                })
+                .into();
+            list = list.child(line(
+                "Tag strength",
+                self.nested(cx, "strength", strength, items),
+            ));
+        }
+        if a.scope == SearchScope::Tags {
+            let kinds = namespaces_for(Some(site));
+            let label = kinds
+                .iter()
+                .find(|(kind, _)| *kind == a.namespace)
+                .map_or("Any", |(_, label)| *label);
+            let mut items = vec![Self::choice(
+                site,
+                "tag-kind-any".into(),
+                "Any",
+                a.namespace.is_empty(),
+                |a| a.namespace.clear(),
+            )];
+            items.extend(kinds.iter().map(|&(kind, label)| {
+                Self::choice(
+                    site,
+                    format!("tag-kind-{kind}"),
+                    label,
+                    a.namespace == kind,
+                    move |a| a.namespace = kind.to_owned(),
+                )
+            }));
+            list = list.child(line("Kind of tag", self.nested(cx, "kind", label, items)));
+        }
+        let statuses = LanguageStatus::ALL
+            .into_iter()
+            .filter(|status| site == Site::Ex || *status != LanguageStatus::Rewrite)
+            .map(|status| {
+                Self::choice(
+                    site,
+                    format!("status-{status:?}"),
+                    status.label(),
+                    a.language_status == status,
+                    move |a| a.language_status = status,
+                )
+            })
+            .collect();
+        list = list.child(line(
+            "Translation",
+            self.nested(cx, "status", a.language_status.label(), statuses),
+        ));
+        if site == Site::Ex {
+            list = list.child(line("Tag names", self.tag_names(cx)));
+        }
+        list.child(line("A clicked tag", self.click_choice(cx)))
+    }
+
+    fn tag_names(&self, cx: &Context<Self>) -> AnyElement {
+        let label = if self.advanced.loading {
+            "Loading…"
+        } else if self.lib.chinese_tags {
+            "English and Chinese"
+        } else {
+            "English"
+        };
+        let pick = |id: &'static str, label: &'static str, chinese: bool| {
+            MenuItem::new(id, label, move |s, _, c| {
+                s.lib.chinese_tags = chinese;
+                if s.wants_translations() {
+                    s.load_translations(false, c);
+                }
+                s.save();
+                s.layer = Some(FILTERS.into());
+            })
+            .on(self.lib.chinese_tags == chinese)
+        };
+        let items = vec![
+            pick("names-english", "English", false),
+            pick("names-chinese", "English and Chinese", true),
+            MenuItem::rule(),
+            MenuItem::new("names-first", "Chinese matches first", |s, _, _| {
+                s.lib.chinese_first = !s.lib.chinese_first;
+                s.save();
+                s.layer = Some(FILTERS.into());
+            })
+            .on(self.lib.chinese_first),
+            MenuItem::new(
+                "names-update",
+                "Load the newest Chinese names",
+                |s, _, c| {
+                    s.load_translations(true, c);
+                    s.layer = Some(FILTERS.into());
+                },
+            ),
+        ];
+        self.nested(cx, "names", label, items)
+    }
+
+    fn click_choice(&self, cx: &Context<Self>) -> AnyElement {
+        let choices = [
+            (Inherit::None, "Starts a new search"),
+            (Inherit::Filters, "Keeps the filters"),
+            (Inherit::All, "Keeps the whole search"),
+        ];
+        let now = self.lib.discovery.inherit;
+        let label = choices
+            .iter()
+            .find(|(inherit, _)| *inherit == now)
+            .map_or("Starts a new search", |(_, label)| *label);
+        let items = choices
+            .map(|(inherit, label)| {
+                MenuItem::new(format!("click-{inherit:?}"), label, move |s, _, _| {
+                    s.lib.discovery.inherit = inherit;
+                    s.save();
+                    s.layer = Some(FILTERS.into());
+                })
+                .on(now == inherit)
+            })
+            .into();
+        self.nested(cx, "click", label, items)
+    }
+
+    fn picture_column(&self, site: Site, cx: &Context<Self>) -> Div {
+        let t = self.theme();
+        let a = &self.search_of(site).filters;
+        let busy = self.advanced.lookup.is_some();
+        let text = if busy {
+            "Looking for this picture…"
+        } else if a.hash.is_empty() {
+            "Drop a page or cover here"
+        } else {
+            "Books with your picture are shown"
+        };
+        let labels = ["Similar", "Exact file"].map(|label| SharedString::from(self.tr(label)));
+        self.filter_column("Find by picture")
+            .child(
+                div()
+                    .id("picture-drop")
+                    .h(px(132.))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .border(px(1.5))
+                    .border_dashed()
+                    .border_color(rgb(t.edge))
+                    .text_color(rgb(t.second))
+                    .drag_over::<ExternalPaths>(move |d, _, _, _| d.border_color(rgb(t.accent)))
+                    .on_drop(cx.listener(|s, paths: &ExternalPaths, _, c| {
+                        c.stop_propagation();
+                        if let Some(path) = paths.paths().first() {
+                            s.find_picture(path.clone(), c);
+                        }
+                    }))
+                    .child(self.tr(text))
+                    .child(if busy {
+                        self.button(cx, "stop-picture", Selected, "Cancel", |s, _, _| {
+                            s.advanced.lookup = None
+                        })
+                    } else if a.hash.is_empty() {
+                        self.button(
+                            cx,
+                            "choose-picture",
+                            Selected,
+                            "Choose a picture",
+                            |s, _, c| s.choose_picture(c),
+                        )
+                    } else {
+                        self.button(cx, "forget-picture", Selected, "Remove", move |s, _, c| {
+                            s.change_filters(site, c, |a| {
+                                a.hash.clear();
+                                a.similar = None;
+                            })
+                        })
+                    }),
+            )
+            .child(div().mt(px(12.)).flex().child(self.segmented(
+                cx,
+                "picture-kind",
+                &labels,
+                usize::from(self.advanced.exact_file),
+                |s, index, _, _| s.advanced.exact_file = index == 1,
+            )))
+    }
+
+    pub(super) fn filters_panel(
+        &self,
+        site: Site,
+        top: f32,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.filters_open() {
+            return None;
+        }
+        let t = self.theme();
+        let narrow = self.narrow();
+        let width = self.available - 2. * self.pad();
+        let fixed = |child: Div, size: f32| child.when(!narrow, |d| d.w(px(size)).flex_shrink_0());
+        let mut columns = div()
+            .flex()
+            .flex_wrap()
+            .gap_x(px(44.))
+            .gap_y(px(24.))
+            .child(fixed(self.search_in(site, cx), 200.));
+        if site == Site::Ex {
+            columns = columns
+                .child(fixed(self.only_show(site, cx), 230.))
+                .child(self.exact_column(site, cx).flex_1().min_w(px(360.)))
+                .child(fixed(self.picture_column(site, cx), 250.));
+        } else {
+            columns = columns.child(self.exact_column(site, cx).flex_1().min_w(px(360.)));
+        }
+        let show = self.show_label(site);
+        let body = div()
+            .id("filters-body")
+            .max_h(px((self.viewport.1 - top - 100.).max(240.)))
+            .overflow_y_scroll()
+            .px(px(28.))
+            .pt(px(28.))
+            .pb(px(22.))
+            .on_any_mouse_down(cx.listener(|s, _, _, c| {
+                if !s.layer_open(FILTERS) {
+                    s.pressed_layer = s.layer.replace(FILTERS.into());
+                    c.notify();
+                }
+            }))
+            .child(columns)
+            .when(!self.advanced.error.is_empty(), |d| {
+                d.child(
+                    div()
+                        .mt(px(12.))
+                        .text_color(rgb(t.coral))
+                        .child(self.advanced.error.clone()),
+                )
+            })
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(26.))
+                    .mt(px(20.))
+                    .pt(px(18.))
+                    .border_t_1()
+                    .border_color(rgb(t.rule))
+                    .child(self.button(cx, "filters-done", Primary, show, |s, w, c| {
+                        s.close_layer(w, c);
+                    }))
+                    .child(self.button(
+                        cx,
+                        "clear-filters",
+                        Secondary,
+                        "Clear these filters",
+                        move |s, w, c| s.clear_filters(site, w, c),
                     )),
             );
-        }
-        panel = panel
-            .child(section_kicker("PROVIDER OPTIONS", t))
-            .child(flags);
-        if self.feed == net::Feed::Favorites
-            || a.favorite_category.is_some()
-            || a.scope == SearchScope::Notes
-        {
-            let mut favs = row().flex_wrap().gap(px(4.)).child(self.filter_choice(
-                cx,
-                "fav-all",
-                "All",
-                a.favorite_category.is_none(),
-                |d| d.favorite_category = None,
-            ));
-            for i in 0..10 {
-                favs = favs.child(self.filter_choice(
-                    cx,
-                    format!("fav-filter-{i}"),
-                    i.to_string(),
-                    a.favorite_category == Some(i),
-                    move |d| d.favorite_category = Some(i),
-                ));
-            }
-            panel = panel
-                .child(section_kicker("FAVORITE CATEGORY", t))
-                .child(favs);
-        }
-        panel
-            .child(section_kicker("FILE & IMAGE LOOKUP", t))
-            .child(lookup)
+        let panel = self
+            .popover(Some(width), body)
+            .id("filters-panel")
+            .role(Role::Dialog)
+            .aria_label(self.tr("More filters"))
+            .absolute()
+            .top(px(top))
+            .left(px(self.pad()));
+        Some(deferred(panel).into_any_element())
     }
 
-    fn numeric_filters(&self, cx: &Context<Self>) -> Div {
-        let t = self.theme();
-        let a = &self.advanced.draft;
-        let mut fav_presets = row().flex_wrap().gap(px(4.));
-        for &(label, min_val) in FAVORITE_PRESETS {
-            let on = a.min_favorites == min_val && a.max_favorites.is_none();
-            fav_presets = fav_presets.child(self.filter_choice(
-                cx,
-                format!("adv-fav-preset-{min_val:?}"),
-                label,
-                on,
-                move |d| {
-                    d.min_favorites = min_val;
-                    d.max_favorites = None;
-                },
-            ));
+    pub(super) fn clear_filters(&mut self, site: Site, w: &mut Window, cx: &mut Context<Self>) {
+        if self.private(site) {
+            self.query.text.clear();
+            self.input.update(cx, |input, c| input.set("", w, c));
         }
-        let fav_min = self.stepper_group(
-            cx,
-            StepperSpec {
-                prefix: "adv-fmin",
-                label: "MIN FAVS",
-                display: a
-                    .min_favorites
-                    .map(|n| n.to_string())
-                    .unwrap_or_else(|| "Any".into()),
-                small: 100,
-                big: 500,
-                has_value: a.min_favorites.is_some(),
-            },
-            |d, delta| {
-                d.min_favorites = step_opt(d.min_favorites, delta, 1);
-                if let (Some(lo), Some(hi)) = (d.min_favorites, d.max_favorites)
-                    && lo > hi
-                {
-                    d.max_favorites = Some(lo);
-                }
-            },
-            |d| d.min_favorites = None,
-        );
-        let fav_max = self.stepper_group(
-            cx,
-            StepperSpec {
-                prefix: "adv-fmax",
-                label: "MAX FAVS",
-                display: a
-                    .max_favorites
-                    .map(|n| n.to_string())
-                    .unwrap_or_else(|| "Any".into()),
-                small: 100,
-                big: 500,
-                has_value: a.max_favorites.is_some(),
-            },
-            |d, delta| {
-                d.max_favorites = step_opt(d.max_favorites, delta, 1);
-                if let (Some(lo), Some(hi)) = (d.min_favorites, d.max_favorites)
-                    && hi < lo
-                {
-                    d.min_favorites = Some(hi);
-                }
-            },
-            |d| d.max_favorites = None,
-        );
-        let mut age_presets = row().flex_wrap().gap(px(4.));
-        for &(label, spec) in UPLOAD_AGE_PRESETS {
-            let on = a.newer == spec && a.older.is_empty();
-            age_presets = age_presets.child(self.filter_choice(
-                cx,
-                format!("adv-age-{spec}"),
-                label,
-                on,
-                move |d| {
-                    d.newer = spec.to_owned();
-                    d.older.clear();
-                },
-            ));
-        }
-        let newer = self.age_stepper(cx, "adv-newer", "NEWER THAN", &a.newer, true);
-        let older = self.age_stepper(cx, "adv-older", "OLDER THAN", &a.older, false);
-        let mut order = row().flex_wrap().gap(px(4.));
-        for (sort, label) in [
-            (SearchOrder::Default, "Default"),
-            (SearchOrder::Published, "Published"),
-            (SearchOrder::Favorited, "Favorited"),
-            (SearchOrder::Popular, "Popular"),
-            (SearchOrder::Today, "Today"),
-            (SearchOrder::Week, "Week"),
-            (SearchOrder::Month, "Month"),
-        ] {
-            order = order.child(self.filter_choice(
-                cx,
-                format!("filter-order-{sort:?}"),
-                label,
-                a.order == sort,
-                move |d| d.order = sort,
-            ));
-        }
-        column()
-            .gap(px(10.))
-            .child(section_kicker("FAVORITES", t))
-            .child(fav_presets)
-            .child(row().flex_wrap().gap(px(12.)).child(fav_min).child(fav_max))
-            .child(section_kicker("UPLOAD WINDOW", t))
-            .child(age_presets)
-            .child(newer)
-            .child(older)
-            .child(section_kicker("RESULT ORDER", t))
-            .child(order)
-    }
-
-    fn named_searches(&self, cx: &Context<Self>) -> Div {
-        let t = self.theme();
-        let p = &self.advanced;
-        let name_field = column()
-            .w(px(200.))
-            .gap(px(4.))
-            .child(section_kicker("SEARCH NAME", t))
-            .child(p.name_input.clone());
-        let mut form = row()
-            .flex_wrap()
-            .items_end()
-            .gap(px(8.))
-            .child(name_field)
-            .child(self.button(
-                cx,
-                "pin-search",
-                selected(p.tab),
-                "Show as tab",
-                |s, _, _| s.advanced.tab = !s.advanced.tab,
-            ));
-        if p.tab {
-            for (icon, label) in [
-                (QuickIcon::Search, "Search"),
-                (QuickIcon::Star, "Bookmark"),
-                (QuickIcon::Book, "Book"),
-                (QuickIcon::Heart, "Heart"),
-            ] {
-                form = form.child(
-                    div()
-                        .rounded(px(6.))
-                        .when(p.icon == icon, |d| d.bg(rgb(t.selection)))
-                        .child(self.icon_button(
-                            cx,
-                            format!("quick-icon-{icon:?}"),
-                            quick_icon(icon),
-                            label,
-                            move |s, _, _| s.advanced.icon = icon,
-                        )),
-                );
+        self.advanced.lookup = None;
+        self.advanced.error.clear();
+        self.change_filters(site, cx, |a| {
+            *a = Advanced {
+                order: a.order,
+                ..Advanced::default()
             }
-        }
-        form = form.child(self.button(
-            cx,
-            "save-configuration",
-            ButtonKind::Primary,
-            if p.edit.is_some() {
-                "Update search"
-            } else {
-                "Save new search"
-            },
-            Self::save_quick_search,
-        ));
-        if let Some(name) = &p.edit {
-            form = form.child(self.button(
-                cx,
-                "cancel-configuration",
-                ButtonKind::Quiet,
-                format!("Stop editing {name}"),
-                |s, w, cx| {
-                    s.advanced.edit = None;
-                    s.advanced.set_name("", w, cx);
-                },
-            ));
-        }
-        let mut panel = column()
-            .gap(px(10.))
-            .child(meta(
-                "Save the current source, feed, draft filters and signed terms together.",
-                t,
-            ))
-            .child(form);
-        for (i, item) in self.lib.quick_searches.iter().enumerate() {
-            let name = item.name.clone();
-            let mut controls = row()
-                .flex_wrap()
-                .gap(px(6.))
-                .child(self.button(
-                    cx,
-                    format!("quick-open-{name}"),
-                    selected(p.active.as_ref() == Some(&name)),
-                    name.clone(),
-                    {
-                        let name = name.clone();
-                        move |s, w, cx| s.quick_select(&name, false, w, cx)
-                    },
-                ))
-                .child(self.button(
-                    cx,
-                    format!("quick-edit-{name}"),
-                    ButtonKind::Quiet,
-                    "Edit",
-                    {
-                        let name = name.clone();
-                        move |s, w, cx| s.quick_select(&name, true, w, cx)
-                    },
-                ));
-            for (up, icon, label) in [
-                (true, Icon::Up, "Move up"),
-                (false, Icon::Down, "Move down"),
-            ] {
-                if (up && i == 0) || (!up && i + 1 == self.lib.quick_searches.len()) {
-                    continue;
-                }
-                let key = name.clone();
-                controls = controls.child(self.icon_button(
-                    cx,
-                    format!("move-{up}-{name}"),
-                    icon,
-                    format!("{label} · {name}"),
-                    move |s, _, _| {
-                        if let Some(ix) = s.lib.quick_searches.iter().position(|q| q.name == key)
-                            && let Some(j) = ix.checked_add_signed(if up { -1 } else { 1 })
-                            && j < s.lib.quick_searches.len()
-                        {
-                            s.lib.quick_searches.swap(ix, j);
-                            s.save();
-                        }
-                    },
-                ));
-            }
-            let armed = p.pending_delete.as_ref() == Some(&name);
-            if armed {
-                controls = controls.child(self.button(
-                    cx,
-                    format!("keep-{name}"),
-                    ButtonKind::Quiet,
-                    "Keep",
-                    |s, _, _| s.advanced.pending_delete = None,
-                ));
-            }
-            controls = controls.child(self.button(
-                cx,
-                format!("delete-quick-{name}"),
-                if armed {
-                    ButtonKind::Danger
-                } else {
-                    ButtonKind::Quiet
-                },
-                if armed { "Confirm removal" } else { "Remove" },
-                move |s, _, _| {
-                    if s.advanced.pending_delete.as_ref() != Some(&name) {
-                        s.advanced.pending_delete = Some(name.clone());
-                        return;
-                    }
-                    s.lib.quick_searches.retain(|q| q.name != name);
-                    s.advanced.pending_delete = None;
-                    s.advanced.tabs.remove(&name);
-                    if s.advanced.active.as_ref() == Some(&name) {
-                        s.advanced.active = None;
-                    }
-                    if s.advanced.edit.as_ref() == Some(&name) {
-                        s.advanced.edit = None;
-                    }
-                    s.save();
-                },
-            ));
-            let summary = if item.filters.scope == SearchScope::Notes {
-                "Private favorite note".to_owned()
-            } else {
-                item.query.label()
-            };
-            panel = panel.child(
-                column()
-                    .gap(px(4.))
-                    .p(px(8.))
-                    .rounded(px(6.))
-                    .bg(rgb(t.surface))
-                    .border_1()
-                    .border_color(rgb(t.surface_2))
-                    .child(controls)
-                    .child(meta(summary, t).truncate()),
-            );
-        }
-        panel
-    }
-
-    fn translation_tools(&self, cx: &Context<Self>) -> Div {
-        let t = self.theme();
-        let mut tools = row()
-            .flex_wrap()
-            .gap(px(6.))
-            .child(self.button(
-                cx,
-                "chinese-tags",
-                selected(self.lib.chinese_tags),
-                "Chinese tags",
-                |s, _, cx| {
-                    s.lib.chinese_tags = !s.lib.chinese_tags;
-                    if s.lib.chinese_tags && s.advanced.translations.is_none() {
-                        s.load_translations(true, cx);
-                    }
-                    s.save();
-                },
-            ))
-            .child(self.button(
-                cx,
-                "chinese-first",
-                selected(self.lib.chinese_first),
-                "Prefer Chinese matches",
-                |s, _, _| {
-                    s.lib.chinese_first = !s.lib.chinese_first;
-                    s.save();
-                },
-            ));
-        if self.advanced.loading {
-            tools = tools.child(meta("Loading translations…", t));
-        } else {
-            tools = tools.child(self.button(
-                cx,
-                "update-chinese",
-                ButtonKind::Secondary,
-                "Update translations",
-                |s, _, cx| s.load_translations(true, cx),
-            ));
-        }
-        column()
-            .gap(px(8.))
-            .child(section_kicker("EHTAGTRANSLATION", t))
-            .child(tools)
-            .child(meta(
-                "Search by translated names on E-Hentai and ExHentai. Exact matches always come first.",
-                t,
-            ))
-    }
-
-    pub(super) fn render_advanced(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        if (self.lib.chinese_tags || self.lib.discovery.translate_history)
-            && !self.advanced.attempted
-        {
-            self.load_translations(false, cx);
-        }
-        let p = &self.advanced;
-        let t = self.theme();
-        let mut result = column().w_full().gap(px(6.));
-        let pinned: Vec<_> = self
-            .lib
-            .quick_searches
-            .iter()
-            .filter(|q| q.tab)
-            .cloned()
-            .collect();
-        if !pinned.is_empty() {
-            let mut bar = row().flex_shrink_0().gap(px(6.));
-            for item in pinned {
-                let key = item.name.clone();
-                let on = p.active.as_ref() == Some(&key);
-                bar = bar.child(
-                    self.trigger(
-                        format!("saved-tab-{key}"),
-                        key.clone(),
-                        cx,
-                        move |s, w, cx| s.quick_select(&key, false, w, cx),
-                    )
-                    .aria_selected(on)
-                    .flex()
-                    .gap(px(6.))
-                    .items_center()
-                    .h(px(30.))
-                    .max_w(px(184.))
-                    .px(px(10.))
-                    .rounded(px(6.))
-                    .bg(rgb(if on { t.selection } else { t.surface_1 }))
-                    .border_1()
-                    .border_color(rgb(if on { t.focus } else { t.rule }))
-                    .hover(move |d| d.bg(rgb(t.surface_2)))
-                    .child(quick_icon(item.icon).draw(14., if on { t.primary } else { t.muted }))
-                    .child(div().truncate().text_size(px(12.)).child(item.name)),
-                );
-            }
-            result = result.child(
-                div()
-                    .id("search-tabs")
-                    .w_full()
-                    .overflow_x_scroll()
-                    .child(bar),
-            );
-        }
-        if let Some(section) = p.section {
-            let mut nav = row().flex_wrap().gap(px(6.));
-            for (tab, label) in [
-                (Section::Terms, "Scope"),
-                (Section::Gallery, "EH / Ex"),
-                (Section::Numeric, "nHentai"),
-                (Section::Named, "Saved"),
-                (Section::Chinese, "Translations"),
-            ] {
-                nav = nav.child(self.button(
-                    cx,
-                    format!("filters-{tab:?}"),
-                    selected(section == tab),
-                    label,
-                    move |s, _, _| {
-                        s.advanced.section = Some(tab);
-                        s.advanced.error.clear();
-                    },
-                ));
-            }
-            let body = match section {
-                Section::Terms => self.term_filters(cx),
-                Section::Gallery => self.gallery_filters(cx),
-                Section::Numeric => self.numeric_filters(cx),
-                Section::Named => self.named_searches(cx),
-                Section::Chinese => self.translation_tools(cx),
-            };
-            let mut actions = row()
-                .flex_wrap()
-                .gap(px(8.))
-                .pt(px(4.))
-                .border_t_1()
-                .border_color(rgb(t.surface_2))
-                .child(self.button(
-                    cx,
-                    "apply-filters",
-                    ButtonKind::Primary,
-                    "Apply and search",
-                    |s, _, _| match s.checked_filters() {
-                        Ok(a) => {
-                            s.advanced.filters = a;
-                            s.apply_filters();
-                        }
-                        Err(e) => s.advanced.error = e,
-                    },
-                ))
-                .child(self.button(
-                    cx,
-                    "reset-filters",
-                    ButtonKind::Secondary,
-                    "Reset filters",
-                    |s, w, cx| {
-                        if s.advanced.private() {
-                            s.query.text.clear();
-                            s.input.update(cx, |input, cx| input.set("", w, cx));
-                        }
-                        s.reset_advanced(w, cx);
-                        s.query_changed();
-                    },
-                ))
-                .child(self.button(
-                    cx,
-                    "close-advanced",
-                    ButtonKind::Quiet,
-                    "Close",
-                    |s, _, _| s.advanced.section = None,
-                ));
-            if p.edit.is_some() && section != Section::Named {
-                actions = actions.child(self.button(
-                    cx,
-                    "back-to-config",
-                    ButtonKind::Quiet,
-                    "Edit saved search",
-                    |s, _, _| s.advanced.section = Some(Section::Named),
-                ));
-            }
-            let mut inside = column()
-                .gap(px(10.))
-                .p(px(12.))
-                .child(nav)
-                .child(body)
-                .child(actions);
-            if !p.error.is_empty() {
-                inside = inside.child(meta(p.error.clone(), t).text_color(rgb(t.danger)));
-            }
-            let height = (self.viewport.1 * 0.42).clamp(120., 420.);
-            result = result.child(
-                div()
-                    .id(format!("advanced-body-{section:?}"))
-                    .bg(rgb(t.surface_1))
-                    .rounded(px(8.))
-                    .border_1()
-                    .border_color(rgb(t.rule))
-                    .max_h(px(height))
-                    .overflow_y_scroll()
-                    .child(inside),
-            );
-        }
-        result.into_any_element()
+        });
     }
 }

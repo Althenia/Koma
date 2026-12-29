@@ -1,462 +1,638 @@
 use super::*;
 
-fn active(yes: bool) -> ButtonKind {
-    if yes {
-        ButtonKind::Selected
+const TIMEOUTS: [u64; 6] = [5, 10, 15, 30, 60, 120];
+const RATES: [u64; 7] = [0, 1, 2, 5, 10, 20, 50];
+const PERIODS: [u64; 6] = [1, 5, 10, 30, 60, 300];
+
+pub(super) fn stepped(values: &[u64], current: u64, delta: i32) -> u64 {
+    if delta < 0 {
+        values.iter().rev().find(|v| **v < current)
     } else {
-        ButtonKind::Secondary
+        values.iter().find(|v| **v > current)
     }
+    .copied()
+    .unwrap_or(current)
 }
-fn on(yes: bool) -> &'static str {
-    if yes { "On" } else { "Off" }
-}
-fn cycle(n: u64, choices: &[u64]) -> u64 {
-    choices
-        .iter()
-        .copied()
-        .find(|v| *v > n)
-        .unwrap_or(choices[0])
-}
-fn group_label(name: &str) -> &str {
-    if name.is_empty() { "Ungrouped" } else { name }
+fn bounded(value: usize, delta: i32, top: usize) -> usize {
+    value.saturating_add_signed(delta as isize).clamp(1, top)
 }
 
 impl Desk {
-    fn download_option(
+    pub(super) fn group_name(&self, name: &str) -> String {
+        if name.is_empty() {
+            self.tr("No group").to_owned()
+        } else {
+            name.to_owned()
+        }
+    }
+    pub(super) fn ordered_groups(&self) -> Vec<String> {
+        let mut groups = self.lib.transfer_options.groups.clone();
+        if self.lib.transfer_options.newest_group_first {
+            groups.reverse();
+        }
+        groups
+    }
+    pub(super) fn change_option(&mut self, change: impl FnOnce(&mut TransferOptions)) -> bool {
+        if !self.can_modify_downloads() {
+            return false;
+        }
+        change(&mut self.lib.transfer_options);
+        self.pump_downloads();
+        true
+    }
+    fn option_switch(
         &self,
         cx: &Context<Self>,
         id: &'static str,
-        label: String,
+        label: &'static str,
+        hint: &'static str,
+        on: bool,
         change: fn(&mut TransferOptions),
     ) -> AnyElement {
-        self.button(cx, id, ButtonKind::Secondary, label, move |s, _, _| {
-            if !s.can_modify_downloads() {
-                return;
-            }
-            change(&mut s.lib.transfer_options);
-            s.pump_downloads();
-            if id == "save-metadata" {
+        let control = self.switch(cx, id, label, on, move |s, _, _| {
+            if s.change_option(change) && id == "save-metadata" {
                 s.persist_downloads();
             }
-        })
+        });
+        setting_row(label, hint, control, self.theme())
     }
-    fn download_options(&self, cx: &Context<Self>) -> Div {
+    fn option_stepper(
+        &self,
+        cx: &Context<Self>,
+        id: &'static str,
+        label: &'static str,
+        hint: &'static str,
+        value: String,
+        change: fn(&mut TransferOptions, i32),
+    ) -> AnyElement {
+        let control = self.stepper(cx, id, value, move |s, delta, _, _| {
+            s.change_option(|options| change(options, delta));
+        });
+        setting_row(label, hint, control, self.theme())
+    }
+    fn option_rows(&self, cx: &Context<Self>) -> Div {
         let o = &self.lib.transfer_options;
         let t = self.theme();
-        let rate = if o.images == 0 {
-            "Unlimited".into()
+        let pages = self.stepper(
+            cx,
+            "page-workers",
+            self.sources.limits()[1].to_string(),
+            |s, delta, _, cx| s.step_archive_limit(false, delta, cx),
+        );
+        let pictures = self.choices(
+            cx,
+            "job-original",
+            &["Original", "Smaller"],
+            usize::from(!o.original),
+            |s, i, _, _| {
+                s.change_option(|p| p.original = i == 0);
+            },
+        );
+        let png = self.switch(
+            cx,
+            "option-png",
+            "Turn WebP into PNG",
+            self.lib.png,
+            |s, _, _| {
+                s.lib.png = !s.lib.png;
+                s.save();
+            },
+        );
+        let restart = self.choices(
+            cx,
+            "queue-restore",
+            &["Go on", "Wait"],
+            usize::from(o.manual),
+            |s, i, _, _| {
+                s.change_option(|p| p.manual = i == 1);
+            },
+        );
+        let layout = self.choices(
+            cx,
+            "transfer-layout",
+            &["List", "Grid"],
+            usize::from(o.grid_for(self.transfers.tab)),
+            |s, i, _, _| {
+                if s.lib.transfer_options.grid_for(s.transfers.tab) != (i == 1) {
+                    s.lib.transfer_options.toggle_grid(s.transfers.tab);
+                    s.save();
+                }
+            },
+        );
+        let first = self.choices(
+            cx,
+            "first-download-tab",
+            &["Galleries", "Archives", "Local books"],
+            o.initial.index(),
+            |s, i, _, _| {
+                let tabs = [
+                    DownloadTab::Galleries,
+                    DownloadTab::Archives,
+                    DownloadTab::Local,
+                ];
+                s.change_option(|p| p.initial = tabs[i]);
+            },
+        );
+        let regex = self.switch(
+            cx,
+            "transfer-regex",
+            "Search with regular expressions",
+            self.transfers.regex,
+            |s, _, _| s.transfers.regex = !s.transfers.regex,
+        );
+        let speed = if o.images == 0 {
+            self.tr("No limit").to_owned()
         } else {
-            format!("{} images", o.images)
+            o.images.to_string()
         };
-        let controls = row()
-            .flex_wrap()
-            .child(self.download_option(
-                cx,
-                "first-download-tab",
-                format!("Open · {}", o.initial.label()),
-                |p| p.initial = p.initial.next(),
+        let mut rows = column()
+            .w_full()
+            .child(setting_row(
+                "Pages at the same time",
+                "For one site archive",
+                pages,
+                t,
             ))
-            .child(self.download_option(
+            .child(self.option_stepper(
                 cx,
-                "queue-restore",
-                format!(
-                    "Restart · {}",
-                    if o.manual {
-                        "Wait for resume"
-                    } else {
-                        "Continue queue"
-                    }
-                ),
-                |p| p.manual = !p.manual,
-            ))
-            .child(self.download_option(
-                cx,
-                "queue-workers",
-                format!("Gallery workers · {}", o.workers.clamp(1, 2)),
-                |p| p.workers = if p.workers == 1 { 2 } else { 1 },
-            ))
-            .child(self.download_option(
-                cx,
-                "zip-workers",
-                format!("ZIP writers · {}", o.zip_workers.clamp(1, 2)),
-                |p| p.zip_workers = if p.zip_workers == 1 { 2 } else { 1 },
-            ))
-            .child(self.download_option(
-                cx,
-                "equal-jobs",
-                format!(
-                    "Equal priority in group · {}",
-                    if o.parallel_equal {
-                        "Parallel"
-                    } else {
-                        "One at a time"
-                    }
-                ),
-                |p| p.parallel_equal = !p.parallel_equal,
-            ))
-            .child(
-                self.download_option(cx, "image-rate", format!("Rate · {rate}"), |p| {
-                    p.images = cycle(p.images as u64, &[0, 1, 2, 5, 10, 20, 50]) as usize
-                }),
-            )
-            .child(self.download_option(
+                "image-rate",
+                "Speed limit",
+                "Pictures in each period",
+                speed,
+                |p, d| p.images = stepped(&RATES, p.images as u64, d) as usize,
+            ));
+        if o.images != 0 {
+            rows = rows.child(self.option_stepper(
                 cx,
                 "image-period",
-                format!("Per · {} seconds", o.period),
-                |p| p.period = cycle(p.period, &[1, 5, 10, 30, 60, 300]),
-            ))
-            .child(self.download_option(
+                "Rate period",
+                "",
+                format!("{} s", o.period),
+                |p, d| p.period = stepped(&PERIODS, p.period, d),
+            ));
+        }
+        rows.child(setting_row(
+            "Pictures",
+            "Used for new downloads",
+            pictures,
+            t,
+        ))
+        .child(setting_row("Turn WebP into PNG", "", png, t))
+        .child(self.option_stepper(
+            cx,
+            "job-timeout",
+            "Give up on a page after",
+            "",
+            format!("{} s", o.timeout),
+            |p, d| p.timeout = stepped(&TIMEOUTS, p.timeout, d),
+        ))
+        .child(setting_row("After a restart", "", restart, t))
+        .child(self.option_switch(
+            cx,
+            "ask-group",
+            "Ask for a group each time",
+            "",
+            o.choose_group,
+            |p| p.choose_group = !p.choose_group,
+        ))
+        .child(self.option_switch(
+            cx,
+            "recent-group",
+            "Prefer recent group",
+            "",
+            o.prefer_recent,
+            |p| p.prefer_recent = !p.prefer_recent,
+        ))
+        .child(self.option_switch(
+            cx,
+            "ask-quality",
+            "Choose quality for each gallery",
+            "",
+            o.ask_quality,
+            |p| p.ask_quality = !p.ask_quality,
+        ))
+        .child(self.option_stepper(
+            cx,
+            "zip-workers",
+            "ZIP writers",
+            "",
+            o.zip_workers.clamp(1, 2).to_string(),
+            |p, d| p.zip_workers = bounded(p.zip_workers, d, 2),
+        ))
+        .child(self.option_switch(
+            cx,
+            "equal-jobs",
+            "Run equal priorities together",
+            "",
+            o.parallel_equal,
+            |p| p.parallel_equal = !p.parallel_equal,
+        ))
+        .child(self.option_switch(
+            cx,
+            "hash-lookup",
+            "Extra provider hash checks",
+            "Uses the gallery site, never a third party",
+            o.lookup_hashes,
+            |p| p.lookup_hashes = !p.lookup_hashes,
+        ))
+        .child(self.option_switch(
+            cx,
+            "auto-refresh-tags",
+            "Refresh tags on startup",
+            "",
+            o.refresh_tags,
+            |p| p.refresh_tags = !p.refresh_tags,
+        ))
+        .child(self.option_switch(
+            cx,
+            "save-metadata",
+            "Store recovery metadata",
+            "",
+            o.remember,
+            |p| p.remember = !p.remember,
+        ))
+        .child(setting_row("View", "", layout, t))
+        .child(self.option_stepper(
+            cx,
+            "book-columns",
+            "Book columns",
+            "In grid view",
+            o.book_columns.to_string(),
+            |p, d| p.book_columns = bounded(p.book_columns, d, 6),
+        ))
+        .child(self.option_stepper(
+            cx,
+            "group-columns",
+            "Group columns",
+            "When asking for a group",
+            o.group_columns.to_string(),
+            |p, d| p.group_columns = bounded(p.group_columns, d, 6),
+        ))
+        .child(setting_row("Open on", "", first, t))
+        .child(setting_row("Search with regular expressions", "", regex, t))
+    }
+    fn group_line(&self, cx: &Context<Self>, name: Option<&str>, count: usize) -> Div {
+        let t = self.theme();
+        let chosen = self.transfers.group.as_deref() == name;
+        let label = name.map_or_else(|| self.tr("All").to_owned(), |n| self.group_name(n));
+        let choice = name.map(str::to_owned);
+        let pick = self
+            .labeled_trigger(
+                format!("download-group-{choice:?}"),
+                label.clone(),
+                false,
                 cx,
-                "job-timeout",
-                format!("Page timeout · {} s", o.timeout),
-                |p| p.timeout = cycle(p.timeout, &[5, 10, 15, 30, 60, 120]),
-            ))
-            .child(self.download_option(
+                move |s, _, _| s.transfers.choose_group(choice.clone()),
+            )
+            .aria_selected(chosen)
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .items_center()
+            .h(px(42.))
+            .gap(px(12.))
+            .child(title(label).flex_1().min_w_0().truncate())
+            .child(div().text_color(rgb(t.third)).child(grouped(count)));
+        let line = div()
+            .flex()
+            .items_center()
+            .h(px(46.))
+            .px(px(18.))
+            .gap(px(12.))
+            .when(chosen, |d| d.bg(rgb(t.selected)))
+            .hover(move |d| d.bg(rgb(t.hover)))
+            .child(pick);
+        let Some(name) = name else {
+            return line.child(div().w(px(32.)));
+        };
+        let managed = name.to_owned();
+        line.child(self.icon_button(
+            cx,
+            format!("group-actions-{name}"),
+            Icon::More,
+            "Group menu",
+            move |s, _, _| {
+                s.transfers.naming = None;
+                s.transfers.managing = (s.transfers.managing.as_deref() != Some(managed.as_str()))
+                    .then(|| managed.clone());
+            },
+        ))
+    }
+    fn group_actions(&self, cx: &Context<Self>, group: &str) -> Div {
+        let o = &self.lib.transfer_options;
+        let mut pane = column().px(px(18.)).pb(px(8.));
+        for (archives, id, label, on) in [
+            (
+                false,
+                "gallery-default",
+                "Default for galleries",
+                o.default_group == group,
+            ),
+            (
+                true,
+                "archive-default",
+                "Default for archives",
+                o.archive_group == group,
+            ),
+        ] {
+            let name = group.to_owned();
+            pane = pane.child(self.check(cx, id, label, on, move |s, _, _| {
+                if !s.can_modify_downloads() {
+                    return;
+                }
+                let options = &mut s.lib.transfer_options;
+                let target = if archives {
+                    &mut options.archive_group
+                } else {
+                    &mut options.default_group
+                };
+                *target = if on { String::new() } else { name.clone() };
+                s.save();
+            }));
+        }
+        let name = group.to_owned();
+        let collapsed = o.collapsed_groups.contains(group);
+        pane = pane.child(self.check(
+            cx,
+            "collapse-group",
+            "Collapsed in the list",
+            collapsed,
+            move |s, _, _| {
+                let groups = &mut s.lib.transfer_options.collapsed_groups;
+                if !groups.remove(&name) {
+                    groups.insert(name.clone());
+                }
+                s.save();
+            },
+        ));
+        if group.is_empty() {
+            return pane;
+        }
+        let old = group.to_owned();
+        let mut turns = row().flex_wrap().gap(px(18.)).child(self.button(
+            cx,
+            "rename-group",
+            ButtonKind::Quiet,
+            "Rename",
+            move |s, w, cx| {
+                s.transfers.naming = Some(Some(old.clone()));
+                let old = old.clone();
+                s.transfers
+                    .name
+                    .update(cx, |field, cx| field.set(&old, w, cx));
+                s.transfers.name.focus_handle(cx).focus(w, cx);
+            },
+        ));
+        let newest = o.newest_group_first;
+        for (delta, icon, label) in [
+            (-1, Icon::Up, "Move group earlier"),
+            (1, Icon::Down, "Move group later"),
+        ] {
+            let name = group.to_owned();
+            let step = if newest { -delta } else { delta };
+            turns = turns.child(self.icon_button(
                 cx,
-                "job-original",
-                format!(
-                    "New galleries · {}",
-                    if o.original { "Original" } else { "Resampled" }
-                ),
-                |p| p.original = !p.original,
-            ))
-            .child(self.download_option(
-                cx,
-                "ask-quality",
-                format!("Choose quality for each gallery · {}", on(o.ask_quality)),
-                |p| p.ask_quality = !p.ask_quality,
-            ))
-            .child(self.download_option(
-                cx,
-                "hash-lookup",
-                format!("Extra provider hash checks · {}", on(o.lookup_hashes)),
-                |p| p.lookup_hashes = !p.lookup_hashes,
-            ))
-            .child(self.download_option(
-                cx,
-                "ask-group",
-                format!("Pick group before download · {}", on(o.choose_group)),
-                |p| p.choose_group = !p.choose_group,
-            ))
-            .child(self.download_option(
-                cx,
-                "recent-group",
-                format!("Prefer recent group · {}", on(o.prefer_recent)),
-                |p| p.prefer_recent = !p.prefer_recent,
-            ))
-            .child(self.download_option(
-                cx,
-                "group-columns",
-                format!("Group columns · {}", o.group_columns),
-                |p| p.group_columns = p.group_columns % 6 + 1,
-            ))
-            .child(self.download_option(
-                cx,
-                "book-columns",
-                format!("Book columns · {}", o.book_columns),
-                |p| p.book_columns = p.book_columns % 6 + 1,
-            ))
-            .child(self.download_option(
-                cx,
-                "auto-refresh-tags",
-                format!("Refresh tags on startup · {}", on(o.refresh_tags)),
-                |p| p.refresh_tags = !p.refresh_tags,
-            ))
-            .child(self.download_option(
-                cx,
-                "save-metadata",
-                format!("Store recovery metadata · {}", on(o.remember)),
-                |p| p.remember = !p.remember,
-            ))
+                format!("move-group-{delta}"),
+                icon,
+                label,
+                move |s, _, _| s.move_download_row(&name, true, step),
+            ));
+        }
+        let name = group.to_owned();
+        pane.child(turns.child(self.icon_button(
+            cx,
+            "remove-group",
+            Icon::Trash,
+            "Remove group",
+            move |s, w, cx| {
+                s.close_layer(w, cx);
+                s.transfers.confirm = Some(Confirmation::Group(name.clone()));
+            },
+        )))
+    }
+    fn name_field(&self, cx: &Context<Self>) -> Div {
+        row()
+            .px(px(18.))
+            .py(px(6.))
+            .gap(px(12.))
+            .child(div().flex_1().min_w_0().child(self.transfers.name.clone()))
             .child(self.button(
                 cx,
-                "recover-files",
+                "save-group",
                 ButtonKind::Secondary,
-                "Restore saved tasks",
-                |s, _, _| s.recover_saved_downloads(),
+                "Save",
+                |s, w, cx| s.edit_download_group(w, cx),
             ))
+    }
+    fn group_column(&self, cx: &Context<Self>) -> Div {
+        let tab = self.transfers.tab;
+        let count = |group: Option<&str>| {
+            self.lib
+                .matching_downloads(tab, group, |_| true, |_| false)
+                .len()
+        };
+        let mut list = column()
+            .child(
+                section_title("Groups", self.theme())
+                    .mt(px(0.))
+                    .px(px(18.))
+                    .pb(px(10.)),
+            )
+            .child(self.group_line(cx, None, count(None)));
+        for name in self.ordered_groups().iter().map(String::as_str).chain([""]) {
+            list = list.child(self.group_line(cx, Some(name), count(Some(name))));
+            if self.transfers.managing.as_deref() == Some(name) {
+                list = list.child(self.group_actions(cx, name));
+            }
+        }
+        let add = self.action(
+            cx,
+            "new-group",
+            ButtonKind::Selected,
+            Icon::Plus,
+            "New group",
+            |s, w, cx| {
+                s.transfers.naming = Some(None);
+                s.transfers.managing = None;
+                s.transfers
+                    .name
+                    .update(cx, |field, cx| field.set("", w, cx));
+                s.transfers.name.focus_handle(cx).focus(w, cx);
+            },
+        );
+        list = list.child(div().px(px(18.)).child(add));
+        if self.transfers.naming.is_some() {
+            list = list.child(self.name_field(cx));
+        }
+        list
+    }
+    pub(super) fn download_options(&self, cx: &Context<Self>) -> Div {
+        let t = self.theme();
+        let narrow = self.narrow();
+        let has_failed = self
+            .lib
+            .transfers
+            .iter()
+            .any(|j| matches!(j.state, Failed(_) | Cancelled));
+        let has_paused = self.lib.transfers.iter().any(|j| j.state == Paused);
+        let mut links = row()
+            .flex_wrap()
+            .gap(px(26.))
+            .pt(px(18.))
             .child(self.button(
                 cx,
                 "tag-refresh-all",
                 ButtonKind::Secondary,
                 "Refresh all tags",
                 |s, _, _| s.refresh_download_tags(None),
-            ));
-        let mut pane=div().flex().flex_col().gap_2().bg(rgb(t.surface_1)).p_3().child(controls)
-            .child(meta("Quality and timeout apply to new galleries. Connection limits still apply. nhentai provides original images only. Optional hash checks use the gallery provider, never a third party.",t));
-        if self.transfers.tab != DownloadTab::Local {
-            pane = pane
-                .child(meta(
-                    format!(
-                        "New galleries · {}   /   Site archives · {}",
-                        group_label(&o.default_group),
-                        group_label(&o.archive_group)
-                    ),
-                    t,
-                ))
-                .child(self.group_editor(cx));
-        }
-        pane
-    }
-    fn group_editor(&self, cx: &Context<Self>) -> Div {
-        let mut edit = row()
-            .flex_wrap()
-            .child(div().w(px(176.)).child(self.transfers.name.clone()))
+            ))
             .child(self.button(
                 cx,
-                "new-group",
+                "recover-files",
                 ButtonKind::Secondary,
-                "Create group",
-                |s, w, cx| s.edit_download_group(None, w, cx),
+                "Find lost downloads",
+                |s, _, _| s.recover_saved_downloads(),
             ));
-        let Some(group) = self.transfers.group.as_deref() else {
-            return edit;
-        };
-        for (scope, id, label) in [
-            (false, "gallery-default", "Default for galleries"),
-            (true, "archive-default", "Default for archives"),
+        for (shown, action, id, label) in [
+            (has_paused, Resume, "start-all", "Start all"),
+            (has_failed, Retry, "retry-all", "Try all again"),
         ] {
-            let name = group.to_owned();
-            edit = edit.child(
-                self.button(cx, id, ButtonKind::Secondary, label, move |s, _, _| {
-                    if !s.can_modify_downloads() {
-                        return;
-                    }
-                    if scope {
-                        s.lib.transfer_options.archive_group.clone_from(&name);
-                    } else {
-                        s.lib.transfer_options.default_group.clone_from(&name);
-                    }
-                    s.save();
+            if shown {
+                links = links.child(self.button(
+                    cx,
+                    id,
+                    ButtonKind::Secondary,
+                    label,
+                    move |s, _, _| s.apply_to_all(action),
+                ));
+            }
+        }
+        links = links
+            .child(self.button(
+                cx,
+                "local-books",
+                ButtonKind::Secondary,
+                "Local books",
+                |s, w, cx| {
+                    s.close_layer(w, cx);
+                    s.transfers.change_tab(DownloadTab::Local);
+                },
+            ))
+            .child(
+                self.button(cx, "transfer-help", ButtonKind::Quiet, "Help", |s, _, _| {
+                    s.transfers.help = !s.transfers.help
                 }),
             );
+        let mut options = column()
+            .flex_1()
+            .min_w_0()
+            .px(px(28.))
+            .when(!narrow, |d| d.border_l_1().border_color(rgb(t.rule)))
+            .child(section_title("Options", t).mt(px(0.)))
+            .child(self.option_rows(cx))
+            .child(links);
+        if self.transfers.help {
+            options = options.child(
+                meta("⌘-click or Ctrl+click chooses several rows. Right-click, hold or Shift+F10 opens a row’s menu. Alt+Up and Alt+Down move the focused book. Pause keeps finished pages. Cancel clears partial pages. Removing keeps finished files. Downloading again keeps the old ZIP beside the new one.", t)
+                    .pt(px(12.)),
+            );
         }
-        if group.is_empty() {
-            return edit;
-        }
-        let old = group.to_owned();
-        edit = edit.child(self.button(
-            cx,
-            "rename-group",
-            ButtonKind::Secondary,
-            "Rename",
-            move |s, w, cx| s.edit_download_group(Some(&old), w, cx),
-        ));
-        for (step, label) in [(-1, "Move group earlier"), (1, "Move group later")] {
-            let name = group.to_owned();
-            edit = edit.child(self.button(
-                cx,
-                format!("move-group-{step}"),
-                ButtonKind::Quiet,
-                label,
-                move |s, _, _| {
-                    s.move_download_row(&name, true, step);
-                },
-            ));
-        }
-        let name = group.to_owned();
-        edit.child(self.button(
-            cx,
-            "remove-group",
-            ButtonKind::Quiet,
-            "Remove group",
-            move |s, _, _| s.transfers.confirm = Some(Confirmation::Group(name.clone())),
-        ))
+        let height = (self.viewport.1 - frame::BAR - 126.).max(240.);
+        let body = div()
+            .id("download-options-panel")
+            .flex()
+            .when(narrow, |d| d.flex_col())
+            .items_start()
+            .max_h(px(height))
+            .overflow_y_scroll()
+            .pt(px(22.))
+            .pb(px(18.))
+            .child(
+                self.group_column(cx)
+                    .when(!narrow, |d| d.w(px(300.)).flex_shrink_0())
+                    .when(narrow, |d| d.w_full()),
+            )
+            .child(options.when(narrow, |d| d.w_full()));
+        self.popover(Some(900.), body)
     }
     pub(super) fn download_picker(&self, g: &Gallery, cx: &Context<Self>) -> Div {
         let t = self.theme();
         let opts = &self.lib.transfer_options;
-        let mut settings = row().flex_wrap().child(self.button(
+        let timeout = self.stepper(
             cx,
             "picker-timeout",
-            ButtonKind::Secondary,
-            format!("Timeout · {} s", self.transfers.pending_timeout),
-            |s, _, _| {
+            format!("{} s", self.transfers.pending_timeout),
+            |s, delta, _, _| {
                 s.transfers.pending_timeout =
-                    cycle(s.transfers.pending_timeout, &[5, 10, 15, 30, 60, 120])
+                    stepped(&TIMEOUTS, s.transfers.pending_timeout, delta);
             },
-        ));
+        );
+        let mut body = column()
+            .gap(px(8.))
+            .child(title(format!("{} · {}", self.tr("Download"), g.title)).truncate())
+            .child(setting_row("Give up on a page after", "", timeout, t));
         if g.site != Site::Nh {
-            settings = settings.child(self.button(
+            let quality = self.choices(
                 cx,
                 "picker-quality",
-                ButtonKind::Secondary,
-                if self.transfers.pending_original {
-                    "Original"
-                } else {
-                    "Resampled"
-                },
-                |s, _, _| s.transfers.pending_original = !s.transfers.pending_original,
-            ));
+                &["Original", "Smaller"],
+                usize::from(!self.transfers.pending_original),
+                |s, i, _, _| s.transfers.pending_original = i == 0,
+            );
+            body = body.child(setting_row("Pictures", "", quality, t));
         }
-        let mut buttons = row().flex_wrap();
-        if !opts.choose_group {
-            let book = g.clone();
-            buttons = buttons.child(self.button(
-                cx,
-                "queue-selected-quality",
-                ButtonKind::Primary,
-                format!("Queue in {}", group_label(opts.preferred_group())),
-                move |s, _, _| s.enqueue_download(book.clone(), None),
-            ));
+        let columns = opts
+            .group_columns
+            .clamp(1, 6)
+            .min(if self.narrow() { 2 } else { 6 });
+        let groups: Vec<String> = if opts.choose_group {
+            std::iter::once(String::new())
+                .chain(self.ordered_groups())
+                .collect()
         } else {
-            for group in
-                std::iter::once("").chain(self.transfers.groups(opts).iter().map(String::as_str))
-            {
+            vec![opts.preferred_group().to_owned()]
+        };
+        let mut choices = column().gap(px(8.));
+        for line in groups.chunks(columns) {
+            let mut cells = row().gap(px(8.));
+            for group in line {
                 let book = g.clone();
-                let name = group.to_owned();
-                buttons = buttons.child(self.button(
+                let name = group.clone();
+                let label = if opts.choose_group {
+                    self.group_name(group)
+                } else {
+                    self.tr("Queue in {group}")
+                        .replace("{group}", &self.group_name(group))
+                };
+                cells = cells.child(self.button(
                     cx,
                     format!("pick-group-{group}"),
-                    active(opts.preferred_group() == group),
-                    group_label(group).to_owned(),
-                    move |s, _, _| s.enqueue_download(book.clone(), Some(&name)),
+                    if opts.preferred_group() == group {
+                        ButtonKind::Primary
+                    } else {
+                        ButtonKind::Secondary
+                    },
+                    label,
+                    move |s, _, _| {
+                        let (original, timeout) =
+                            (s.transfers.pending_original, s.transfers.pending_timeout);
+                        s.enqueue_download(
+                            book.clone(),
+                            Some(original),
+                            Some(&name),
+                            Some(timeout),
+                        );
+                    },
                 ));
             }
-            buttons = buttons.child(self.group_pager("picker", cx));
+            choices = choices.child(cells);
         }
-        buttons = buttons.child(self.button(
+        body.child(choices).child(row().child(self.button(
             cx,
             "cancel-picker",
             ButtonKind::Quiet,
             "Cancel",
             |s, _, _| s.transfers.pending = None,
-        ));
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(meta(format!("Download · {}", g.title), t))
-            .child(settings)
-            .child(buttons)
-    }
-    fn group_pager(&self, place: &str, cx: &Context<Self>) -> Div {
-        let mut pager = row().flex_wrap();
-        let pages = self.lib.transfer_options.groups.len().div_ceil(GROUP_PAGE);
-        if pages < 2 {
-            return pager;
-        }
-        let current = self.transfers.group_page.min(pages - 1);
-        pager = pager.child(meta(
-            format!("Groups · {} of {pages}", current + 1),
-            self.theme(),
-        ));
-        for (step, label) in [(-1, "Previous groups"), (1, "Next groups")] {
-            if let Some(next) = current.checked_add_signed(step).filter(|n| *n < pages) {
-                pager = pager.child(self.button(
-                    cx,
-                    format!("{place}-groups-{step}"),
-                    ButtonKind::Secondary,
-                    label,
-                    move |s, _, _| s.transfers.group_page = next,
-                ));
-            }
-        }
-        pager
-    }
-    pub(super) fn download_header(&self, cx: &Context<Self>) -> Div {
-        let state = &self.transfers;
-        let o = &self.lib.transfer_options;
-        let t = self.theme();
-        let mut tabs = row().flex_wrap();
-        for tab in [
-            DownloadTab::Galleries,
-            DownloadTab::Archives,
-            DownloadTab::Local,
-        ] {
-            tabs = tabs.child(self.button(
-                cx,
-                format!("download-tab-{tab:?}"),
-                active(tab == state.tab),
-                tab.label(),
-                move |s, _, _| s.transfers.change_tab(tab),
-            ));
-        }
-        let grid = o.grid_for(state.tab);
-        let tools = row()
-            .flex_wrap()
-            .child(div().w(px(176.)).child(state.search.clone()))
-            .child(self.button(
-                cx,
-                "clear-download-search",
-                ButtonKind::Quiet,
-                "Clear",
-                |s, w, cx| {
-                    s.transfers
-                        .search
-                        .update(cx, |field, cx| field.set("", w, cx))
-                },
-            ))
-            .child(self.button(
-                cx,
-                "transfer-regex",
-                active(state.regex),
-                "Regex",
-                |s, _, _| s.transfers.regex = !s.transfers.regex,
-            ))
-            .child(self.button(
-                cx,
-                "transfer-layout",
-                ButtonKind::Quiet,
-                if grid { "List" } else { "Grid" },
-                |s, _, _| {
-                    s.lib.transfer_options.toggle_grid(s.transfers.tab);
-                    s.save();
-                },
-            ))
-            .child(self.button(
-                cx,
-                "transfer-options",
-                active(state.options),
-                "Groups and options",
-                |s, _, _| s.transfers.options = !s.transfers.options,
-            ))
-            .child(self.button(
-                cx,
-                "transfer-help",
-                active(state.help),
-                "Help",
-                |s, _, _| s.transfers.help = !s.transfers.help,
-            ));
-        let mut body = div().flex().flex_col().gap_2().child(tabs).child(tools);
-        if state.help {
-            body=body.child(meta(format!("Files: {}. Pause keeps finished pages. Cancel clears partial pages. Select rows for batch actions. Use More, right-click, hold or Shift+F10 for job and group options. Alt+Up or Alt+Down moves a focused group or book. Removing tasks keeps finished files. Re-download keeps the old ZIP beside its replacement.",self.downloads_dir().display()),t));
-        }
-        if state.options {
-            body = body.child(self.download_options(cx));
-        }
-        if state.tab != DownloadTab::Local && !o.groups.is_empty() {
-            let columns = o
-                .group_columns
-                .clamp(1, 6)
-                .min(((self.available / 132.) as usize).max(1));
-            let mut groups = row().flex_wrap();
-            for name in [None, Some("")]
-                .into_iter()
-                .chain(state.groups(o).iter().map(|g| Some(g.as_str())))
-            {
-                let label = name.map_or("All groups", group_label);
-                let choice = name.map(str::to_owned);
-                let chosen = state.group == choice;
-                let tab = self.button(
-                    cx,
-                    format!("download-group-{choice:?}"),
-                    active(chosen),
-                    label.to_owned(),
-                    move |s, _, _| s.transfers.choose_group(choice.clone()),
-                );
-                let item = div()
-                    .flex()
-                    .w(px(self.available / columns as f32 - 8.))
-                    .child(tab);
-                groups = groups.child(if let Some(name) = name {
-                    self.download_context(item, name, true, cx)
-                } else {
-                    item
-                });
-            }
-            body = body.child(groups).child(self.group_pager("header", cx));
-        }
-        body
+        )))
     }
 }

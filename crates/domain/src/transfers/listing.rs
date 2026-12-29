@@ -1,7 +1,5 @@
 use super::*;
 
-pub const DOWNLOAD_PAGE_SIZE: usize = 24;
-
 pub struct DownloadRow<'a> {
     pub book: &'a Gallery,
     pub job: Option<&'a TransferRecord>,
@@ -9,17 +7,39 @@ pub struct DownloadRow<'a> {
     pub saved_only: bool,
 }
 
-pub struct DownloadPage<'a> {
-    pub rows: Vec<DownloadRow<'a>>,
-    pub total: usize,
-    pub number: usize,
-    pub pages: usize,
-    pub counts: HashMap<&'a str, usize>,
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct KeptArchive {
+    pub book: Gallery,
+    pub offer: String,
+    #[serde(default)]
+    pub link: Option<String>,
+    #[serde(default)]
+    pub opened: bool,
+    #[serde(default)]
+    pub paid: bool,
+    #[serde(default)]
+    pub saved: Option<Gallery>,
+    #[serde(default)]
+    pub pages: Option<Gallery>,
+}
+
+pub fn saved_when(at: i64, now: i64) -> (bool, String, String) {
+    let local = |seconds: i64| {
+        let moment = time::OffsetDateTime::from_unix_timestamp(seconds)
+            .unwrap_or(time::OffsetDateTime::UNIX_EPOCH);
+        moment.to_offset(time::UtcOffset::local_offset_at(moment).unwrap_or(time::UtcOffset::UTC))
+    };
+    let (then, today) = (local(at), local(now));
+    (
+        then.date() == today.date(),
+        format!("{:02}:{:02}", then.hour(), then.minute()),
+        format!("{} {}", then.day(), then.month()),
+    )
 }
 
 impl TransferRecord {
     pub fn can_choose_quality(&self) -> bool {
-        matches!(self.gallery.site, Site::Eh | Site::Ex)
+        self.gallery.site == Site::Ex
             && matches!(
                 self.state,
                 TransferState::Queued
@@ -35,39 +55,39 @@ impl TransferRecord {
 }
 
 impl Library {
-    pub fn download_page(
-        &self,
-        tab: DownloadTab,
-        group: Option<&str>,
-        matches: impl Fn(&Gallery) -> bool,
-        number: usize,
-        offline: impl Fn(&Gallery) -> bool,
-    ) -> DownloadPage<'_> {
-        self.download_listing(tab, group, matches, Some(number), offline)
+    pub fn place_in_line(&self, url: &str) -> Option<usize> {
+        let mut waiting: Vec<&TransferRecord> = self
+            .transfers
+            .iter()
+            .filter(|job| job.state == TransferState::Queued)
+            .collect();
+        waiting.sort_by_key(|job| !job.priority);
+        waiting
+            .iter()
+            .position(|job| job.gallery.url == url)
+            .map(|index| index + 1)
     }
     pub fn matching_downloads(
         &self,
         tab: DownloadTab,
         group: Option<&str>,
         matches: impl Fn(&Gallery) -> bool,
+        offline: impl Fn(&Gallery) -> bool,
     ) -> HashSet<String> {
-        self.download_listing(tab, group, matches, None, |_| false)
-            .rows
+        self.download_list(tab, group, matches, offline)
             .into_iter()
             .map(|r| r.book.url.clone())
             .collect()
     }
-    fn download_listing(
+    pub fn download_list(
         &self,
         tab: DownloadTab,
         group: Option<&str>,
         matches: impl Fn(&Gallery) -> bool,
-        number: Option<usize>,
         offline: impl Fn(&Gallery) -> bool,
-    ) -> DownloadPage<'_> {
+    ) -> Vec<DownloadRow<'_>> {
         let options = &self.transfer_options;
         let mut items = Vec::new();
-        let mut counts = HashMap::new();
         let mut grouped: HashMap<&str, Vec<DownloadRow<'_>>> = HashMap::new();
         let mut saved = Vec::new();
         match tab {
@@ -145,15 +165,12 @@ impl Library {
                 }
             }
         }
-        for name in std::iter::once("").chain(options.groups.iter().map(String::as_str)) {
+        let mut named: Vec<&str> = options.groups.iter().map(String::as_str).collect();
+        if options.newest_group_first {
+            named.reverse();
+        }
+        for name in std::iter::once("").chain(named) {
             if let Some(mut members) = grouped.remove(name) {
-                counts.insert(name, members.len());
-                if number.is_some()
-                    && options.collapsed_groups.contains(name)
-                    && !options.groups.is_empty()
-                {
-                    members.truncate(1);
-                }
                 items.append(&mut members);
             }
         }
@@ -161,25 +178,6 @@ impl Library {
             items.append(&mut unmatched);
         }
         items.extend(saved);
-        let total = items.len();
-        let pages = total.div_ceil(DOWNLOAD_PAGE_SIZE);
-        let limit = if number.is_some() {
-            DOWNLOAD_PAGE_SIZE
-        } else {
-            total
-        };
-        let number = number.unwrap_or_default().min(pages.saturating_sub(1));
-        let rows = items
-            .into_iter()
-            .skip(number * DOWNLOAD_PAGE_SIZE)
-            .take(limit)
-            .collect();
-        DownloadPage {
-            rows,
-            total,
-            number,
-            pages,
-            counts,
-        }
+        items
     }
 }

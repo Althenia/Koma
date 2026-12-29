@@ -1,13 +1,18 @@
 use super::*;
+mod adoption;
+mod comic;
 mod downloads;
 mod recovery;
+pub use adoption::adopt_downloads;
+pub(crate) use comic::{COMIC_INFO, comic_info};
 pub use downloads::*;
 pub use recovery::*;
 use std::{
     fs::{self, File},
-    io::{ErrorKind, Read, Write},
+    io::{BufReader, BufWriter, ErrorKind, Read, Write},
     path::PathBuf,
 };
+use transport::Store;
 
 pub fn archive_path(g: &Gallery, folder: &Path) -> Result<PathBuf> {
     let url = Url::parse(&g.url)?;
@@ -41,7 +46,11 @@ fn read_image(file: impl Read) -> Result<Vec<u8>> {
 
 fn open_zip(file: File, pages: usize) -> Result<zip::ZipArchive<File>> {
     let zip = zip::ZipArchive::new(file)?;
-    ensure!(pages > 0 && zip.len() == pages, "Incomplete archive");
+    let described = usize::from(zip.index_for_name(COMIC_INFO).is_some());
+    ensure!(
+        pages > 0 && zip.len() == pages + described,
+        "Incomplete archive"
+    );
     Ok(zip)
 }
 
@@ -75,21 +84,35 @@ pub fn read_page(g: &Gallery, n: usize, folder: &Path) -> Result<Vec<u8>> {
     zip_page(&mut open_zip(file, g.pages)?, n.max(1))
 }
 
-fn prepare_page(mut bytes: Vec<u8>, png: bool) -> Result<(Vec<u8>, image::ImageFormat)> {
-    ensure!((bytes.len() as u64) <= MAX_IMAGE_BYTES, "Page too large");
-    let mut format = validate_image(&bytes)?;
-    let image = image::load_from_memory_with_format(&bytes, format)?;
-    if png && format == image::ImageFormat::WebP {
-        let mut out = Cursor::new(Vec::new());
-        format = image::ImageFormat::Png;
-        image.write_to(&mut out, format)?;
-        bytes = out.into_inner();
-        ensure!(
-            (bytes.len() as u64) <= MAX_IMAGE_BYTES,
-            "Converted page too large"
-        );
+fn page_format(file: &mut File) -> Result<image::ImageFormat> {
+    ensure!(file.metadata()?.len() <= MAX_IMAGE_BYTES, "Page too large");
+    file.rewind()?;
+    let format = validate_picture(BufReader::new(&mut *file))?;
+    file.rewind()?;
+    Ok(format)
+}
+
+fn decode_page(file: &mut File) -> Result<(image::ImageFormat, image::DynamicImage)> {
+    let format = page_format(file)?;
+    let picture = image::ImageReader::with_format(BufReader::new(file), format).decode()?;
+    Ok((format, picture))
+}
+
+fn prepare_page(file: &mut File, png: bool) -> Result<image::ImageFormat> {
+    let (format, picture) = decode_page(file)?;
+    if !png || format != image::ImageFormat::WebP {
+        return Ok(format);
     }
-    Ok((bytes, format))
+    file.clear()?;
+    let mut out = BufWriter::new(&mut *file);
+    picture.write_to(&mut out, image::ImageFormat::Png)?;
+    out.flush()?;
+    drop(out);
+    ensure!(
+        file.metadata()?.len() <= MAX_IMAGE_BYTES,
+        "Converted page too large"
+    );
+    Ok(image::ImageFormat::Png)
 }
 
 fn checkpoint(control: &TransferControl) -> Result<()> {
@@ -131,12 +154,19 @@ struct Export<'a> {
     staging: Option<&'a Path>,
     ticket: Option<u64>,
     replace: Option<Revision>,
+    comic_info: Option<String>,
+}
+
+fn from_memory(
+    mut fetch: impl FnMut(usize) -> Result<Vec<u8>>,
+) -> impl FnMut(usize, &mut File) -> Result<()> {
+    move |n, file| Ok(file.write_all(&fetch(n)?)?)
 }
 
 impl Export<'_> {
     fn write(
         &self,
-        mut fetch: impl FnMut(usize) -> Result<Vec<u8>>,
+        mut fetch: impl FnMut(usize, &mut File) -> Result<()>,
         mut progress: impl FnMut(usize) -> Result<()>,
     ) -> Result<()> {
         ensure!(self.pages > 0, "No pages");
@@ -155,20 +185,19 @@ impl Export<'_> {
                 let path = dir.join(format!("{n}.page"));
                 if path.try_exists()? {
                     ensure!(path.symlink_metadata()?.is_file(), "Invalid saved page");
-                    if prepare_page(read_image(File::open(&path)?)?, self.png).is_ok() {
+                    if decode_page(&mut File::open(&path)?).is_ok() {
                         progress(n)?;
                         continue;
                     }
                     fs::remove_file(&path)?;
                 }
-                let bytes = fetch(n).with_context(|| format!("Fetching page {n}"))?;
-                let (bytes, _) =
-                    prepare_page(bytes, self.png).with_context(|| format!("Checking page {n}"))?;
                 let mut temp = tempfile::Builder::new()
                     .prefix("koma-")
                     .suffix(".part")
                     .tempfile_in(dir)?;
-                temp.write_all(&bytes)?;
+                fetch(n, temp.as_file_mut()).with_context(|| format!("Fetching page {n}"))?;
+                prepare_page(temp.as_file_mut(), self.png)
+                    .with_context(|| format!("Checking page {n}"))?;
                 temp.as_file().sync_all()?;
                 temp.persist_noclobber(path).map_err(|e| e.error)?;
                 progress(n)?;
@@ -185,25 +214,31 @@ impl Export<'_> {
         }
         let options = zip::write::SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Stored);
+        let mut page = tempfile::tempfile_in(folder)?;
         for n in 1..=self.pages {
             checkpoint(self.control)?;
-            let (bytes, format) = if let Some(dir) = self.staging {
+            let format = if let Some(dir) = self.staging {
                 let path = dir.join(format!("{n}.page"));
                 ensure!(path.symlink_metadata()?.is_file(), "Invalid saved page");
-                let bytes = read_image(File::open(path)?)?;
-                let format = validate_image(&bytes)?;
-                (bytes, format)
+                page = File::open(path)?;
+                page_format(&mut page)?
             } else {
-                let bytes = fetch(n).with_context(|| format!("Fetching page {n}"))?;
-                prepare_page(bytes, self.png).with_context(|| format!("Checking page {n}"))?
+                page.clear()?;
+                fetch(n, &mut page).with_context(|| format!("Fetching page {n}"))?;
+                prepare_page(&mut page, self.png).with_context(|| format!("Checking page {n}"))?
             };
+            page.rewind()?;
             zip.start_file(format!("{n:04}.{}", format.extensions_str()[0]), options)?;
-            zip.write_all(&bytes)?;
+            std::io::copy(&mut page, &mut zip)?;
             if self.staging.is_none() {
                 progress(n)?;
             }
         }
         drop(fetch);
+        if let Some(description) = &self.comic_info {
+            zip.start_file(COMIC_INFO, options)?;
+            zip.write_all(description.as_bytes())?;
+        }
         checkpoint(self.control)?;
         zip.finish()?.sync_all()?;
         verify(part.reopen()?, self.pages, self.control, false)?;
@@ -232,8 +267,9 @@ pub fn archive_from_pages(
         staging: None,
         ticket: None,
         replace: None,
+        comic_info: None,
     }
-    .write(fetch, progress)
+    .write(from_memory(fetch), progress)
 }
 
 pub fn archive(
@@ -271,7 +307,7 @@ fn clear_staging(staging: &Path, pages: usize) -> Result<()> {
 fn transfer(
     job: &TransferRecord,
     control: &TransferControl,
-    fetch: impl FnMut(usize) -> Result<Vec<u8>>,
+    fetch: impl FnMut(usize, &mut File) -> Result<()>,
     mut progress: impl FnMut(usize),
     retain_failed: bool,
 ) -> Result<TransferState> {
@@ -311,6 +347,7 @@ fn transfer(
             } else {
                 None
             },
+            comic_info: job.plan.tags_in_zip.then(|| comic_info(&job.gallery)),
         }
         .write(fetch, |n| {
             if n > job.done {
@@ -339,6 +376,6 @@ pub fn run_transfer(
     fetch: impl FnMut(usize) -> Result<Vec<u8>>,
     progress: impl FnMut(usize),
 ) -> TransferState {
-    transfer(job, control, fetch, progress, false)
+    transfer(job, control, from_memory(fetch), progress, false)
         .unwrap_or_else(|error| TransferState::Failed(format!("{error:#}")))
 }

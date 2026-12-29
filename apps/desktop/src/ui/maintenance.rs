@@ -1,14 +1,16 @@
 use super::*;
-use koma_domain::maintenance::{FrameLimit, Journal, Level, Notice, Release};
+use crate::ui::settings::actions;
+use koma_desktop::{
+    pictures::size_text,
+    update::{self, GitHub, Outcome},
+};
+use koma_domain::maintenance::{FrameLimit, Journal, Level, Note, Notice, Release};
 #[cfg(windows)]
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::{
     cell::Cell,
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
-};
-use ureq::{
-    Agent,
-    tls::{RootCerts, TlsConfig, TlsProvider},
 };
 #[cfg(windows)]
 use windows_sys::Win32::Graphics::Gdi::{
@@ -26,43 +28,47 @@ fn now() -> i64 {
         .as_secs() as i64
 }
 
-fn latest() -> Result<Release, &'static str> {
-    let config = Agent::config_builder()
-        .max_redirects(0)
-        .https_only(true)
-        .http_status_as_error(false)
-        .proxy(None)
-        .user_agent(if cfg!(target_os = "macos") {
-            "Koma-macOS"
-        } else {
-            "Koma-Windows"
-        })
-        .timeout_global(Some(Duration::from_secs(15)))
-        .tls_config(
-            TlsConfig::builder()
-                .provider(TlsProvider::NativeTls)
-                .root_certs(RootCerts::PlatformVerifier)
-                .build(),
-        )
-        .build();
-    let mut response = Agent::new_with_config(config)
-        .get("https://api.github.com/repos/Althenia/Koma/releases/latest")
-        .header("Accept", "application/vnd.github+json")
-        .call()
-        .map_err(|_| "Could not reach GitHub. Check your connection and try again.")?;
-    match response.status().as_u16() {
-        200 => {}
-        404 => return Err("No public Koma release is available to compare."),
-        403 | 429 => return Err("GitHub declined the check. Try again later."),
-        _ => return Err("GitHub did not return release information."),
-    }
-    let data = response
-        .body_mut()
-        .with_config()
-        .limit(512 * 1024)
-        .read_to_vec()
-        .map_err(|_| "Could not read the release information.")?;
-    Release::compare(VERSION, &data).ok_or("GitHub returned an unrecognized release version.")
+pub(super) fn downloads() -> PathBuf {
+    root().join("updates")
+}
+
+fn program() -> Outcome<PathBuf> {
+    std::env::current_exe().map_err(|_| "Koma couldn't find its own folder.")
+}
+
+struct Offer {
+    release: Release,
+    place: Outcome<()>,
+}
+
+fn release_source(cx: &App) -> GitHub {
+    cx.global::<ReleaseSource>().0.clone()
+}
+
+fn look(github: GitHub) -> Outcome<Option<Offer>> {
+    let program = program()?;
+    let release = github.newest(VERSION, &program)?;
+    Ok(release.map(|release| Offer {
+        release,
+        place: update::check_place(&program),
+    }))
+}
+
+#[derive(Default)]
+struct Loading {
+    stop: AtomicBool,
+    done: AtomicU64,
+}
+
+#[derive(Default)]
+enum Step {
+    #[default]
+    Offered,
+    Loading(Arc<Loading>),
+    Ready {
+        later: bool,
+    },
+    Failed(&'static str),
 }
 
 #[cfg(windows)]
@@ -132,7 +138,8 @@ pub(super) struct Maintenance {
     observed: Option<(usize, Instant)>,
     frame_pending: Cell<bool>,
     checking: bool,
-    result: Option<(i64, Result<Release, &'static str>)>,
+    result: Option<(i64, Outcome<Option<Offer>>)>,
+    step: Step,
     sender: Option<Sender<LogAction>>,
     logs: Option<Journal>,
     error: Option<&'static str>,
@@ -141,24 +148,7 @@ pub(super) struct Maintenance {
     clearing: bool,
 }
 
-fn selected(on: bool) -> ButtonKind {
-    if on {
-        ButtonKind::Selected
-    } else {
-        ButtonKind::Secondary
-    }
-}
-
 impl Desk {
-    pub(super) fn gallery_motion(&self) -> bool {
-        let count = match self.tab {
-            0 => self.lib.entries.len(),
-            3 => self.lib.transfers.len(),
-            tab => self.shelves[tab].items.len(),
-        };
-        self.lib.maintenance.animate_gallery(self.motion, count)
-    }
-
     pub(super) fn clear_cached_images(&mut self, cx: &mut App) {
         self.clear_images(cx);
         self.status = "Cleared cached images. Saved books are intact.".into();
@@ -169,10 +159,14 @@ impl Desk {
             || self.active.is_some()
             || !matches!(
                 self.settings.section,
-                settings::Section::Storage | settings::Section::Maintenance
+                settings::Section::Storage | settings::Section::Help
             )
             || e.keystroke.key != "i"
-            || e.keystroke.modifiers != Modifiers::control_shift()
+            || e.keystroke.modifiers
+                != (Modifiers {
+                    shift: true,
+                    ..Modifiers::secondary_key(cx)
+                })
             || e.prefer_character_input
         {
             return false;
@@ -280,8 +274,8 @@ impl Desk {
             Notice::Started,
             self.maintenance.started,
         ));
-        if self.lib.maintenance.automatic {
-            self.check_version(cx);
+        if let Some(github) = release_source(cx).on_start(&self.lib.maintenance) {
+            self.check_version(github, true, cx);
         }
     }
 
@@ -308,25 +302,20 @@ impl Desk {
         self.note(Notice::SaveFailed);
     }
 
-    fn check_version(&mut self, cx: &mut Context<Self>) {
+    fn check_version(&mut self, github: GitHub, at_start: bool, cx: &mut Context<Self>) {
         if self.maintenance.checking {
             return;
         }
         self.maintenance.checking = true;
         self.maintenance.result = None;
-        let task = cx.background_spawn(async { latest() });
+        self.maintenance.step = Step::Offered;
+        let task = cx.background_spawn(async move { look(github) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |s, cx| {
                 s.maintenance.checking = false;
-                if let Ok(release) = &result
-                    && release.newer
-                    && s.status.is_empty()
-                {
-                    s.status = format!(
-                        "Koma {} is available. See Settings for details.",
-                        release.version
-                    );
+                if let Ok(Some(offer)) = &result {
+                    s.announce(&offer.release.version, at_start);
                 }
                 s.note(if result.is_ok() {
                     Notice::Checked
@@ -340,182 +329,472 @@ impl Desk {
         .detach();
     }
 
-    pub(super) fn maintenance_settings(&self, cx: &Context<Self>) -> AnyElement {
+    fn announce(&mut self, version: &str, at_start: bool) {
+        if self.lib.announced_update.as_deref() == Some(version)
+            || at_start && !self.status.is_empty()
+        {
+            return;
+        }
+        if at_start {
+            self.status = format!("Koma {version} is available. Open Settings, Updates and help.");
+        }
+        self.lib.announced_update = Some(version.to_owned());
+        self.save();
+    }
+
+    fn load_update(&mut self, cx: &mut Context<Self>) {
+        let Some((_, Ok(Some(offer)))) = &self.maintenance.result else {
+            return;
+        };
+        if matches!(self.maintenance.step, Step::Loading(_) | Step::Ready { .. }) {
+            return;
+        }
+        let release = offer.release.clone();
+        let loading = Arc::new(Loading::default());
+        self.maintenance.step = Step::Loading(loading.clone());
+        let working = loading.clone();
+        let github = release_source(cx);
+        let task = cx.background_spawn(async move {
+            update::prepare(
+                &github,
+                &program()?,
+                VERSION,
+                &release,
+                &downloads(),
+                &working.stop,
+                |done| working.done.store(done, Ordering::Relaxed),
+            )
+        });
+        let seen = loading.clone();
+        cx.spawn(async move |this, cx| {
+            let mut shown = 0;
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(250))
+                    .await;
+                let done = seen.done.load(Ordering::Relaxed);
+                let going = this.update(cx, |s, cx| {
+                    if done != shown {
+                        cx.notify();
+                    }
+                    s.loading(&seen)
+                });
+                if !going.unwrap_or_default() {
+                    break;
+                }
+                shown = done;
+            }
+        })
+        .detach();
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |s, cx| {
+                if s.loading(&loading) {
+                    s.maintenance.step = match result {
+                        Ok(()) => Step::Ready { later: false },
+                        Err(update::STOPPED) => Step::Offered,
+                        Err(reason) => Step::Failed(reason),
+                    };
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn loading(&self, this: &Arc<Loading>) -> bool {
+        matches!(&self.maintenance.step, Step::Loading(now) if Arc::ptr_eq(now, this))
+    }
+
+    fn restart_updated(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.prepare_close(w, cx) {
+            return;
+        }
+        match program().and_then(|program| update::hand_over(&program)) {
+            Ok(()) => w.remove_window(),
+            Err(reason) => self.maintenance.step = Step::Failed(reason),
+        }
+    }
+
+    fn releases_button(&self, cx: &Context<Self>) -> AnyElement {
+        self.button(
+            cx,
+            "updates-page",
+            ButtonKind::Secondary,
+            "Open releases page",
+            |_, _, cx| cx.open_url(update::RELEASES),
+        )
+    }
+
+    fn dismiss_update(&self, cx: &Context<Self>) -> AnyElement {
+        self.button(
+            cx,
+            "updates-dismiss",
+            ButtonKind::Quiet,
+            "Dismiss",
+            |s, _, _| {
+                s.maintenance.result = None;
+                s.maintenance.step = Step::Offered;
+            },
+        )
+    }
+
+    fn update_rows(&self, cx: &Context<Self>) -> Vec<AnyElement> {
+        let t = self.theme();
+        let release = match &self.maintenance.result {
+            Some((_, Ok(Some(offer)))) => &offer.release,
+            _ => return vec![],
+        };
+        let place = match &self.maintenance.result {
+            Some((_, Ok(Some(offer)))) => offer.place,
+            _ => Ok(()),
+        };
+        let size = release.file.size;
+        let mut progress = None;
+        let mut buttons = actions();
+        let hint = match (&self.maintenance.step, place) {
+            (Step::Loading(loading), _) => {
+                let done = loading.done.load(Ordering::Relaxed);
+                progress = Some(progress_cells(
+                    (done / 1024) as usize,
+                    (size / 1024).max(1) as usize,
+                    t.accent,
+                    t,
+                ));
+                let stopping = loading.stop.load(Ordering::Relaxed);
+                if !stopping {
+                    let loading = loading.clone();
+                    buttons = buttons.child(self.button(
+                        cx,
+                        "updates-stop",
+                        ButtonKind::Secondary,
+                        "Stop",
+                        move |_, _, _| loading.stop.store(true, Ordering::Relaxed),
+                    ));
+                }
+                if stopping {
+                    self.tr("Stopping…").to_owned()
+                } else if done >= size {
+                    self.tr("Checking the download…").to_owned()
+                } else {
+                    self.tr("{done} of {size}")
+                        .replace("{done}", &size_text(done))
+                        .replace("{size}", &size_text(size))
+                }
+            }
+            (Step::Ready { later }, _) => {
+                if !later {
+                    buttons = buttons.child(self.button(
+                        cx,
+                        "updates-later",
+                        ButtonKind::Quiet,
+                        "Later",
+                        |s, _, _| s.maintenance.step = Step::Ready { later: true },
+                    ));
+                }
+                buttons = buttons.child(self.button(
+                    cx,
+                    "updates-restart",
+                    if *later {
+                        ButtonKind::Secondary
+                    } else {
+                        ButtonKind::Primary
+                    },
+                    "Restart now",
+                    Self::restart_updated,
+                ));
+                self.tr("Ready. Koma saves your library, then opens again as the new version.")
+                    .to_owned()
+            }
+            (Step::Offered, Err(reason)) => {
+                buttons = buttons
+                    .child(self.dismiss_update(cx))
+                    .child(self.releases_button(cx));
+                self.tr(reason).to_owned()
+            }
+            (step, _) => {
+                buttons = buttons
+                    .child(self.dismiss_update(cx))
+                    .child(self.releases_button(cx))
+                    .child(self.button(
+                        cx,
+                        "updates-install",
+                        ButtonKind::Primary,
+                        "Update",
+                        |s, _, cx| s.load_update(cx),
+                    ));
+                match step {
+                    Step::Failed(reason) => self.tr(reason).to_owned(),
+                    _ => size_text(size),
+                }
+            }
+        };
+        let mut rows = vec![setting_row(
+            format!("Koma {}", release.version),
+            hint,
+            buttons.into_any_element(),
+            t,
+        )];
+        rows.extend(progress.map(|cells| cells.my(px(12.)).into_any_element()));
+        if !release.notes.is_empty() {
+            let mut notes = column()
+                .gap(px(6.))
+                .py(px(14.))
+                .border_b_1()
+                .border_color(rgb(t.rule))
+                .child(title("What's new"));
+            for note in &release.notes {
+                notes = notes.child(match note {
+                    Note::Heading(text) => title(text).mt(px(8.)),
+                    Note::Point(text) => div()
+                        .flex()
+                        .gap(px(10.))
+                        .text_color(rgb(t.second))
+                        .child("•")
+                        .child(div().flex_1().min_w_0().child(text.clone())),
+                    Note::Text(text) => div().text_color(rgb(t.second)).child(text.clone()),
+                });
+            }
+            rows.push(notes.into_any_element());
+        }
+        rows
+    }
+
+    pub(super) fn maintenance_settings(&self, cx: &Context<Self>) -> Div {
         let t = self.theme();
         let p = self.lib.maintenance;
         let m = &self.maintenance;
-        let mut updates = row().flex_wrap().child(self.button(
-            cx,
-            "updates-launch",
-            selected(p.automatic),
-            if p.automatic {
-                "Check at launch: on"
-            } else {
-                "Check at launch: off"
-            },
-            |s, _, _| {
-                s.lib.maintenance.automatic = !s.lib.maintenance.automatic;
-                s.save();
-            },
-        ));
-        if m.checking {
-            updates = updates.child(meta("Checking GitHub…", t));
-        } else {
-            updates = updates.child(self.button(
+        let mut look = actions();
+        if let Some((_, Err(_))) = m.result {
+            look = look
+                .child(self.dismiss_update(cx))
+                .child(self.releases_button(cx));
+        }
+        if !m.checking && !matches!(m.step, Step::Loading(_) | Step::Ready { .. }) {
+            look = look.child(self.button(
                 cx,
                 "updates-now",
                 ButtonKind::Secondary,
-                "Check for updates",
-                |s, _, cx| s.check_version(cx),
+                "Look for updates",
+                |s, _, cx| s.check_version(release_source(cx), false, cx),
             ));
         }
-        let mut page = column()
-            .gap_3()
-            .child(title(format!("Updates · Koma {VERSION}")))
-            .child(meta(
-                "Checks public release information on GitHub. Nothing is installed.",
-                t,
-            ))
-            .child(updates);
-        if let Some((at, result)) = &m.result {
-            let message = match result {
-                Ok(r) if r.newer => format!("Koma {} is available.", r.version),
-                Ok(r) => format!("No newer release. Latest: {}.", r.version),
-                Err(msg) => msg.to_string(),
-            };
-            page = page.child(
-                row()
-                    .flex_wrap()
-                    .child(meta(format!("{} · {message}", p.timestamp(*at)), t))
-                    .child(self.button(
-                        cx,
-                        "updates-dismiss",
-                        ButtonKind::Quiet,
-                        "Dismiss",
-                        |s, _, _| s.maintenance.result = None,
-                    )),
-            );
-        }
-        let mut rates = row().flex_wrap();
-        for limit in [
+        let answer = match &m.result {
+            _ if m.checking => self.tr("Asking GitHub…").to_owned(),
+            Some((at, result)) => {
+                let answer = match result {
+                    Ok(Some(_)) => "A newer version is available",
+                    Ok(None) => "The newest version",
+                    Err(reason) => *reason,
+                };
+                format!("{} · {}", p.timestamp(*at), self.tr(answer))
+            }
+            None => String::new(),
+        };
+        let rates: Vec<_> = [
             FrameLimit::Display,
             FrameLimit::Fps30,
             FrameLimit::Fps60,
             FrameLimit::Fps120,
-        ] {
-            if !limit.supported(m.hz) {
-                continue;
-            }
-            let label = limit
-                .fps()
-                .map_or_else(|| "Display rate".to_string(), |rate| format!("{rate} fps"));
-            rates = rates.child(self.button(
-                cx,
-                format!("frame-{limit:?}"),
-                selected(p.frames == limit),
-                label,
-                move |s, _, _| {
-                    s.lib.maintenance.frames = limit;
-                    s.save();
-                },
-            ));
-        }
-        let hz = m.hz.map_or_else(
-            || "Refresh rate unavailable".to_string(),
-            |hz| format!("Display: {hz} Hz"),
+        ]
+        .into_iter()
+        .filter(|limit| limit.supported(m.hz))
+        .collect();
+        let chosen = rates
+            .iter()
+            .position(|l| *l == p.frames)
+            .unwrap_or_default();
+        let labels = rates
+            .iter()
+            .map(|limit| {
+                let label = limit.fps().map_or_else(
+                    || self.tr("Display rate").to_owned(),
+                    |rate| format!("{rate} fps"),
+                );
+                (format!("frame-{limit:?}"), label)
+            })
+            .collect();
+        let rate = self.pick(
+            cx,
+            "frame-limit",
+            "Limit effects on this screen",
+            labels,
+            chosen,
+            move |s, i, _, _| {
+                s.lib.maintenance.frames = rates[i];
+                s.save();
+            },
         );
-        page = page
-            .child(title("Animation frame limit"))
-            .child(meta(
-                format!("{hz} · Applies to cover and command animations only."),
+        const LIMITS: [Option<usize>; 5] = [Some(25), Some(50), Some(100), Some(250), None];
+        let covers = self.pick(
+            cx,
+            "gallery-limit",
+            "Most books with cover effects",
+            LIMITS
+                .iter()
+                .map(|limit| {
+                    let label =
+                        limit.map_or_else(|| self.tr("No limit").to_owned(), |n| n.to_string());
+                    (format!("gallery-limit-{limit:?}"), label)
+                })
+                .collect(),
+            LIMITS
+                .iter()
+                .position(|limit| *limit == p.gallery_limit)
+                .unwrap_or(LIMITS.len()),
+            |s, i, _, _| {
+                s.lib.maintenance.gallery_limit = LIMITS[i];
+                s.save();
+            },
+        );
+        const LEVELS: [Level; 3] = [Level::Off, Level::Errors, Level::Detailed];
+        let level = self.pick(
+            cx,
+            "logging",
+            "Write a log",
+            LEVELS
+                .iter()
+                .zip(["Off", "Errors only", "Detailed"])
+                .map(|(level, label)| (format!("logging-{level:?}"), self.tr(label).to_owned()))
+                .collect(),
+            LEVELS
+                .iter()
+                .position(|l| *l == p.logging)
+                .unwrap_or_default(),
+            |s, i, _, _| {
+                if s.lib.maintenance.logging != LEVELS[i] {
+                    s.lib.maintenance.logging = LEVELS[i];
+                    s.note(Notice::LoggingEnabled);
+                    s.save();
+                }
+            },
+        );
+        let zone = self.choices(
+            cx,
+            "clock",
+            &["Local time", "UTC"],
+            usize::from(p.utc),
+            |s, i, _, _| {
+                s.lib.maintenance.utc = i == 1;
+                s.save();
+            },
+        );
+        let summary = format!(
+            "{}\nLibrary: {} · Transfers: {} · Active: {}\nWindow: {:.0} × {:.0} · Motion: {}",
+            crate::version_line(),
+            self.lib.entries.len(),
+            self.lib.transfers.len(),
+            self.active_downloads(),
+            self.viewport.0,
+            self.viewport.1,
+            if self.motion { "on" } else { "off" }
+        );
+        let diagnostics = self.button(
+            cx,
+            "copy-version",
+            ButtonKind::Secondary,
+            "Copy",
+            move |s, _, c| {
+                s.status = if copy_text(&summary, c) {
+                    "Copied version, counts and window settings only."
+                } else {
+                    CLIPBOARD_BUSY
+                }
+                .into();
+            },
+        );
+        let keys = self.button(cx, "all-keys", ButtonKind::Secondary, "Show", |s, w, c| {
+            s.toggle_layer("keys-everywhere", w, c)
+        });
+        let licenses = self.button(cx, "credits", ButtonKind::Secondary, "Show", |s, _, c| {
+            let found = std::env::current_exe().ok().and_then(|p| {
+                let dir = p.parent()?;
+                let direct = dir.join("docs").join("LICENSES.md");
+                if direct.is_file() {
+                    return Some(direct);
+                }
+                let bundled = dir
+                    .parent()?
+                    .join("Resources")
+                    .join("docs")
+                    .join("LICENSES.md");
+                bundled.is_file().then_some(bundled)
+            });
+            if let Some(path) = found {
+                c.open_with_system(&path);
+            } else {
+                s.status = "License notices are in docs in the Koma package.".into();
+            }
+        });
+        let mut page = column()
+            .child(setting_row(
+                format!("Koma {VERSION}"),
+                answer,
+                look.into_any_element(),
                 t,
             ))
-            .child(rates);
-        if !p.frames.supported(m.hz) {
-            page = page.child(meta("Saved limit unavailable on this display.", t));
-        }
-        let mut limits = row().flex_wrap();
-        for limit in [Some(25usize), Some(50), Some(100), Some(250), None] {
-            let label = limit.map_or_else(|| "No limit".to_string(), |n| n.to_string());
-            limits = limits.child(self.button(
+            .children(self.update_rows(cx))
+            .child(self.toggle_row(
                 cx,
-                format!("gallery-limit-{limit:?}"),
-                selected(p.gallery_limit == limit),
-                label,
-                move |s, _, _| {
-                    s.lib.maintenance.gallery_limit = limit;
+                "updates-launch",
+                "Look when Koma starts",
+                "",
+                p.automatic,
+                |s, _, _| {
+                    s.lib.maintenance.automatic = !s.lib.maintenance.automatic;
                     s.save();
                 },
-            ));
+            ))
+            .child(setting_row("Keys", "", keys, t));
+        if self.layer_open("keys-everywhere") {
+            for (key, label) in [
+                ("Ctrl+K", "Commands"),
+                ("Ctrl+F", "Search"),
+                ("Ctrl+1–9", "Places"),
+                ("F11", "Full screen"),
+                ("← →", "Turn pages"),
+                ("Home / End", "First / last"),
+                ("S", "Spread"),
+                ("R", "Direction"),
+                ("F", "Fit"),
+                ("O", "Import"),
+                ("Esc", "Back"),
+            ] {
+                page = page.child(setting_row(
+                    label,
+                    "",
+                    key_hint(key, t).into_any_element(),
+                    t,
+                ));
+            }
         }
-        let scope = "Counts the current list, or the full library on Home. Reduce motion always takes priority.";
-        page = page
-            .child(title("Maximum galleries for cover animations"))
-            .child(meta(scope, t))
-            .child(limits);
-        let mut levels = row().flex_wrap();
-        for (level, label) in [
-            (Level::Off, "Off"),
-            (Level::Errors, "Errors only"),
-            (Level::Detailed, "Detailed"),
-        ] {
-            levels = levels.child(self.button(
-                cx,
-                format!("logging-{level:?}"),
-                selected(p.logging == level),
-                label,
-                move |s, _, _| {
-                    if s.lib.maintenance.logging != level {
-                        s.lib.maintenance.logging = level;
-                        s.note(Notice::LoggingEnabled);
-                        s.save();
-                    }
-                },
-            ));
-        }
-        let mut zones = row().flex_wrap().child(title("Timestamps"));
-        for (utc, label) in [(false, "Local time"), (true, "UTC")] {
-            zones = zones.child(self.button(
-                cx,
-                format!("clock-{utc}"),
-                selected(p.utc == utc),
-                label,
-                move |s, _, _| {
-                    s.lib.maintenance.utc = utc;
-                    s.save();
-                },
-            ));
-        }
-        let details = "Keeps up to 128 events. Errors cover saves and update checks. Detailed adds launches, logging changes and successful checks. No titles, paths or accounts.";
-        let mut clocks = column().gap_2().child(zones).child(meta(
-            format!("Koma started · {}", p.timestamp(m.started)),
+        page.child(setting_row(
+            "Write a log",
+            "Stays on this computer. No titles, paths or accounts.",
+            level,
             t,
-        ));
-        if let Ok(at @ 1..) = i64::try_from(self.lib.last_notice_check) {
-            clocks = clocks.child(meta(
-                format!("Last reminder check · {}", p.timestamp(at)),
-                t,
-            ));
-        }
-        page.child(clocks)
-            .child(title("Image cache"))
-            .child(
-                row()
-                    .flex_wrap()
-                    .child(self.button(
-                        cx,
-                        "maintenance-clear-images",
-                        ButtonKind::Secondary,
-                        "Clear image cache",
-                        |s, _, cx| s.clear_cached_images(cx),
-                    ))
-                    .child(meta("Ctrl+Shift+I · Saved books stay on disk.", t)),
-            )
-            .child(title("Local diagnostics"))
-            .child(meta(details, t))
-            .child(levels)
-            .child(self.log_list(cx))
-            .into_any_element()
+        ))
+        .child(setting_row("Diagnostics", "", diagnostics, t))
+        .child(setting_row("Times in the log", "", zone, t))
+        .child(self.log_list(cx))
+        .child(setting_row(
+            "Limit effects on this screen",
+            m.hz.map_or_else(String::new, |hz| format!("{hz} Hz")),
+            rate,
+            t,
+        ))
+        .child(setting_row(
+            "Most books with cover effects",
+            "Counts the list on screen, or the whole library on Home",
+            covers,
+            t,
+        ))
+        .child(setting_row(
+            "Thanks and licenses",
+            "Koma by Althenia. Built with GPUI. Geist and Geist Pixel by Vercel.",
+            licenses,
+            t,
+        ))
     }
 
     fn log_list(&self, cx: &Context<Self>) -> AnyElement {
@@ -527,7 +806,7 @@ impl Desk {
         }
         if let Some(error) = m.error {
             list = list
-                .child(meta(error, t).text_color(rgb(t.danger)))
+                .child(meta(error, t).text_color(rgb(t.coral)))
                 .child(row().child(self.button(
                     cx,
                     "logs-retry",
@@ -546,7 +825,7 @@ impl Desk {
                     format!(
                         "{} · {}",
                         self.lib.maintenance.timestamp(*at),
-                        notice.label()
+                        self.tr(notice.label())
                     ),
                     t,
                 ));

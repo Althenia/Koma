@@ -33,7 +33,8 @@ mod queue;
 use bot::BotRoute;
 pub use bot::{Bot, CheckIn, Protocol};
 pub use jobs::{ArchiveJob, Progress};
-pub use queue::{ArchiveQueue, JobState};
+pub use koma_domain::KeptArchive;
+pub use queue::{ArchiveQueue, Ask, JobState, open_torrent};
 
 #[cfg(not(test))]
 use account::session;
@@ -116,6 +117,16 @@ pub struct Listing {
     offers: Vec<Offer>,
 }
 
+#[derive(Debug)]
+struct Expired;
+impl std::fmt::Display for Expired {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("File or session expired. Refresh before authorizing another request.")
+    }
+}
+
+impl std::error::Error for Expired {}
+
 fn check(cancel: &AtomicBool) -> Result<()> {
     ensure!(
         !cancel.load(Ordering::Acquire),
@@ -129,9 +140,7 @@ fn send(req: Request<Vec<u8>>) -> Result<Response<Body>> {
     let (mut client, _, generation) = super::connection::snapshot()?;
     if let Some(BotRoute(false)) = req.extensions().get::<BotRoute>() {
         let limits = client.config().timeouts();
-        client = ureq::Agent::config_builder()
-            .max_redirects(0)
-            .https_only(true)
+        client = super::connection::requests()
             .proxy(None)
             .timeout_global(limits.global)
             .timeout_connect(limits.connect)
@@ -165,7 +174,7 @@ static KEYS: LazyLock<RandomState> = LazyLock::new(RandomState::new);
 fn auth(site: Site) -> Result<(u64, Header)> {
     let header = account::header(site, &session(site)?);
     ensure!(
-        header.is_some() || site == Site::Eh,
+        header.is_some(),
         "Sign in to {} to request files.",
         site.name()
     );
@@ -195,7 +204,7 @@ fn exchange(url: &Url, account: Option<(Site, u64)>, form: Option<&str>) -> Resu
     match response.status().as_u16() {
         200 => Ok(response.into_body()),
         401 | 403 => bail!("Access denied. Check your sign-in and download permissions."),
-        404 | 410 => bail!("File or session expired. Refresh before authorizing another request."),
+        404 | 410 => Err(Expired.into()),
         429 => bail!("Too many requests. Try again later."),
         n => bail!("Provider returned HTTP {n}. Check provider status before submitting again."),
     }
@@ -252,8 +261,8 @@ fn file_url(site: Site, raw: &str, torrent: bool) -> Result<Url> {
     let host = url.host_str().context("Unknown file server")?;
     let allowed = match site {
         Site::Nh => host == "nhentai.net" || host.ends_with(".nhentai.net"),
-        Site::Eh | Site::Ex if torrent => host == "ehtracker.org" || host == site.host(),
-        Site::Eh | Site::Ex => {
+        Site::Ex if torrent => host == "ehtracker.org" || host == site.host(),
+        Site::Ex => {
             host == site.host()
                 || host.ends_with(".e-hentai.org")
                 || host.ends_with(".exhentai.org")
@@ -470,6 +479,14 @@ impl Listing {
     pub fn offers(&self) -> &[Offer] {
         &self.offers
     }
+    pub fn preferred(&self, original: bool) -> Option<usize> {
+        let place = |wanted: &dyn Fn(&Action) -> bool| {
+            self.offers.iter().position(|offer| wanted(&offer.action))
+        };
+        place(&|action| matches!(action, Action::Continue(_)))
+            .or_else(|| place(&|action| *action == Action::Unlock(original)))
+            .or_else(|| place(&|action| matches!(action, Action::Bot(_) | Action::Issue("zip"))))
+    }
     pub fn balance(&self) -> &str {
         &self.balance
     }
@@ -482,7 +499,7 @@ impl Listing {
         progress: impl FnMut(u64),
     ) -> Result<Outcome> {
         let mut progress = progress;
-        self.job(index, folder)?.run(cancel, 0, false, |p| {
+        self.job(index, folder, false)?.run(cancel, 0, false, |p| {
             if let Progress::Bytes(n) = p {
                 progress(n)
             }
@@ -533,14 +550,17 @@ mod tests {
     pub(super) fn send(req: Request<Vec<u8>>) -> Result<Response<Body>> {
         HTTP.with_borrow_mut(|f| {
             f.sent.push(req);
-            Ok(Response::new(Body::builder().data(
-                f.replies.pop_front().expect("unexpected source request"),
-            )))
+            let data = f.replies.pop_front().expect("unexpected source request");
+            let status = if data == GONE.as_bytes() { 410 } else { 200 };
+            let mut response = Response::new(Body::builder().data(data));
+            *response.status_mut() = ureq::http::StatusCode::from_u16(status)?;
+            Ok(response)
         })
     }
     pub(super) fn change_login() {
         HTTP.with_borrow_mut(|f| f.changed = true);
     }
+    pub(super) const GONE: &str = "410 Gone";
     pub(super) fn reply(data: impl Into<Vec<u8>>) {
         HTTP.with_borrow_mut(|f| f.replies.push_back(data.into()));
     }
@@ -562,7 +582,7 @@ mod tests {
             cover: String::new(),
         }
     }
-    pub(super) const DETAILS: &str = r#"<div id="gd5"><a onclick="popUp('https://e-hentai.org/archiver.php?gid=7&amp;token=abc&amp;or=15')">Archive</a></div>"#;
+    pub(super) const DETAILS: &str = r#"<div id="gd5"><a onclick="popUp('https://exhentai.org/archiver.php?gid=7&amp;token=abc&amp;or=15')">Archive</a></div>"#;
     pub(super) const QUOTE: &str = r#"<div id="db"><div><div><div><strong>12 GP</strong></div><p><strong>1 MB</strong></p><form><input name="dltype" value="org"><div><input value="Download Original Archive"></div></form></div><div></div><div><div><strong>Free!</strong></div><p><strong>500 KB</strong></p><form><input name="dltype" value="res"><div><input value="Download Resample Archive"></div></form></div></div><p></p><p></p><p>You have 3,500 GP and 8 Credits</p><table><tr><td><p><a onclick="return do_hath('1280')">1280 px</a></p><p></p><p>1 MB</p><p></p><p>3 GP</p></td></tr></table></div>"#;
     pub(super) fn archive() -> Result<Vec<u8>> {
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -575,7 +595,7 @@ mod tests {
     #[test]
     fn preview_is_read_only_and_changed_cost_or_account_stops_authorization() -> Result<()> {
         let dir = tempfile::tempdir()?;
-        let g = book(Site::Eh);
+        let g = book(Site::Ex);
         for changed_account in [false, true] {
             reply(DETAILS);
             reply(QUOTE);
@@ -601,7 +621,7 @@ mod tests {
     #[test]
     fn official_zip_is_separate_validated_readable_and_retained_on_extraction() -> Result<()> {
         let dir = tempfile::tempdir()?;
-        let g = book(Site::Eh);
+        let g = book(Site::Ex);
         let managed = crate::archive_path(&g, dir.path())?;
         fs::write(&managed, b"saved")?;
         reply(DETAILS);
@@ -663,7 +683,7 @@ mod tests {
             reply(quote);
             reply(quote);
             reply("<div id='db'><p>Request processed</p></div>");
-            let list = preview(&book(Site::Eh), Source::Archives)?;
+            let list = preview(&book(Site::Ex), Source::Archives)?;
             let i = list.offers().len() - 1;
             assert!(matches!(
                 list.authorize(i, dir.path(), &AtomicBool::new(false), |_| {})?,
@@ -773,12 +793,12 @@ mod tests {
     #[test]
     fn foreign_or_mismatched_archiver_cannot_receive_a_request() {
         for bad in [
-            DETAILS.replace("e-hentai.org", "e-hentai.org.invalid"),
+            DETAILS.replace("exhentai.org", "exhentai.org.invalid"),
             DETAILS.replace("gid=7", "gid=9"),
             DETAILS.replace("token=abc", "token=wrong"),
         ] {
             reply(bad);
-            assert!(preview(&book(Site::Eh), Source::Archives).is_err());
+            assert!(preview(&book(Site::Ex), Source::Archives).is_err());
             assert_eq!(sent().len(), 1);
         }
     }

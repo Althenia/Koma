@@ -1,5 +1,13 @@
 use super::*;
 use argon2::{Argon2, Params, PasswordHash, PasswordHasher, PasswordVerifier};
+#[cfg(target_os = "macos")]
+use koma_provider::vault;
+#[cfg(target_os = "macos")]
+use objc2::{
+    msg_send,
+    rc::Retained,
+    runtime::{AnyClass, AnyObject, Bool},
+};
 #[cfg(windows)]
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 #[cfg(windows)]
@@ -18,7 +26,7 @@ type Outcome<T> = Result<T, &'static str>;
 #[cfg(windows)]
 const VAULT: &str = "Cannot read the app lock. Check Windows Credential Manager and retry.";
 #[cfg(target_os = "macos")]
-const VAULT: &str = "Cannot read the app lock. Check macOS Keychain and retry.";
+const VAULT: &str = "Cannot read the app lock. Delete app-lock.json in ~/Library/Application Support/Koma and retry.";
 #[cfg(windows)]
 const SAVE: &str = "Windows could not save this change. The previous lock still applies.";
 #[cfg(target_os = "macos")]
@@ -26,14 +34,20 @@ const SAVE: &str = "macOS could not save this change. The previous lock still ap
 #[cfg(windows)]
 const NO_HELLO: &str = "Windows Hello is unavailable. Use the app password.";
 #[cfg(target_os = "macos")]
-const NO_HELLO: &str = "Biometric unlock is unavailable. Use the app password.";
+const NO_HELLO: &str = "Touch ID is unavailable. Use the app password.";
+#[cfg(windows)]
+const BIOMETRIC: &str = "Windows Hello";
+#[cfg(target_os = "macos")]
+const BIOMETRIC: &str = "Touch ID";
+#[cfg(windows)]
+const USE_BIOMETRIC: &str = "Use Windows Hello";
+#[cfg(target_os = "macos")]
+const USE_BIOMETRIC: &str = "Use Touch ID";
 const WRONG: &str = "Incorrect app password. Try again.";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum BiometricResult {
-    #[cfg(any(windows, test))]
     Verified,
-    #[cfg(any(windows, test))]
     Canceled,
     Unavailable,
 }
@@ -164,12 +178,10 @@ impl Gate {
             return Err(NO_HELLO);
         }
         match result {
-            #[cfg(any(windows, test))]
             BiometricResult::Verified => Ok(Self {
                 locked: false,
                 record: self.record.clone(),
             }),
-            #[cfg(any(windows, test))]
             BiometricResult::Canceled => {
                 #[cfg(windows)]
                 {
@@ -177,7 +189,7 @@ impl Gate {
                 }
                 #[cfg(target_os = "macos")]
                 {
-                    Err("Biometric unlock canceled. Koma is still locked.")
+                    Err("Touch ID canceled. Koma is still locked.")
                 }
             }
             BiometricResult::Unavailable => Err(NO_HELLO),
@@ -203,10 +215,31 @@ impl Gate {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn file() -> std::path::PathBuf {
+    root().join("app-lock.json")
+}
+
+#[cfg(target_os = "macos")]
+fn load() -> Gate {
+    Gate::restore(
+        vault::read(&file())
+            .map(|found| found.map(|bytes| bytes.to_vec()))
+            .map_err(|_| VAULT),
+    )
+}
+
+#[cfg(target_os = "macos")]
+fn persist(bytes: Option<&[u8]>) -> Outcome<()> {
+    vault::replace(&file(), bytes).map_err(|_| SAVE)
+}
+
+#[cfg(windows)]
 fn vault() -> Outcome<keyring::Entry> {
     keyring::Entry::new("Koma", "app-lock").map_err(|_| VAULT)
 }
 
+#[cfg(windows)]
 fn load() -> Gate {
     Gate::restore(vault().and_then(|entry| match entry.get_secret() {
         Ok(data) => Ok(Some(data)),
@@ -215,6 +248,7 @@ fn load() -> Gate {
     }))
 }
 
+#[cfg(windows)]
 fn persist(bytes: Option<&[u8]>) -> Outcome<()> {
     let entry = vault().map_err(|_| SAVE)?;
     match bytes {
@@ -258,8 +292,62 @@ async fn hello_available() -> Outcome<()> {
 }
 
 #[cfg(target_os = "macos")]
+#[link(name = "LocalAuthentication", kind = "framework")]
+unsafe extern "C" {}
+
+#[cfg(target_os = "macos")]
+const BIOMETRICS_ONLY: isize = 1;
+
+#[cfg(target_os = "macos")]
+fn touch_context() -> Outcome<Retained<AnyObject>> {
+    let class = AnyClass::get(c"LAContext").ok_or(NO_HELLO)?;
+    let context: Retained<AnyObject> = unsafe { msg_send![class, new] };
+    let ready: bool = unsafe {
+        msg_send![
+            &*context,
+            canEvaluatePolicy: BIOMETRICS_ONLY,
+            error: std::ptr::null_mut::<*mut AnyObject>()
+        ]
+    };
+    if ready { Ok(context) } else { Err(NO_HELLO) }
+}
+
+#[cfg(target_os = "macos")]
+async fn touch(reason: &str) -> BiometricResult {
+    const CANCELED: [isize; 4] = [-2, -3, -4, -9];
+    let Ok(context) = touch_context() else {
+        return BiometricResult::Unavailable;
+    };
+    let (tx, answer) = async_channel::bounded(1);
+    let reply = block2::RcBlock::new(move |verified: Bool, error: *mut AnyObject| {
+        let code: isize = if error.is_null() {
+            0
+        } else {
+            unsafe { msg_send![error, code] }
+        };
+        let _ = tx.try_send(if verified.as_bool() {
+            BiometricResult::Verified
+        } else if CANCELED.contains(&code) {
+            BiometricResult::Canceled
+        } else {
+            BiometricResult::Unavailable
+        });
+    });
+    let reason = objc2_foundation::NSString::from_str(reason);
+    let () = unsafe {
+        msg_send![
+            &*context,
+            evaluatePolicy: BIOMETRICS_ONLY,
+            localizedReason: &*reason,
+            reply: &*reply
+        ]
+    };
+    answer.recv().await.unwrap_or(BiometricResult::Unavailable)
+}
+
+#[cfg(target_os = "macos")]
 async fn hello_available() -> Outcome<()> {
-    Err(NO_HELLO)
+    touch_context().map(|_| ())
 }
 
 pub(super) struct Lock {
@@ -318,9 +406,11 @@ impl Desk {
             self.cancel_discovery();
             self.clipboard_link = None;
             self.palette = false;
+            self.layer = None;
             self.commands.update(cx, |field, c| field.set("", w, c));
             self.focus.focus(w, cx);
         }
+        self.writer.hurry();
         cx.notify();
     }
 
@@ -359,8 +449,12 @@ impl Desk {
             }
             #[cfg(target_os = "macos")]
             {
-                let result = gate.hello(BiometricResult::Unavailable);
-                self.finish_lock(generation, result, w, cx);
+                let reason = self.tr("unlock Koma");
+                cx.spawn_in(w, async move |this, c| {
+                    let result = gate.hello(touch(reason).await);
+                    let _ = this.update_in(c, |s, w, c| s.finish_lock(generation, result, w, c));
+                })
+                .detach();
             }
         } else {
             let read = |field: &Entity<input::TextInput>| {
@@ -402,7 +496,8 @@ impl Desk {
             return;
         };
         self.lock.message = "";
-        if !w.is_window_active() {
+        let returning = cfg!(target_os = "macos") && action == Operation::Hello;
+        if !returning && !w.is_window_active() {
             self.lock_background(w, cx);
             return;
         }
@@ -432,8 +527,20 @@ impl Desk {
         self.lock.message = match action {
             Operation::Set => "App password saved.",
             Operation::Remove => "App lock turned off.",
-            Operation::EnableHello => "Windows Hello enabled.",
-            Operation::DisableHello => "Windows Hello turned off.",
+            Operation::EnableHello => {
+                if cfg!(windows) {
+                    "Windows Hello enabled."
+                } else {
+                    "Touch ID enabled."
+                }
+            }
+            Operation::DisableHello => {
+                if cfg!(windows) {
+                    "Windows Hello turned off."
+                } else {
+                    "Touch ID turned off."
+                }
+            }
             _ => "",
         };
         if was_locked && !self.lock.locked() {
@@ -442,136 +549,200 @@ impl Desk {
         cx.notify();
     }
 
-    pub(super) fn render_lock(&self, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn render_lock(&self, w: &Window, cx: &Context<Self>) -> AnyElement {
         let t = self.theme();
+        let narrow = self.narrow();
         let mut panel = column()
-            .w(px(360.))
-            .gap(px(12.))
-            .child(mark(self.lib.dark, 128., false))
-            .child(heading("Koma is locked", 24.));
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .justify_end()
+            .bg(rgb(t.raised))
+            .p(px(if narrow { 24. } else { 40. }))
+            .child(heading("Koma is locked", 44.));
+        let line = |text: &'static str| {
+            div()
+                .mt(px(12.))
+                .max_w(px(480.))
+                .text_size(px(16.))
+                .line_height(px(24.))
+                .text_color(rgb(t.second))
+                .child(self.tr(text))
+        };
         if self.lock.gate.record.is_err() {
-            panel = panel.child(meta(VAULT, t)).child(self.button(
-                cx,
-                "lock-retry",
-                ButtonKind::Primary,
-                "Retry",
-                |s, w, c| {
-                    s.lock.gate = load();
-                    s.lock.message = "";
-                    if !s.lock.locked() {
-                        s.unlocked(w, c);
-                    }
-                },
-            ));
-        } else if self.lock.pending.is_none() {
-            let mut buttons = row().child(self.button(
-                cx,
-                "lock-unlock",
-                ButtonKind::Primary,
-                "Unlock",
-                |s, w, c| s.lock_action(Operation::Unlock, w, c),
-            ));
-            if self.lock.gate.uses_hello() {
-                buttons = buttons.child(self.button(
-                    cx,
-                    "lock-hello",
-                    ButtonKind::Secondary,
-                    "Windows Hello",
-                    |s, w, c| s.lock_action(Operation::Hello, w, c),
-                ));
-            }
             panel = panel
-                .child(
-                    div()
-                        .on_key_down(cx.listener(|s, event: &KeyDownEvent, w, c| {
-                            if event.keystroke.key == "enter" {
-                                c.stop_propagation();
-                                s.lock_action(Operation::Unlock, w, c);
-                            }
-                        }))
-                        .child(self.lock.current.clone()),
-                )
-                .child(buttons);
+                .child(line(VAULT))
+                .child(div().flex().mt(px(24.)).child(self.button(
+                    cx,
+                    "lock-retry",
+                    ButtonKind::Primary,
+                    "Try again",
+                    |s, w, c| {
+                        s.lock.gate = load();
+                        s.lock.message = "";
+                        if !s.lock.locked() {
+                            s.unlocked(w, c);
+                        }
+                    },
+                )));
+        } else {
+            let message = if self.lock.message.is_empty() {
+                "Enter your app password."
+            } else {
+                self.lock.message
+            };
+            panel = panel.child(line(message));
+            if self.lock.pending.is_none() {
+                panel = panel
+                    .child(
+                        div()
+                            .mt(px(26.))
+                            .w_full()
+                            .max_w(px(380.))
+                            .text_size(px(18.))
+                            .on_key_down(cx.listener(|s, event: &KeyDownEvent, w, c| {
+                                if event.keystroke.key == "enter" {
+                                    c.stop_propagation();
+                                    s.lock_action(Operation::Unlock, w, c);
+                                }
+                            }))
+                            .child(self.lock.current.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .mt(px(24.))
+                            .gap(px(24.))
+                            .child(self.button(
+                                cx,
+                                "lock-unlock",
+                                ButtonKind::Primary,
+                                "Unlock",
+                                |s, w, c| s.lock_action(Operation::Unlock, w, c),
+                            ))
+                            .when(self.lock.gate.uses_hello(), |d| {
+                                d.child(self.button(
+                                    cx,
+                                    "lock-hello",
+                                    ButtonKind::Quiet,
+                                    USE_BIOMETRIC,
+                                    |s, w, c| s.lock_action(Operation::Hello, w, c),
+                                ))
+                            }),
+                    );
+            }
         }
-        div()
+        let side = column()
+            .h_full()
+            .min_w_0()
+            .flex_basis(px(0.))
+            .flex_grow(1.45)
+            .gap(px(8.))
+            .when(self.viewport.1 >= 700., |d| {
+                d.child(tone(t, (90., 0.8)).w_full().h(px(290.)).flex_shrink_0())
+            })
+            .child(panel);
+        column()
             .size_full()
-            .bg(rgb(t.stage))
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(panel.child(meta(self.lock.message, t)))
+            .child(self.bar(w, vec![], cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .gap(px(8.))
+                    .px(px(self.pad()))
+                    .pb(px(32.))
+                    .when(!narrow, |d| {
+                        d.child(
+                            tone(t, (160., 0.9))
+                                .h_full()
+                                .flex_basis(px(0.))
+                                .flex_grow(1.),
+                        )
+                    })
+                    .child(side),
+            )
             .into_any_element()
     }
 
-    pub(super) fn lock_settings(&self, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn lock_settings(&self, cx: &Context<Self>) -> Div {
         let t = self.theme();
-        let mut body = column().gap(px(8.)).child(heading("App lock", 18.));
         if self.lock.pending.is_some() {
-            return body.child(meta(self.lock.message, t)).into_any_element();
+            return column().child(meta(self.lock.message, t));
         }
+        let field = |input: &Entity<input::TextInput>| {
+            div().w(px(240.)).child(input.clone()).into_any_element()
+        };
         let enabled = self.lock.gate.enabled();
+        let mut body = column();
         if enabled {
-            let (hello, label) = if self.lock.gate.uses_hello() {
-                (Operation::DisableHello, "Turn off Windows Hello")
-            } else {
-                (Operation::EnableHello, "Enable Windows Hello")
-            };
-            let hint = "Koma locks on launch and when you switch away. Enter the current app password to change these settings.";
+            let off = self.button(
+                cx,
+                "lock-remove",
+                ButtonKind::Danger,
+                "Turn off",
+                |s, w, c| s.lock_action(Operation::Remove, w, c),
+            );
+            let now = self.button(
+                cx,
+                "lock-now",
+                ButtonKind::Secondary,
+                "Lock",
+                Self::lock_background,
+            );
             body = body
-                .child(meta(hint, t))
-                .child(div().max_w(px(360.)).child(self.lock.current.clone()))
-                .child(
-                    row()
-                        .flex_wrap()
-                        .child(self.button(
-                            cx,
-                            "lock-now",
-                            ButtonKind::Primary,
-                            "Lock now",
-                            Self::lock_background,
-                        ))
-                        .child(self.button(
-                            cx,
-                            "lock-toggle-hello",
-                            ButtonKind::Secondary,
-                            label,
-                            move |s, w, c| s.lock_action(hello, w, c),
-                        ))
-                        .child(self.button(
-                            cx,
-                            "lock-remove",
-                            ButtonKind::Danger,
-                            "Turn off app lock",
-                            |s, w, c| s.lock_action(Operation::Remove, w, c),
-                        )),
-                );
-        } else {
-            let hint = "Set a password to lock Koma on launch and when you switch away. This does not encrypt your books.";
-            body = body.child(meta(hint, t));
+                .child(setting_row(
+                    "Lock Koma",
+                    "When it starts and when you switch to another app",
+                    off,
+                    t,
+                ))
+                .child(setting_row("Lock now", "", now, t))
+                .child(setting_row(
+                    "Current app password",
+                    "Needed to change or turn off the lock",
+                    field(&self.lock.current),
+                    t,
+                ));
+            let hello = if self.lock.gate.uses_hello() {
+                Operation::DisableHello
+            } else {
+                Operation::EnableHello
+            };
+            body = body.child(self.toggle_row(
+                cx,
+                "lock-toggle-hello",
+                BIOMETRIC,
+                "",
+                self.lock.gate.uses_hello(),
+                move |s, w, c| s.lock_action(hello, w, c),
+            ));
         }
-        body.child(meta(
-            "Use at least 8 characters. Keep the password safe. Koma cannot recover it.",
+        let set = self.button(
+            cx,
+            "lock-set",
+            ButtonKind::Secondary,
+            if enabled { "Change" } else { "Lock Koma" },
+            |s, w, c| s.lock_action(Operation::Set, w, c),
+        );
+        body.child(setting_row(
+            "App password",
+            "At least 8 characters. Koma cannot bring it back if you forget it.",
+            field(&self.lock.new_password),
             t,
         ))
-        .child(div().max_w(px(360.)).child(self.lock.new_password.clone()))
-        .child(div().max_w(px(360.)).child(self.lock.repeat.clone()))
-        .child(
-            row()
-                .flex_wrap()
-                .child(self.button(
-                    cx,
-                    "lock-set",
-                    ButtonKind::Secondary,
-                    if enabled {
-                        "Change password"
-                    } else {
-                        "Set app password"
-                    },
-                    |s, w, c| s.lock_action(Operation::Set, w, c),
-                ))
-                .child(meta(self.lock.message, t)),
-        )
-        .into_any_element()
+        .child(setting_row(
+            "Repeat the password",
+            self.lock.message,
+            settings::actions()
+                .child(field(&self.lock.repeat))
+                .child(set)
+                .into_any_element(),
+            t,
+        ))
     }
 }
 

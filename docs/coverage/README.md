@@ -44,9 +44,9 @@ The handoff pins JHenTai `a4280350fd6c9726d5c311ae90e3988c38970cb4` (`v8.0.18+34
 
 All 547 in-scope targets have source paths. Of 564 targets, 458 have related checks, 90 have scenarios only and 16 need scope review. H26 records past delivery, not permission to publish.[^targets][^cases]
 
-[Test results](../verification/tests.csv) record 236 passes on macOS ARM64 and 241 distinct MSVC x64 passes under Wine, excluding two repeated child-process results.[^tests]
+[Test results](../verification/tests.csv) from Koma 0.2.0 record 236 passes on macOS ARM64 and 241 distinct MSVC x64 passes under Wine, excluding two repeated child-process results.[^tests]
 
-`Providers.csv` marks 59 simulated targets `Pass` where assertions cover the behavior. The remaining 505 stay `Not run`: a shaping test, for example, cannot confirm the font displayed in the shell. All Windows and live results remain `Not run`.[^providers][^tests]
+All simulated, Windows and live results in `Providers.csv` are `Not run` until the checks run on 0.4.0.[^providers]
 
 Match the feature ID in `Behaviors.csv` to its named checks, then find the crate and test name in `tests.csv`. One check can support several targets without closing a matrix case.[^targets][^tests][^cases]
 

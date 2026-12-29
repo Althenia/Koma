@@ -1,51 +1,85 @@
 use super::*;
-use koma_desktop::profile::Profile;
-use std::sync::{Mutex, mpsc};
+use async_channel::Receiver;
+use koma_desktop::saving::Saver;
 
 pub(super) struct Writer {
-    next: Arc<Mutex<Option<Library>>>,
-    wake: Option<mpsc::SyncSender<()>>,
-    worker: Option<thread::JoinHandle<bool>>,
+    saver: Saver,
+    wake: Sender<()>,
 }
+
 impl Writer {
-    pub(super) fn start(tx: Sender<Event>) -> Self {
-        let next = Arc::new(Mutex::new(None));
-        let data = Arc::clone(&next);
-        let (wake, rx) = mpsc::sync_channel(1);
-        let worker = thread::spawn(move || {
-            let mut saved = true;
-            while rx.recv().is_ok() {
-                let snapshot = data.lock().unwrap().take();
-                if let Some(snapshot) = snapshot {
-                    saved = Profile::save(&state(), &snapshot).is_ok();
-                    if !saved {
-                        let _ = tx.try_send(Event::SaveFailed);
+    pub(super) fn start(cx: &Context<Desk>) -> Self {
+        let (wake, changes) = async_channel::bounded::<()>(1);
+        let (tell, results) = async_channel::unbounded();
+        cx.spawn(async move |this, c| {
+            let timers = c.background_executor().clone();
+            while let Ok(wait) =
+                this.update(c, |s, _| s.writer.saver.step(&mut s.lib, Instant::now()))
+            {
+                match wait {
+                    Some(wait) => {
+                        let _ = changes.recv().with_timeout(wait, &timers).await;
+                    }
+                    None => {
+                        if changes.recv().await.is_err() {
+                            break;
+                        }
                     }
                 }
             }
-            saved
-        });
+        })
+        .detach();
+        cx.spawn(async move |this, c| {
+            while let Ok(saved) = results.recv().await {
+                let shown = this.update(c, |s, c| {
+                    s.save_error = !saved;
+                    if !saved {
+                        s.note_save_failure();
+                    }
+                    c.notify();
+                });
+                if shown.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         Self {
-            next,
-            wake: Some(wake),
-            worker: Some(worker),
+            saver: Saver::new(state(), move |saved| {
+                let _ = tell.try_send(saved);
+            }),
+            wake,
         }
     }
-    pub(super) fn save(&self, lib: &Library) {
-        *self.next.lock().unwrap() = Some(lib.clone());
-        if let Some(tx) = &self.wake {
-            let _ = tx.try_send(());
-        }
+
+    pub(super) fn changed(&mut self) {
+        self.saver.changed(Instant::now());
+        let _ = self.wake.try_send(());
     }
-    pub(super) fn finish(&mut self) -> bool {
-        self.wake.take();
-        self.worker
-            .take()
-            .is_none_or(|worker| worker.join().unwrap_or(false))
+
+    pub(super) fn hurry(&mut self) {
+        self.saver.hurry(Instant::now());
+        let _ = self.wake.try_send(());
     }
-}
-impl Drop for Writer {
-    fn drop(&mut self) {
-        self.finish();
+
+    pub(super) fn changes(&self) -> u64 {
+        self.saver.changes()
+    }
+
+    pub(super) fn start_over(&mut self) {
+        self.saver.start_over();
+    }
+
+    pub(super) fn copy(&mut self) -> Receiver<Library> {
+        let (tell, copy) = async_channel::bounded(1);
+        self.saver.copy(move |lib| {
+            let _ = tell.try_send(lib);
+        });
+        let _ = self.wake.try_send(());
+        copy
+    }
+
+    pub(super) fn finish(&mut self, lib: &Library) -> bool {
+        self.saver.finish(lib)
     }
 }

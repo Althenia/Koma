@@ -33,7 +33,7 @@ fn native_form(form: ElementRef<'_>, site: Site, path: &str) -> bool {
         v.is_empty()
             || v == path
             || v == &path[1..]
-            || v == format!("https://{}{path}", site.host())
+            || v == format!("https://{}{path}", transport::host(site, path))
     });
     let unexpected = if path == "/home.php" {
         "[formaction],[formmethod],input[type=hidden],fieldset[disabled]"
@@ -75,7 +75,7 @@ pub struct Profiles {
 impl Profiles {
     pub fn parse(site: Site, raw: &str) -> Result<Self> {
         ensure!(
-            matches!(site, Site::Eh | Site::Ex),
+            site == Site::Ex,
             "This provider does not offer display profiles."
         );
         let doc = Html::parse_document(raw);
@@ -224,7 +224,7 @@ impl Quota {
             let forms = section
                 .select(&css("form"))
                 .filter(|form| {
-                    native_form(*form, Site::Eh, "/home.php")
+                    native_form(*form, Site::Ex, "/home.php")
                         && form
                             .select(&css(
                                 "input[name=reset_imagelimit][value='Reset Quota']:not([disabled])",
@@ -460,7 +460,7 @@ pub enum Report {
 pub fn load(section: Section, no_images: bool) -> Result<Report> {
     let site = match section {
         Section::Profile(host) => host,
-        _ => Site::Eh,
+        _ => Site::Ex,
     };
     ensure!(site != Site::Local, "Local books have no provider account.");
     let scope = transport::scope(site)?;
@@ -484,11 +484,6 @@ pub fn load(section: Section, no_images: bool) -> Result<Report> {
             let (_, cookie) =
                 account::header(site, &session).context("Sign in to E-Hentai first.")?;
             let member = member_id(&cookie).context("Sign in to E-Hentai first.")?;
-            Profiles::parse(site, &request(site, "/uconfig.php")?)?;
-            ensure!(
-                transport::scope(site)? == scope,
-                "Account changed. Check your identity again."
-            );
             let cookie = cookie
                 .split(';')
                 .map(str::trim)
@@ -594,7 +589,7 @@ fn safe_name(name: &str) -> bool {
 fn avatar_url(site: Site, raw: &str) -> Option<String> {
     let host = match site {
         Site::Nh => "nhentai.net",
-        Site::Eh => "forums.e-hentai.org",
+        Site::Ex => "forums.e-hentai.org",
         _ => return None,
     };
     let base = url::Url::parse(&format!("https://{host}/")).ok()?;
@@ -607,7 +602,7 @@ fn avatar_url(site: Site, raw: &str) -> Option<String> {
                     .iter()
                     .any(|p| url.path().starts_with(p))
         }
-        Site::Eh => {
+        Site::Ex => {
             (name == host || name == "ehgt.org" || name.ends_with(".ehgt.org"))
                 && ["/uploads/", "/avatars/", "/forums/"]
                     .iter()
@@ -644,7 +639,7 @@ fn forum_identity(raw: &str, member: u64) -> Result<(String, Option<String>)> {
     let avatar = doc
         .select(&css("#profilename + * + * img[src]"))
         .next()
-        .and_then(|img| avatar_url(Site::Eh, img.attr("src")?));
+        .and_then(|img| avatar_url(Site::Ex, img.attr("src")?));
     Ok((name, avatar))
 }
 
@@ -726,7 +721,7 @@ impl Report {
     pub fn review(&self) -> Option<Review> {
         let (site, scope, permission, change) = match self {
             Self::Quota(q) => (
-                Site::Eh,
+                Site::Ex,
                 q.scope?,
                 &q.reset,
                 Change::Reset {
@@ -790,7 +785,7 @@ impl Review {
                     "Account changed. Refresh first."
                 );
                 let response = client
-                    .post(format!("https://{}{path}", site.host()))
+                    .post(format!("https://{}{path}", transport::host(site, path)))
                     .header(header, account::confidential(&cookie)?)
                     .header("Content-Type", "application/x-www-form-urlencoded")
                     .send(body.as_bytes())
@@ -873,6 +868,126 @@ impl Review {
         ensure!(
             confirmed && self.scope == scope()?,
             "Change not confirmed. Check the provider before trying again."
+        );
+        Ok(current)
+    }
+}
+
+pub struct FavoriteNames {
+    pub names: Vec<String>,
+    fields: Vec<(String, String)>,
+    scope: u64,
+}
+
+impl FavoriteNames {
+    pub fn parse(raw: &str) -> Result<Self> {
+        let doc = Html::parse_document(raw);
+        let form = doc
+            .select(&css("form"))
+            .find(|form| form.select(&css("[name=favorite_0]")).next().is_some())
+            .context("Favorite list names unavailable. Check sign-in and site access.")?;
+        let mut fields = Vec::new();
+        for el in form.select(&css("input[name], select[name], textarea[name]")) {
+            if el.attr("disabled").is_some() {
+                continue;
+            }
+            let name = el.attr("name").unwrap_or_default().to_owned();
+            let value: String = match el.value().name() {
+                "textarea" => el.text().collect(),
+                "select" => {
+                    let options: Vec<_> = el.select(&css("option")).collect();
+                    let Some(chosen) = options
+                        .iter()
+                        .find(|o| o.attr("selected").is_some())
+                        .or(options.first())
+                    else {
+                        continue;
+                    };
+                    chosen
+                        .attr("value")
+                        .map_or_else(|| text(*chosen), str::to_owned)
+                }
+                _ => match el.attr("type").unwrap_or("text") {
+                    "button" | "reset" | "file" | "image" => continue,
+                    "checkbox" | "radio" if el.attr("checked").is_none() => continue,
+                    "checkbox" | "radio" => el.attr("value").unwrap_or("on").to_owned(),
+                    _ => el.attr("value").unwrap_or_default().to_owned(),
+                },
+            };
+            fields.push((name, value));
+        }
+        let names: Vec<String> = (0..10)
+            .filter_map(|at| {
+                let key = format!("favorite_{at}");
+                fields
+                    .iter()
+                    .find(|(name, _)| *name == key)
+                    .map(|(_, value)| value.clone())
+            })
+            .collect();
+        ensure!(names.len() == 10, "Favorite list names unavailable.");
+        Ok(Self {
+            names,
+            fields,
+            scope: 0,
+        })
+    }
+
+    pub fn body(&self, names: &[String]) -> Result<String> {
+        ensure!(
+            names.len() == 10
+                && names
+                    .iter()
+                    .all(|name| !name.trim().is_empty() && name.chars().count() <= 20),
+            "Give every list a name of 1 to 20 characters."
+        );
+        let mut body = url::form_urlencoded::Serializer::new(String::new());
+        for (name, value) in &self.fields {
+            let renamed = name
+                .strip_prefix("favorite_")
+                .and_then(|at| names.get(at.parse::<usize>().ok()?));
+            body.append_pair(name, renamed.map_or(value.as_str(), |new| new.trim()));
+        }
+        Ok(body.finish())
+    }
+
+    pub fn load() -> Result<Self> {
+        let scope = transport::scope(Site::Ex)?;
+        let mut found = Self::parse(&request(Site::Ex, "/uconfig.php")?)?;
+        found.scope = scope;
+        Ok(found)
+    }
+
+    pub fn save(&self, names: &[String]) -> Result<Vec<String>> {
+        let body = self.body(names)?;
+        let site = Site::Ex;
+        ensure!(
+            self.scope == transport::scope(site)?,
+            "Account changed. Load the names again."
+        );
+        let session = account::session(site)?;
+        let (header, cookie) = account::header(site, &session).context("Sign in first.")?;
+        let response = connection::snapshot()?
+            .0
+            .post(format!(
+                "https://{}/uconfig.php",
+                transport::host(site, "/uconfig.php")
+            ))
+            .header(header, account::confidential(&cookie)?)
+            .header("Content-Type", "application/x-www-form-urlencoded")
+            .send(body.as_bytes())
+            .map_err(|_| anyhow::anyhow!("Names not confirmed. Load them again."))?;
+        ensure!(
+            response.status().is_success() || matches!(response.status().as_u16(), 302 | 303),
+            "Names not confirmed. Load them again."
+        );
+        let current = Self::parse(&request(site, "/uconfig.php")?)?.names;
+        ensure!(
+            current
+                .iter()
+                .zip(names)
+                .all(|(now, new)| now == new.trim()),
+            "Names not confirmed. Load them again."
         );
         Ok(current)
     }

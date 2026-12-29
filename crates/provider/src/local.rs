@@ -1,9 +1,14 @@
+mod finding;
+mod names;
 mod relocation;
+pub use finding::{Found, FoundBook, FoundGroup, Twin, Unread, look};
+pub use names::BookName;
 pub use relocation::{DownloadCopy, copy_downloads, switch_downloads};
 
 use super::{MAX_IMAGE_BYTES, validate_image};
 use anyhow::{Context, Result, ensure};
-use koma_domain::{Gallery, Library, Site, Tag};
+use image::DynamicImage;
+use koma_domain::{CoverPart, CoverPick, Gallery, Library, LocalBook, PageLook, Site, Tag};
 use std::{
     cmp::Ordering,
     collections::{HashMap, HashSet},
@@ -11,7 +16,7 @@ use std::{
     io::{BufReader, Cursor, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Arc, LazyLock, Mutex, RwLock,
         atomic::{AtomicBool, Ordering::Relaxed},
     },
     time::SystemTime,
@@ -19,7 +24,9 @@ use std::{
 use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 const MAX_ENTRIES: usize = 16_384;
-const MAX_BOOK_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+const LARGE_PIXELS: u64 = 16_000_000;
+const MAX_SCAN_PAGE_BYTES: u64 = 320_000_000;
+const MAX_BOOK_BYTES: u64 = 16_000_000_000;
 const MAX_INDEX_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_SCAN_ITEMS: usize = 500_000;
 const MAX_SCAN_PATH_BYTES: usize = 32 * 1024 * 1024;
@@ -63,10 +70,26 @@ fn image_name(name: &str) -> bool {
         .split('/')
         .any(|s| s.starts_with('.') || s == "__MACOSX")
         && name.rsplit_once('.').is_some_and(|(_, ext)| {
-            ["png", "jpg", "jpeg", "webp", "gif"]
+            ["png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff"]
                 .iter()
                 .any(|e| ext.eq_ignore_ascii_case(e))
         })
+}
+
+fn uncompressed(name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(_, ext)| {
+        ["bmp", "tif", "tiff"]
+            .iter()
+            .any(|e| ext.eq_ignore_ascii_case(e))
+    })
+}
+
+fn page_limit(name: &str) -> u64 {
+    if uncompressed(name) {
+        MAX_SCAN_PAGE_BYTES
+    } else {
+        MAX_IMAGE_BYTES
+    }
 }
 
 fn natural(a: &str, b: &str) -> Ordering {
@@ -144,40 +167,142 @@ fn zip_count(file: &mut File) -> Result<usize> {
     Ok(count)
 }
 
+fn page_name(folder: &str, name: &str) -> String {
+    if folder.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{folder}/{name}")
+    }
+}
+
+fn pictures(folder: &Path, cancel: &AtomicBool) -> Result<Vec<String>> {
+    let mut names = Vec::new();
+    for (i, item) in fs::read_dir(folder)?.enumerate() {
+        check(cancel)?;
+        ensure!(i < MAX_SCAN_ITEMS, "Too many folder entries");
+        let item = item?;
+        if let Ok(name) = item.file_name().into_string()
+            && image_name(&name)
+            && !item.file_type()?.is_dir()
+        {
+            names.push(name);
+        }
+    }
+    names.sort_unstable_by(|a, b| natural(a, b));
+    Ok(names)
+}
+
+fn cut_short(data: &[u8]) -> bool {
+    let last = |mark: [u8; 2]| data.windows(2).rposition(|pair| pair == mark);
+    last([0xff, 0xd9]) < last([0xff, 0xda])
+}
+
+fn decode(data: &[u8]) -> Result<DynamicImage> {
+    static LARGE: Mutex<()> = Mutex::new(());
+    let format = validate_image(data)?;
+    ensure!(
+        format != image::ImageFormat::Jpeg || !cut_short(data),
+        "Picture is cut short"
+    );
+    let (width, height) =
+        image::ImageReader::with_format(Cursor::new(data), format).into_dimensions()?;
+    let _turn = (u64::from(width) * u64::from(height) > LARGE_PIXELS)
+        .then(|| LARGE.lock().unwrap_or_else(|e| e.into_inner()));
+    let mut reader = image::ImageReader::with_format(Cursor::new(data), format);
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(512 * 1024 * 1024);
+    reader.limits(limits);
+    Ok(reader.decode()?)
+}
+
+fn sound(data: &[u8]) -> Result<image::ImageFormat> {
+    let format = validate_image(data)?;
+    if format == image::ImageFormat::Jpeg {
+        ensure!(!cut_short(data), "Picture is cut short");
+    } else {
+        decode(data)?;
+    }
+    Ok(format)
+}
+
+fn tiff_pages(data: &[u8]) -> usize {
+    let little = data.starts_with(b"II");
+    let short = |at: usize| {
+        let bytes = data.get(at..at + 2)?.try_into().ok()?;
+        Some(if little {
+            u16::from_le_bytes(bytes)
+        } else {
+            u16::from_be_bytes(bytes)
+        })
+    };
+    let long = |at: usize| {
+        let bytes = data.get(at..at + 4)?.try_into().ok()?;
+        Some(if little {
+            u32::from_le_bytes(bytes)
+        } else {
+            u32::from_be_bytes(bytes)
+        } as usize)
+    };
+    const SUBFILE: u16 = 254;
+    const REDUCED: usize = 1;
+    let mut seen = HashSet::new();
+    let mut pages = 0;
+    let mut next = long(4);
+    while let Some(at) = next.filter(|at| *at != 0 && seen.insert(*at)) {
+        let Some(count) = short(at) else { break };
+        let fields = at + 2;
+        let end = fields + 12 * usize::from(count);
+        let reduced = (fields..end).step_by(12).any(|field| {
+            short(field) == Some(SUBFILE)
+                && long(field + 8).is_some_and(|value| value & REDUCED != 0)
+        });
+        pages += usize::from(!reduced);
+        next = long(end);
+    }
+    pages
+}
+
+fn page_look(picture: &DynamicImage) -> PageLook {
+    let small = picture.thumbnail(128, 192).to_rgb8();
+    let pixels: Vec<[u8; 3]> = small.pixels().map(|pixel| pixel.0).collect();
+    PageLook::of(&pixels, small.width() as usize)
+}
+
 enum Book {
     Folder(PathBuf, Vec<String>),
     Zip(ZipArchive<BufReader<File>>, Vec<usize>),
 }
 
 impl Book {
-    fn open(path: &Path, cancel: &AtomicBool) -> Result<Self> {
+    fn open(path: &Path, local: &LocalBook, cancel: &AtomicBool) -> Result<Self> {
+        let left_out: HashSet<&str> = local.left_out.iter().map(String::as_str).collect();
         if inspect(path)?.is_dir() {
             let mut pages = Vec::new();
             let mut bytes = 0;
-            for (i, item) in fs::read_dir(path)?.enumerate() {
-                check(cancel)?;
-                ensure!(i < MAX_SCAN_ITEMS, "Too many folder entries");
-                let item = item?;
-                let name = item.file_name();
-                if !name.to_str().is_some_and(image_name) || item.file_type()?.is_dir() {
-                    continue;
+            let itself = [String::new()];
+            let folders: &[String] = if local.folders.is_empty() {
+                &itself[..]
+            } else {
+                &local.folders
+            };
+            for folder in folders {
+                let mut names = pictures(&path.join(folder), cancel)?;
+                names.retain(|name| !left_out.contains(page_name(folder, name).as_str()));
+                for name in names {
+                    let name = page_name(folder, &name);
+                    let meta = inspect(&path.join(&name))?;
+                    ensure!(
+                        meta.is_file() && meta.len() <= page_limit(&name),
+                        "Invalid page size"
+                    );
+                    bytes += meta.len();
+                    ensure!(
+                        pages.len() < MAX_ENTRIES && bytes <= MAX_BOOK_BYTES,
+                        "Book too large"
+                    );
+                    pages.push(name);
                 }
-                let meta = inspect(&item.path())?;
-                ensure!(
-                    meta.is_file() && meta.len() <= MAX_IMAGE_BYTES,
-                    "Invalid page size"
-                );
-                bytes += meta.len();
-                ensure!(
-                    pages.len() < MAX_ENTRIES && bytes <= MAX_BOOK_BYTES,
-                    "Book too large"
-                );
-                pages.push(
-                    name.into_string()
-                        .map_err(|_| anyhow::anyhow!("Invalid page name"))?,
-                );
             }
-            pages.sort_unstable_by(|a, b| natural(a, b));
             return Ok(Self::Folder(path.to_owned(), pages));
         }
         ensure!(archive(path), "Choose an image folder or a ZIP or CBZ file");
@@ -203,8 +328,8 @@ impl Book {
                 "Duplicate ZIP name"
             );
             ensure!(
-                entry.size() <= MAX_IMAGE_BYTES
-                    && entry.compressed_size() <= MAX_IMAGE_BYTES + 65_536,
+                entry.size() <= page_limit(name)
+                    && entry.compressed_size() <= page_limit(name) + 65_536,
                 "ZIP entry too large"
             );
             total += entry.size();
@@ -215,7 +340,7 @@ impl Book {
                 .context("Invalid ZIP range")?;
             ensure!(end <= start, "Truncated ZIP entry");
             ranges.push((entry.header_start(), end));
-            if entry.is_file() && image_name(name) {
+            if entry.is_file() && image_name(name) && !left_out.contains(name) {
                 pages.push((name.to_owned(), i));
             }
         }
@@ -236,8 +361,8 @@ impl Book {
     }
 
     fn bytes(&mut self, index: usize) -> Result<Vec<u8>> {
-        fn read(reader: impl Read, size: u64) -> Result<Vec<u8>> {
-            ensure!((1..=MAX_IMAGE_BYTES).contains(&size), "Invalid page size");
+        fn read(reader: impl Read, size: u64, most: u64) -> Result<Vec<u8>> {
+            ensure!((1..=most).contains(&size), "Invalid page size");
             let mut data = Vec::with_capacity(size as usize + 1);
             reader.take(size + 1).read_to_end(&mut data)?;
             ensure!(data.len() as u64 == size, "Page size changed");
@@ -249,12 +374,12 @@ impl Book {
                 ensure!(inspect(&path)?.is_file(), "Page is not a file");
                 let file = File::open(path)?;
                 let size = file.metadata()?.len();
-                read(file, size)
+                read(file, size, page_limit(&pages[index]))
             }
             Self::Zip(zip, pages) => {
                 let file = zip.by_index(pages[index])?;
-                let size = file.size();
-                read(file, size)
+                let (size, most) = (file.size(), page_limit(file.name()));
+                read(file, size, most)
             }
         }
     }
@@ -268,21 +393,14 @@ impl Book {
         for i in 0..self.len() {
             check(cancel)?;
             let data = self.bytes(i)?;
-            let format = validate_image(&data)?;
-            let mut reader = image::ImageReader::with_format(Cursor::new(&data), format);
-            let mut limits = image::Limits::default();
-            limits.max_alloc = Some(256 * 1024 * 1024);
-            reader.limits(limits);
-            reader
-                .decode()
-                .with_context(|| format!("Unreadable page {}", i + 1))?;
+            let format = sound(&data).with_context(|| format!("Unreadable page {}", i + 1))?;
             visit(i + 1, format, &data)?;
         }
         check(cancel)
     }
 }
 
-fn local_path(g: &Gallery) -> Result<&Path> {
+pub fn local_path(g: &Gallery) -> Result<&Path> {
     let mut path = Path::new(&g.cover);
     ensure!(
         g.site == Site::Local && path.is_absolute(),
@@ -295,12 +413,42 @@ fn local_path(g: &Gallery) -> Result<&Path> {
     Ok(path)
 }
 
+pub fn is_book(path: &Path) -> bool {
+    inspect(path).is_ok_and(|meta| meta.is_dir() || archive(path))
+}
+
 pub fn available(g: &Gallery) -> bool {
-    local_path(g).is_ok_and(|p| inspect(p).is_ok_and(|m| m.is_dir() || archive(p)))
+    local_path(g).is_ok_and(is_book)
+}
+
+static DESCRIBED: LazyLock<RwLock<HashMap<String, LocalBook>>> = LazyLock::new(RwLock::default);
+
+pub fn describe<'a>(books: impl IntoIterator<Item = (&'a str, &'a LocalBook)>) {
+    let mut described = DESCRIBED.write().unwrap_or_else(|e| e.into_inner());
+    for (url, local) in books {
+        if *local == LocalBook::default() {
+            described.remove(url);
+        } else {
+            described.insert(url.to_owned(), local.clone());
+        }
+    }
+}
+
+fn description(g: &Gallery, path: &Path) -> LocalBook {
+    if path != Path::new(&g.url) {
+        return LocalBook::default();
+    }
+    DESCRIBED
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&g.url)
+        .cloned()
+        .unwrap_or_default()
 }
 
 struct Cached {
     path: PathBuf,
+    local: LocalBook,
     modified: SystemTime,
     size: u64,
     book: Arc<Mutex<Book>>,
@@ -308,11 +456,12 @@ struct Cached {
 
 static LAST: Mutex<Option<Cached>> = Mutex::new(None);
 
-fn cached(path: &Path) -> Result<Arc<Mutex<Book>>> {
+fn cached(path: &Path, local: LocalBook) -> Result<Arc<Mutex<Book>>> {
     let meta = inspect(path)?;
     if !meta.is_dir() {
         return Ok(Arc::new(Mutex::new(Book::open(
             path,
+            &local,
             &AtomicBool::new(false),
         )?)));
     }
@@ -320,14 +469,20 @@ fn cached(path: &Path) -> Result<Arc<Mutex<Book>>> {
     let size = meta.len();
     if let Some(entry) = LAST.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
         && entry.path == path
+        && entry.local == local
         && entry.modified == modified
         && entry.size == size
     {
         return Ok(entry.book.clone());
     }
-    let book = Arc::new(Mutex::new(Book::open(path, &AtomicBool::new(false))?));
+    let book = Arc::new(Mutex::new(Book::open(
+        path,
+        &local,
+        &AtomicBool::new(false),
+    )?));
     *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(Cached {
         path: path.to_owned(),
+        local,
         modified,
         size,
         book: book.clone(),
@@ -338,203 +493,107 @@ fn cached(path: &Path) -> Result<Arc<Mutex<Book>>> {
 pub fn read_page(g: &Gallery, n: usize) -> Result<Vec<u8>> {
     ensure!(g.pages > 0 && n <= g.pages, "Invalid page");
     let path = local_path(g)?;
-    ensure!(fs::canonicalize(path)? == path, "Source moved. Scan again.");
-    let source = cached(path)?;
+    ensure!(
+        fs::canonicalize(path)? == path,
+        "Source moved. Look through its folder again."
+    );
+    let source = cached(path, description(g, path))?;
     let data = {
         let mut book = source
             .lock()
             .map_err(|_| anyhow::anyhow!("Reopen this book"))?;
-        ensure!(book.len() == g.pages, "Page count changed. Scan again.");
+        ensure!(
+            book.len() == g.pages,
+            "Page count changed. Look through its folder again."
+        );
         book.bytes(n.max(1) - 1)?
     };
     validate_image(&data)?;
     Ok(data)
 }
 
-fn load(path: &Path, cancel: &AtomicBool) -> Result<Gallery> {
-    let mut book = Book::open(path, cancel)?;
-    book.verify(cancel, |_, _, _| Ok(()))?;
-    let title = match book {
-        Book::Folder(..) => path.file_name(),
-        Book::Zip(..) => path.file_stem(),
-    }
-    .and_then(|s| s.to_str())
-    .unwrap_or("Local images");
-    let tags = path
-        .parent()
-        .and_then(Path::file_name)
-        .and_then(|s| s.to_str())
-        .map(|parent| Tag::new("group", parent))
+fn local_gallery(path: &Path, pages: usize) -> Result<Gallery> {
+    let whole = |path: &Path| path.file_name().and_then(|s| s.to_str()).map(str::to_owned);
+    let parent = path.parent().and_then(whole);
+    let own = if archive(path) {
+        path.file_stem().and_then(|s| s.to_str()).map(str::to_owned)
+    } else {
+        whole(path)
+    };
+    let name = BookName::read(own.as_deref().unwrap_or("Local images"));
+    let mut tags: Vec<_> = parent
+        .map(|parent| Tag::new("group", &parent))
         .into_iter()
         .collect();
+    for tag in name.tags() {
+        if !tags.contains(&tag) {
+            tags.push(tag);
+        }
+    }
     Ok(Gallery {
         site: Site::Local,
         url: path_text(path)?.into(),
-        title: title.into(),
+        title: name.title,
         cover: path_text(path)?.into(),
-        pages: book.len(),
+        pages,
         tags,
     })
 }
 
 pub fn import(path: &Path) -> Result<Gallery> {
     inspect(path)?;
-    load(&fs::canonicalize(path)?, &AtomicBool::new(false))
+    let path = fs::canonicalize(path)?;
+    let go = AtomicBool::new(false);
+    let mut book = Book::open(&path, &LocalBook::default(), &go)?;
+    book.verify(&go, |_, _, _| Ok(()))?;
+    local_gallery(&path, book.len())
 }
 
-#[derive(Default)]
-pub struct Scan {
-    pub roots: Vec<String>,
-    pub books: Vec<Gallery>,
-    pub skipped: usize,
-    pub first_error: Option<String>,
-}
-
-impl Scan {
-    fn skip(&mut self, path: &Path, error: impl std::fmt::Display) {
-        self.skipped += 1;
-        self.first_error.get_or_insert_with(|| {
-            format!(
-                "{}: {error}",
-                path.file_name()
-                    .unwrap_or(path.as_os_str())
-                    .to_string_lossy()
-            )
-        });
+pub fn cut(picture: DynamicImage, part: CoverPart) -> DynamicImage {
+    if part == CoverPart::Whole {
+        return picture;
     }
-
-    pub fn apply(self, library: &mut Library) -> usize {
-        let mut existing = HashMap::new();
-        for (i, g) in library
-            .entries
-            .iter()
-            .enumerate()
-            .filter(|(_, g)| g.site == Site::Local)
-        {
-            existing.insert(g.url.as_str(), i);
-            existing.insert(g.cover.as_str(), i);
-        }
-        let changes: Vec<_> = self
-            .books
-            .into_iter()
-            .map(|g| (existing.get(g.url.as_str()).copied(), g))
-            .collect();
-        let before = library.entries.len();
-        for (index, book) in changes {
-            if let Some(index) = index {
-                let saved = &mut library.entries[index];
-                if saved.url == saved.cover {
-                    saved.pages = book.pages;
-                    if let Some(p) = library.progress.get_mut(&saved.url) {
-                        *p = (*p).clamp(1, book.pages);
-                    }
-                }
-            } else {
-                library.entries.push(book);
-            }
-        }
-        library.entries.len() - before
-    }
+    let (left, width) = part.columns(picture.width());
+    picture.crop_imm(left, 0, width, picture.height())
 }
 
-pub fn scan(roots: &[PathBuf], cancel: &AtomicBool) -> Result<Scan> {
-    let mut result = Scan::default();
-    let mut seen = HashSet::new();
-    let mut todo = Vec::new();
-    let mut items = 0;
-    let mut path_bytes = 0usize;
-    let mut sources = HashSet::new();
-    for root in roots {
+pub fn pick_cover(g: &Gallery, cancel: &AtomicBool) -> Result<CoverPick> {
+    let mut looks = Vec::new();
+    for n in 1..=g.pages {
         check(cancel)?;
-        let source = inspect(root).and_then(|m| {
-            ensure!(m.is_dir() || archive(root), "Choose a ZIP or CBZ file");
-            let path = fs::canonicalize(root)?;
-            path_text(&path)?;
-            Ok(path)
-        });
-        match source {
-            Ok(path) if sources.insert(path.clone()) => {
-                path_bytes += path.as_os_str().len();
-                ensure!(
-                    sources.len() <= MAX_SCAN_ITEMS && path_bytes <= MAX_SCAN_PATH_BYTES,
-                    "Too many scan sources"
-                );
-                result.roots.push(path_text(&path)?.to_owned());
-                todo.push(path);
-            }
-            Ok(_) => (),
-            Err(e) => result.skip(root, e),
+        let look = page_look(&decode(&read_page(g, n)?)?);
+        looks.push(look);
+        if matches!(look, PageLook::Picture { .. }) {
+            break;
         }
     }
-    drop(sources);
-    while let Some(path) = todo.pop() {
-        check(cancel)?;
-        if !seen.insert(path.clone()) {
-            continue;
-        }
-        let mut candidate = false;
-        match inspect(&path) {
-            Ok(m) if m.is_dir() => {
-                let entries = match fs::read_dir(&path) {
-                    Ok(entries) => entries,
-                    Err(e) => {
-                        result.skip(&path, e);
-                        continue;
-                    }
-                };
-                for item in entries {
-                    check(cancel)?;
-                    items += 1;
-                    ensure!(
-                        items <= MAX_SCAN_ITEMS,
-                        "Scan limit reached. Choose a smaller folder."
-                    );
-                    let entry = match item {
-                        Ok(entry) => entry,
-                        Err(e) => {
-                            result.skip(&path, e);
-                            continue;
-                        }
-                    };
-                    let child = entry.path();
-                    let name = entry.file_name();
-                    if name
-                        .to_str()
-                        .is_some_and(|s| s.starts_with('.') || s == "__MACOSX")
-                    {
-                        continue;
-                    }
-                    match inspect(&child) {
-                        Ok(m) if m.is_dir() || archive(&child) => {
-                            path_bytes += child.as_os_str().len();
-                            ensure!(
-                                path_bytes <= MAX_SCAN_PATH_BYTES,
-                                "Scan limit reached. Choose a smaller folder."
-                            );
-                            todo.push(child);
-                        }
-                        Ok(_) => candidate |= name.to_str().is_some_and(image_name),
-                        Err(e) => result.skip(&child, e),
-                    }
-                }
-            }
-            Ok(_) => candidate = true,
-            Err(e) => result.skip(&path, e),
-        }
-        if candidate {
-            match load(&path, cancel) {
-                Ok(g) => result.books.push(g),
-                Err(e) => result.skip(&path, e),
-            }
-        }
+    Ok(CoverPick::from_looks(&looks))
+}
+
+pub fn recount(g: &Gallery) -> Result<(usize, CoverPick)> {
+    let go = AtomicBool::new(false);
+    let mut g = g.clone();
+    g.pages = Book::open(local_path(&g)?, &LocalBook::default(), &go)?.len();
+    ensure!(g.pages > 0, "No supported pages");
+    let pick = pick_cover(&g, &go).unwrap_or_else(|_| CoverPick::from_looks(&[]));
+    Ok((g.pages, pick))
+}
+
+pub fn admit(g: &Gallery, copy_to: Option<&Path>, cancel: &AtomicBool) -> Result<Gallery> {
+    if let Some(folder) = copy_to {
+        return copy_to_downloads(g, folder, cancel);
     }
-    check(cancel)?;
-    result
-        .books
-        .sort_unstable_by(|a, b| natural(&a.url, &b.url));
-    check(cancel)?;
-    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = None;
-    Ok(result)
+    let path = local_path(g)?;
+    ensure!(
+        fs::canonicalize(path)? == path,
+        "Source moved. Look through its folder again."
+    );
+    let book = Book::open(path, &description(g, path), cancel)?;
+    ensure!(
+        book.len() == g.pages,
+        "Page count changed. Look through its folder again."
+    );
+    Ok(g.clone())
 }
 
 pub fn writable_directory(path: &Path) -> Result<String> {
@@ -550,9 +609,15 @@ pub fn writable_directory(path: &Path) -> Result<String> {
 pub fn copy_to_downloads(g: &Gallery, folder: &Path, cancel: &AtomicBool) -> Result<Gallery> {
     check(cancel)?;
     let path = local_path(g)?;
-    ensure!(fs::canonicalize(path)? == path, "Source moved. Scan again.");
-    let mut book = Book::open(path, cancel)?;
-    ensure!(book.len() == g.pages, "Page count changed. Scan again.");
+    ensure!(
+        fs::canonicalize(path)? == path,
+        "Source moved. Look through its folder again."
+    );
+    let mut book = Book::open(path, &description(g, path), cancel)?;
+    ensure!(
+        book.len() == g.pages,
+        "Page count changed. Look through its folder again."
+    );
     fs::create_dir_all(folder)?;
     let folder = fs::canonicalize(folder)?;
     let key = g.url.bytes().fold(0xcbf29ce484222325u64, |n, b| {
@@ -562,7 +627,7 @@ pub fn copy_to_downloads(g: &Gallery, folder: &Path, cancel: &AtomicBool) -> Res
     let mut saved = g.clone();
     saved.cover = path_text(&target)?.to_owned();
     if target.try_exists()? {
-        let mut existing = Book::open(&target, cancel)?;
+        let mut existing = Book::open(&target, &LocalBook::default(), cancel)?;
         ensure!(
             existing.len() == g.pages,
             "A different book already exists here"
@@ -578,20 +643,30 @@ pub fn copy_to_downloads(g: &Gallery, folder: &Path, cancel: &AtomicBool) -> Res
     }
     let mut tmp = tempfile::NamedTempFile::new_in(&folder)?;
     let mut writer = ZipWriter::new(tmp.as_file_mut());
-    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+    let options = SimpleFileOptions::default();
     book.verify(cancel, |n, format, data| {
-        writer.start_file(format!("{n:05}.{}", format.extensions_str()[0]), options)?;
+        let name = format!("{n:05}.{}", format.extensions_str()[0]);
+        let options = options.compression_method(if uncompressed(&name) {
+            CompressionMethod::Deflated
+        } else {
+            CompressionMethod::Stored
+        });
+        writer.start_file(name, options)?;
         writer.write_all(data)?;
         Ok(())
     })?;
     writer.finish()?.sync_all()?;
+    ensure!(
+        tmp.as_file().metadata()?.len() <= u64::from(u32::MAX),
+        "This book is too large to copy. Leave its files where they are."
+    );
     let mut written = ZipArchive::new(tmp.reopen()?)?;
     ensure!(written.len() == g.pages, "Incomplete copy");
     for i in 0..written.len() {
         check(cancel)?;
         let mut page = written.by_index(i)?;
         let size = page.size();
-        ensure!(size <= MAX_IMAGE_BYTES, "Copied page too large");
+        ensure!(size <= page_limit(page.name()), "Copied page too large");
         let copied = std::io::copy(&mut page, &mut std::io::sink())?;
         ensure!(copied == size, "Incomplete page copy");
     }

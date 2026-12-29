@@ -1,7 +1,12 @@
 use super::export::save_page;
 use super::*;
+use koma_desktop::resolution::SHARPENS;
+use net::advanced::upload_for_similarity;
+use std::io::Write;
 #[cfg(any(windows, target_os = "macos"))]
 use std::path::Path;
+
+const APPLE: bool = cfg!(target_os = "macos");
 
 #[cfg(windows)]
 fn choose_viewer(path: &Path) -> bool {
@@ -71,8 +76,7 @@ impl Desk {
         }
     }
     fn current_tools(&self, epoch: u64) -> bool {
-        self.reader.panel == Panel::Tools
-            && self.reader.tools_epoch == epoch
+        self.reader.tools_epoch == epoch
             && self.page > 0
             && self.reader_visible()
             && !self.lock.locked()
@@ -243,6 +247,234 @@ impl Desk {
         })
         .detach();
     }
+    pub(super) fn open_page_menu(
+        &mut self,
+        at: Option<Point<Pixels>>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_panel(Panel::Tools, w, cx);
+        self.reader.menu_at = at.unwrap_or_else(|| point(px(self.viewport.0 - 352.), px(64.)));
+    }
+    pub(super) fn copy_picture(&mut self, cx: &mut Context<Self>) {
+        let page = self.reader.selected;
+        if let Some(image) = self
+            .active
+            .as_ref()
+            .and_then(|g| self.displayed_image(g, page))
+        {
+            self.reader.notice = if copy_item(ClipboardItem::new_image(&image), cx) {
+                "Image copied."
+            } else {
+                CLIPBOARD_BUSY
+            }
+            .into();
+        }
+    }
+    pub(super) fn save_picture(&mut self, cx: &mut Context<Self>) {
+        self.save_image(SaveKind::Displayed, self.image_folder(), cx)
+    }
+    fn search_with_picture(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let page = self.reader.selected;
+        let Some(image) = self.active.as_ref().and_then(|g| self.image(g, page)) else {
+            return;
+        };
+        if self.reader.exporting {
+            return;
+        }
+        let epoch = self.reader.tools_epoch;
+        self.reader.exporting = true;
+        self.reader.notice = "Searching with this picture…".into();
+        let job = cx.background_spawn(async move {
+            let mut file = tempfile::NamedTempFile::new()?;
+            file.write_all(&image.bytes)?;
+            upload_for_similarity(Site::Ex, file.path())
+        });
+        cx.spawn_in(w, async move |view, cx| {
+            let result = job.await;
+            let _ = view.update_in(cx, |s, w, cx| {
+                s.reader.exporting = false;
+                cx.notify();
+                if !s.current_tools(epoch) {
+                    return;
+                }
+                match result {
+                    Ok(hash) => s.search_picture(hash, w, cx),
+                    Err(error) => s.reader.notice = error.to_string(),
+                }
+            });
+        })
+        .detach();
+    }
+    pub(super) fn page_menu(&self, g: &Gallery, cx: &Context<Self>) -> AnyElement {
+        fn item(
+            id: &'static str,
+            label: &'static str,
+            f: impl Fn(&mut Desk, &mut Window, &mut Context<Desk>) + 'static,
+        ) -> MenuItem {
+            MenuItem::new(id, label, move |s, w, cx| {
+                s.close_reader_panel(w, cx);
+                f(s, w, cx);
+            })
+        }
+        let page = self.reader.selected;
+        let local = g.site == Site::Local;
+        let too_large = self.page_too_large(g, page);
+        let loaded = !too_large && self.image(g, page).is_some();
+        let free = !self.reader.exporting;
+        let mut items = vec![];
+        let visible = self.visible_pages(g);
+        if visible.len() > 1 {
+            for p in visible {
+                items.push(
+                    MenuItem::new(
+                        format!("select-action-page-{p}"),
+                        format!("{} {p}", self.tr("Page")),
+                        move |s, _, _| {
+                            s.reader.selected = p;
+                            s.reader.tools_epoch = s.reader.tools_epoch.wrapping_add(1);
+                        },
+                    )
+                    .on(page == p),
+                );
+            }
+            items.push(MenuItem::rule());
+        }
+        if loaded && free {
+            items.push(
+                item("reader-copy", "Copy picture", |s, _, cx| s.copy_picture(cx)).key(if APPLE {
+                    "⌘C"
+                } else {
+                    "Ctrl+C"
+                }),
+            );
+        }
+        if !local && free {
+            items.push(item(
+                "reader-page-link",
+                "Copy link to this page",
+                |s, _, cx| s.copy_link(cx),
+            ));
+        }
+        #[cfg(windows)]
+        if loaded && free {
+            items.push(item("reader-share", "Share", Self::share_image));
+        }
+        items.push(MenuItem::rule());
+        if loaded && free {
+            items.push(
+                item("reader-save", "Save picture", |s, _, cx| s.save_picture(cx)).key(if APPLE {
+                    "⌘S"
+                } else {
+                    "Ctrl+S"
+                }),
+            );
+            items.push(item(
+                "reader-save-in",
+                "Save in another folder",
+                |s, _, cx| s.pick_image_folder(SaveKind::Displayed, cx),
+            ));
+        }
+        if !local && free {
+            items.push(item(
+                "reader-original",
+                "Save the original from the site",
+                |s, _, cx| s.pick_image_folder(SaveKind::Original, cx),
+            ));
+        }
+        if loaded && free {
+            items.push(item("reader-viewer", "Open in another app", |s, _, cx| {
+                s.save_image(SaveKind::Viewer, s.image_folder(), cx)
+            }));
+        }
+        items.push(item("reader-folder", "Open image folder", |s, _, cx| {
+            let folder = s.image_folder();
+            if folder.is_dir() {
+                cx.open_with_system(&folder);
+            } else {
+                s.reader.notice = "The folder is created when you save an image.".into();
+            }
+        }));
+        items.push(MenuItem::rule());
+        if SHARPENS && loaded && page == self.page {
+            items.push(
+                item("reader-sharpen", "Make this picture sharper", |s, w, cx| {
+                    s.sharpen(w, cx)
+                })
+                .key("E"),
+            );
+        }
+        if loaded && free {
+            items.push(item(
+                "reader-search-picture",
+                "Search with this picture",
+                Self::search_with_picture,
+            ));
+            items.push(item(
+                "reader-isolate",
+                "Show this picture alone",
+                |s, w, cx| s.open_panel(Panel::Inspect, w, cx),
+            ));
+        }
+        if too_large {
+            items.push(item("tool-limit", "Change limit", |s, _, cx| {
+                s.open_reading_settings(cx)
+            }));
+        }
+        items.push(
+            item("reader-retry", "Load this page again", move |s, _, _| {
+                if let Some(g) = s.active.clone() {
+                    s.retry_image(&g, page);
+                }
+            })
+            .key("U"),
+        );
+        items.push(MenuItem::rule());
+        items.push(
+            item("tool-more", "Zoom in", |s, _, _| {
+                s.zoom(s.reader.zoom * 1.2)
+            })
+            .key("+"),
+        );
+        items.push(
+            item("tool-less", "Zoom out", |s, _, _| {
+                s.zoom(s.reader.zoom / 1.2)
+            })
+            .key("−"),
+        );
+        items.push(item("tool-reset", "Reset zoom", |s, _, _| s.zoom(1.)).key("0"));
+        items.push(
+            item("reader-all-pages", "Show all pages", |s, w, cx| {
+                s.open_panel(Panel::Pages, w, cx)
+            })
+            .key("T"),
+        );
+        items.push(MenuItem::rule());
+        items.push(item("reader-hide", "Hide controls", |s, _, _| {
+            s.reader.toggle_controls(false)
+        }));
+        items.push(item("reader-fullscreen", "Toggle fullscreen", |_, w, _| {
+            w.toggle_fullscreen()
+        }));
+        for (d, id, label) in [
+            (-1, "reader-book-previous", "Previous book"),
+            (1, "reader-book-next", "Next book"),
+        ] {
+            if self.lib.adjacent_book(g, d).is_some() {
+                items.push(item(id, label, move |s, w, cx| s.change_book(d, w, cx)));
+            }
+        }
+        let panel = column()
+            .child(self.menu(cx, "reader-page-menu", items))
+            .child(div().px(px(18.)).child(self.watched_tags(g, cx)));
+        deferred(
+            anchored()
+                .position(self.reader.menu_at)
+                .snap_to_window_with_margin(px(8.))
+                .child(self.popover(Some(320.), panel)),
+        )
+        .into_any_element()
+    }
     pub(super) fn inspect_page(&self, g: &Gallery, cx: &Context<Self>) -> AnyElement {
         let t = self.theme();
         let page = self.reader.selected;
@@ -253,18 +485,20 @@ impl Desk {
             .bg(rgb(t.reader))
             .child(
                 row()
-                    .bg(rgb(t.surface_1))
-                    .p(px(8.))
-                    .child(self.button(
+                    .h(px(64.))
+                    .px(px(self.pad()))
+                    .gap(px(24.))
+                    .child(self.action(
                         cx,
                         "inspect-return",
-                        ButtonKind::Secondary,
-                        "Return to reader · Esc",
+                        ButtonKind::Quiet,
+                        Icon::Back,
+                        "Back",
                         |s, w, cx| {
                             s.close_reader_panel(w, cx);
                         },
                     ))
-                    .child(heading(format!("Page {page}"), 14.)),
+                    .child(heading(format!("{} {page}", self.tr("Page")), 18.)),
             );
         if let Some(image) = self.displayed_image(g, page) {
             stage = stage.child(
@@ -279,8 +513,8 @@ impl Desk {
             stage = stage.child(self.button(
                 cx,
                 "inspect-retry",
-                ButtonKind::Secondary,
-                "Retry image",
+                ButtonKind::Primary,
+                "Load again",
                 move |s, _, _| {
                     if let Some(g) = s.active.clone() {
                         s.retry_image(&g, page);
@@ -288,206 +522,8 @@ impl Desk {
                 },
             ));
         } else {
-            stage = stage.child(div().bg(rgb(t.surface)).child(meta("Loading image…", t)));
+            stage = stage.child(meta("Loading image…", t).px(px(self.pad())));
         }
         stage.into_any_element()
-    }
-    pub(super) fn page_tools(&self, g: &Gallery, cx: &Context<Self>) -> AnyElement {
-        let t = self.theme();
-        let page = self.reader.selected;
-        let mut buttons = row().flex_wrap();
-        if !self.reader.exporting {
-            let pages = self.visible_pages(g);
-            if pages.len() > 1 {
-                for p in pages {
-                    buttons = buttons.child(self.button(
-                        cx,
-                        format!("select-action-page-{p}"),
-                        super::controls::chosen(page == p),
-                        format!("Page {p}"),
-                        move |s, _, _| {
-                            s.reader.selected = p;
-                            s.reader.tools_epoch = s.reader.tools_epoch.wrapping_add(1);
-                            #[cfg(windows)]
-                            {
-                                s.reader.share = None;
-                            }
-                            s.reader.notice.clear();
-                        },
-                    ));
-                }
-            }
-            if self.page_too_large(g, page) {
-                buttons = buttons.child(self.button(
-                    cx,
-                    "tool-limit",
-                    ButtonKind::Secondary,
-                    "Change display limit",
-                    |s, w, cx| s.open_panel(Panel::Options, w, cx),
-                ));
-            } else if self.image(g, page).is_some() {
-                buttons = buttons
-                    .child(self.button(
-                        cx,
-                        "reader-isolate",
-                        ButtonKind::Secondary,
-                        "Inspect image",
-                        |s, w, cx| s.open_panel(Panel::Inspect, w, cx),
-                    ))
-                    .child(self.button(
-                        cx,
-                        "reader-save",
-                        ButtonKind::Secondary,
-                        "Save image",
-                        |s, _, cx| s.save_image(SaveKind::Displayed, s.image_folder(), cx),
-                    ))
-                    .child(self.button(
-                        cx,
-                        "reader-save-in",
-                        ButtonKind::Secondary,
-                        "Save in…",
-                        |s, _, cx| s.pick_image_folder(SaveKind::Displayed, cx),
-                    ))
-                    .child(self.button(
-                        cx,
-                        "reader-viewer",
-                        ButtonKind::Secondary,
-                        "Save and open with…",
-                        |s, _, cx| s.save_image(SaveKind::Viewer, s.image_folder(), cx),
-                    ))
-                    .child(self.button(
-                        cx,
-                        "reader-copy",
-                        ButtonKind::Secondary,
-                        "Copy image",
-                        move |s, _, cx| {
-                            if let Some(g) = &s.active
-                                && let Some(image) = s.displayed_image(g, page)
-                            {
-                                s.reader.notice =
-                                    if copy_item(ClipboardItem::new_image(&image), cx) {
-                                        "Image copied."
-                                    } else {
-                                        CLIPBOARD_BUSY
-                                    }
-                                    .into();
-                            }
-                        },
-                    ));
-                #[cfg(windows)]
-                {
-                    buttons = buttons.child(self.button(
-                        cx,
-                        "reader-share",
-                        ButtonKind::Secondary,
-                        "Share image…",
-                        Self::share_image,
-                    ));
-                }
-            } else if self.image_failed(g, page) {
-                buttons = buttons.child(self.button(
-                    cx,
-                    "reader-retry",
-                    ButtonKind::Secondary,
-                    "Retry image",
-                    move |s, _, _| {
-                        if let Some(g) = s.active.clone() {
-                            s.retry_image(&g, page);
-                        }
-                    },
-                ));
-            } else {
-                buttons = buttons.child(meta("Loading image…", t));
-            }
-            if g.site != Site::Local {
-                buttons = buttons
-                    .child(self.button(
-                        cx,
-                        "reader-page-link",
-                        ButtonKind::Secondary,
-                        "Copy page link",
-                        |s, _, cx| s.copy_link(cx),
-                    ))
-                    .child(self.button(
-                        cx,
-                        "reader-original",
-                        ButtonKind::Secondary,
-                        "Save original online image in…",
-                        |s, _, cx| s.pick_image_folder(SaveKind::Original, cx),
-                    ));
-            }
-        }
-        buttons = buttons.child(self.button(
-            cx,
-            "reader-folder",
-            ButtonKind::Quiet,
-            "Open image folder",
-            |s, _, cx| {
-                let folder = s.image_folder();
-                if folder.is_dir() {
-                    cx.open_with_system(&folder);
-                } else {
-                    s.reader.notice = "The folder is created when you save an image.".into();
-                }
-            },
-        ));
-        let mut nav = row()
-            .flex_wrap()
-            .child(self.button(
-                cx,
-                "reader-fullscreen",
-                ButtonKind::Secondary,
-                "Toggle fullscreen",
-                |s, w, cx| {
-                    s.close_reader_panel(w, cx);
-                    w.toggle_fullscreen();
-                },
-            ))
-            .child(
-                self.icon_button(cx, "tool-less", Icon::Minus, "Zoom out", |s, _, _| {
-                    s.zoom(s.reader.zoom / 1.2)
-                }),
-            )
-            .child(self.button(
-                cx,
-                "tool-reset",
-                ButtonKind::Quiet,
-                format!("{:.0}%", self.reader.zoom * 100.),
-                |s, _, _| s.zoom(1.),
-            ))
-            .child(
-                self.icon_button(cx, "tool-more", Icon::Plus, "Zoom in", |s, _, _| {
-                    s.zoom(s.reader.zoom * 1.2)
-                }),
-            );
-        for (d, label) in [(-1, "Previous book"), (1, "Next book")] {
-            if self.lib.adjacent_book(g, d).is_some() {
-                nav = nav.child(self.button(
-                    cx,
-                    format!("reader-book-{d}"),
-                    ButtonKind::Secondary,
-                    label,
-                    move |s, w, cx| s.change_book(d, w, cx),
-                ));
-            }
-        }
-        let gestures = "Right-click a page or press Shift+F10 for actions. Drag to pan. Use Ctrl and drag or double-tap and drag to zoom when enabled.";
-        column()
-            .gap(px(12.))
-            .child(buttons)
-            .child(nav)
-            .child(self.button(
-                cx,
-                "page-shortcuts",
-                ButtonKind::Secondary,
-                "Keyboard and mouse shortcuts",
-                |s, w, cx| s.open_panel(Panel::Bindings, w, cx),
-            ))
-            .child(meta(gestures, t))
-            .when(page == self.page && !self.page_too_large(g, page), |d| {
-                d.child(self.enhancement_controls(cx))
-            })
-            .child(self.watched_tags(g, cx))
-            .into_any_element()
     }
 }

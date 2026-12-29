@@ -75,17 +75,12 @@ fn namespaces_presets_and_eh_page_range_guard_follow_source_rules() {
             "category"
         ]
     );
-    let eh: Vec<&str> = namespaces_for(Some(Site::Eh))
-        .iter()
-        .map(|(s, _)| *s)
-        .collect();
     let ex: Vec<&str> = namespaces_for(Some(Site::Ex))
         .iter()
         .map(|(s, _)| *s)
         .collect();
-    assert_eq!(eh, ex);
     assert_eq!(
-        eh,
+        ex,
         [
             "artist",
             "group",
@@ -236,13 +231,13 @@ fn gallery(site: Site, tags: &[(&str, &str)]) -> Gallery {
 
 #[test]
 fn gallery_language_detection_matching_and_curated_tags() {
-    let eh_legacy_jp = gallery(Site::Eh, &[("artist", "koma")]);
-    assert_eq!(eh_legacy_jp.effective_language(), Some("japanese"));
-    assert_eq!(eh_legacy_jp.language_code(), "JP");
-    assert!(!eh_legacy_jp.is_translated());
-    assert!(eh_legacy_jp.matches_languages(&["japanese".into()], LanguageStatus::Original));
-    assert!(!eh_legacy_jp.matches_languages(&["japanese".into()], LanguageStatus::Translated));
-    assert!(!eh_legacy_jp.matches_languages(&["english".into()], LanguageStatus::Any));
+    let ex_legacy_jp = gallery(Site::Ex, &[("artist", "koma")]);
+    assert_eq!(ex_legacy_jp.effective_language(), Some("japanese"));
+    assert_eq!(ex_legacy_jp.language_code(), "JP");
+    assert!(!ex_legacy_jp.is_translated());
+    assert!(ex_legacy_jp.matches_languages(&["japanese".into()], LanguageStatus::Original));
+    assert!(!ex_legacy_jp.matches_languages(&["japanese".into()], LanguageStatus::Translated));
+    assert!(!ex_legacy_jp.matches_languages(&["english".into()], LanguageStatus::Any));
 
     let ex_en_tl = gallery(
         Site::Ex,
@@ -290,7 +285,7 @@ fn gallery_language_detection_matching_and_curated_tags() {
     assert!(!local_bilingual.matches_languages(&["korean".into()], LanguageStatus::Any));
 
     let rich = gallery(
-        Site::Eh,
+        Site::Ex,
         &[
             ("language", "english"),
             ("category", "doujinshi"),

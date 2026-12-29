@@ -3,9 +3,15 @@ use std::collections::{HashMap, HashSet};
 
 pub mod advanced;
 mod connection;
+mod covers;
 mod details;
+mod exhentai;
+mod imports;
 mod shelves;
+pub use covers::*;
 pub use details::*;
+pub use exhentai::*;
+pub use imports::*;
 pub use shelves::*;
 pub mod maintenance;
 mod reader;
@@ -19,18 +25,16 @@ pub use transfers::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Site {
-    Eh,
     Ex,
     Nh,
     Local,
 }
 
 impl Site {
-    pub const ALL: [Site; 3] = [Site::Eh, Site::Ex, Site::Nh];
+    pub const ALL: [Site; 2] = [Site::Ex, Site::Nh];
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::Eh => "E-Hentai",
             Self::Ex => "ExHentai",
             Self::Nh => "nhentai",
             Self::Local => "Local",
@@ -39,7 +43,6 @@ impl Site {
 
     pub fn host(self) -> &'static str {
         match self {
-            Self::Eh => "e-hentai.org",
             Self::Ex => "exhentai.org",
             Self::Nh => "nhentai.net",
             Self::Local => "Local",
@@ -265,31 +268,27 @@ impl Query {
 pub enum SortOrder {
     #[default]
     Recent,
+    Opened,
     TitleAsc,
     PagesDesc,
 }
 
 impl SortOrder {
-    pub fn next(self) -> Self {
-        match self {
-            Self::Recent => Self::TitleAsc,
-            Self::TitleAsc => Self::PagesDesc,
-            Self::PagesDesc => Self::Recent,
-        }
-    }
+    pub const ALL: [Self; 4] = [Self::Opened, Self::Recent, Self::TitleAsc, Self::PagesDesc];
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Recent => "Sort · Recent",
-            Self::TitleAsc => "Sort · A–Z",
-            Self::PagesDesc => "Sort · Most pages",
+            Self::Recent => "Newest first",
+            Self::Opened => "Last opened",
+            Self::TitleAsc => "A to Z",
+            Self::PagesDesc => "Most pages",
         }
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LibraryView {
-    Home,
+    Reading,
     Library,
     History,
     Favorites,
@@ -319,7 +318,7 @@ impl ReaderFit {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Gallery {
     pub site: Site,
     pub url: String,
@@ -360,7 +359,7 @@ impl Gallery {
             Some("textless narrative")
         } else if text_cleaned {
             Some("text cleaned")
-        } else if matches!(self.site, Site::Eh | Site::Ex) {
+        } else if self.site == Site::Ex {
             Some("japanese")
         } else {
             None
@@ -377,18 +376,40 @@ impl Gallery {
             .any(|t| t.kind == "language" && t.name == "translated")
     }
 
-    pub fn matches_languages(&self, languages: &[String], status: LanguageStatus) -> bool {
+    pub fn has_status(&self, status: LanguageStatus) -> bool {
         let is_rewrite = self
             .tags
             .iter()
             .any(|t| t.kind == "language" && t.name == "rewrite");
-        let status_ok = match status {
+        match status {
             LanguageStatus::Any => true,
             LanguageStatus::Translated => self.is_translated(),
             LanguageStatus::Rewrite => is_rewrite,
             LanguageStatus::Original => !self.is_translated() && !is_rewrite,
-        };
-        if !status_ok {
+        }
+    }
+
+    pub fn languages(&self) -> Vec<String> {
+        let mut languages: Vec<String> = Vec::new();
+        for language in self
+            .tags
+            .iter()
+            .filter(|t| {
+                t.kind == "language" && !matches!(t.name.as_str(), "translated" | "rewrite")
+            })
+            .map(|t| t.name.as_str())
+            .chain(self.effective_language())
+            .map(normalize_language)
+        {
+            if !language.is_empty() && !languages.contains(&language) {
+                languages.push(language);
+            }
+        }
+        languages
+    }
+
+    pub fn matches_languages(&self, languages: &[String], status: LanguageStatus) -> bool {
+        if !self.has_status(status) {
             return false;
         }
         let requested: Vec<String> = languages
@@ -399,24 +420,8 @@ impl Gallery {
         if requested.is_empty() {
             return true;
         }
-        let mut gallery_langs: Vec<String> = self
-            .tags
-            .iter()
-            .filter(|t| {
-                t.kind == "language" && !matches!(t.name.as_str(), "translated" | "rewrite")
-            })
-            .map(|t| normalize_language(&t.name))
-            .filter(|l| !l.is_empty())
-            .collect();
-        if let Some(eff) = self.effective_language() {
-            let norm = normalize_language(eff);
-            if !norm.is_empty() && !gallery_langs.contains(&norm) {
-                gallery_langs.push(norm);
-            }
-        }
-        requested
-            .iter()
-            .any(|req| gallery_langs.iter().any(|gl| gl == req))
+        let own = self.languages();
+        requested.iter().any(|language| own.contains(language))
     }
 
     pub fn curated_tags(&self, limit: usize) -> (Vec<&Tag>, usize) {
@@ -442,21 +447,25 @@ impl Gallery {
         (eligible, hidden)
     }
 
+    fn matches_text(&self, text: &str) -> bool {
+        let needle = normalize_term(text);
+        if needle.is_empty() {
+            return true;
+        }
+        let title = normalize_term(&self.title);
+        needle
+            .split_whitespace()
+            .all(|word| title.contains(word) || self.tags.iter().any(|tag| tag.matches(word)))
+    }
+
     pub fn matches_query(&self, query: &Query) -> bool {
         if let Some(site) = query.source
             && self.site != site
         {
             return false;
         }
-        let needle = normalize_term(&query.text);
-        if !needle.is_empty() {
-            let title = normalize_term(&self.title);
-            if !needle
-                .split_whitespace()
-                .all(|word| title.contains(word) || self.tags.iter().any(|tag| tag.matches(word)))
-            {
-                return false;
-            }
+        if !self.matches_text(&query.text) {
+            return false;
         }
         for (chip, exclude) in &query.chips {
             let has = self.tags.iter().any(|t| t == chip);
@@ -471,28 +480,43 @@ impl Gallery {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Layout {
     #[default]
-    Grid,
+    #[serde(rename = "Grid")]
     Gallery,
-    List,
-    Flat,
+    #[serde(rename = "Gallery")]
+    Covers,
     Waterfall,
+    #[serde(rename = "Flat")]
+    List,
+    #[serde(rename = "List")]
+    Detailed,
 }
 
 impl Layout {
     pub const ALL: [Self; 5] = [
-        Self::List,
-        Self::Flat,
         Self::Gallery,
-        Self::Grid,
+        Self::Covers,
         Self::Waterfall,
+        Self::List,
+        Self::Detailed,
     ];
+
     pub fn label(self) -> &'static str {
         match self {
-            Self::Grid => "Grid",
             Self::Gallery => "Gallery",
-            Self::List => "List",
-            Self::Flat => "Flat",
+            Self::Covers => "Covers only",
             Self::Waterfall => "Waterfall",
+            Self::List => "List",
+            Self::Detailed => "Detailed list",
+        }
+    }
+
+    pub fn hint(self) -> &'static str {
+        match self {
+            Self::Gallery => "Covers with title and tags",
+            Self::Covers => "As many covers as fit",
+            Self::Waterfall => "Covers in their own shape",
+            Self::List => "One line per book",
+            Self::Detailed => "Cover, all tags and progress",
         }
     }
 }
@@ -536,7 +560,6 @@ pub struct Library {
     pub maintenance: maintenance::Preferences,
     pub shelf_options: ShelfOptions,
     pub display_uuid: String,
-    pub forum_links: Option<Site>,
     pub window_position: Option<(i32, i32)>,
     pub fullscreen: bool,
     pub confirm_exit: bool,
@@ -544,7 +567,7 @@ pub struct Library {
     pub manual_theme: bool,
     pub dark_accent: Option<u32>,
     pub light_accent: Option<u32>,
-    pub crop_covers: bool,
+    pub whole_covers: bool,
     pub no_images: bool,
     pub show_sensitive: bool,
     pub details: DetailOptions,
@@ -559,6 +582,13 @@ pub struct Library {
     pub collapsed: bool,
     pub directory: String,
     pub scan_roots: Vec<String>,
+    pub looked: HashMap<String, Looked>,
+    pub covers: HashMap<String, CoverChoice>,
+    pub local_books: HashMap<String, LocalBook>,
+    pub imports: Vec<ImportJob>,
+    pub picture_limit: u64,
+    pub nh_server: Option<String>,
+    pub announced_update: Option<String>,
     pub image_directory: String,
     pub reader: ReaderOptions,
     pub transfers: Vec<TransferRecord>,
@@ -567,7 +597,7 @@ pub struct Library {
     pub layout: Layout,
     pub layouts: HashMap<usize, Layout>,
     pub density: Density,
-    pub show_tags: bool,
+    pub card_tags: CardTags,
     pub right_cover: bool,
     pub hide_titles: bool,
     pub hide_covers: bool,
@@ -584,6 +614,7 @@ pub struct Library {
     pub later: Vec<String>,
     pub history: Vec<String>,
     pub progress: HashMap<String, usize>,
+    pub opened: HashMap<String, i64>,
     pub searches: Vec<Query>,
     pub dark: bool,
     pub png: bool,
@@ -606,7 +637,6 @@ impl Default for Library {
             maintenance: maintenance::Preferences::default(),
             shelf_options: ShelfOptions::default(),
             display_uuid: String::new(),
-            forum_links: None,
             window_position: None,
             fullscreen: false,
             confirm_exit: false,
@@ -614,7 +644,7 @@ impl Default for Library {
             manual_theme: false,
             dark_accent: None,
             light_accent: None,
-            crop_covers: false,
+            whole_covers: false,
             no_images: false,
             show_sensitive: false,
             details: DetailOptions::default(),
@@ -625,10 +655,17 @@ impl Default for Library {
             quick_searches: Vec::new(),
             chinese_tags: false,
             chinese_first: false,
-            schema: 0,
+            schema: LIBRARY_SCHEMA,
             collapsed: false,
             directory: String::new(),
             scan_roots: Vec::new(),
+            looked: HashMap::new(),
+            covers: HashMap::new(),
+            local_books: HashMap::new(),
+            imports: Vec::new(),
+            picture_limit: 2_000_000_000,
+            nh_server: None,
+            announced_update: None,
             image_directory: String::new(),
             reader: ReaderOptions::default(),
             transfers: Vec::new(),
@@ -637,7 +674,7 @@ impl Default for Library {
             layout: Layout::default(),
             layouts: HashMap::new(),
             density: Density::default(),
-            show_tags: true,
+            card_tags: CardTags::default(),
             right_cover: false,
             hide_titles: false,
             hide_covers: false,
@@ -654,13 +691,14 @@ impl Default for Library {
             later: Vec::new(),
             history: Vec::new(),
             progress: HashMap::new(),
+            opened: HashMap::new(),
             searches: Vec::new(),
             dark: false,
             png: false,
             rtl: false,
             spread: false,
             fit: ReaderFit::default(),
-            sort: SortOrder::default(),
+            sort: SortOrder::Opened,
         }
     }
 }
@@ -716,6 +754,7 @@ impl Library {
         self.history.retain(|x| *x != g.url);
         self.history.insert(0, g.url.clone());
         self.progress.insert(g.url.clone(), p);
+        self.opened.insert(g.url.clone(), now());
     }
 
     pub fn record_query(&mut self, query: &Query) {
@@ -737,11 +776,14 @@ impl Library {
         self.later.retain(|x| x != url);
         self.history.retain(|x| x != url);
         self.progress.remove(url);
+        self.opened.remove(url);
+        self.covers.remove(url);
+        self.local_books.remove(url);
     }
 
     pub fn filtered(&self, view: LibraryView, query: &Query, sort: SortOrder) -> Vec<&Gallery> {
         let mut items: Vec<&Gallery> = match view {
-            LibraryView::Home | LibraryView::Library => self.entries.iter().rev().collect(),
+            LibraryView::Library => self.entries.iter().rev().collect(),
             other => {
                 let by_url: HashMap<_, _> =
                     self.entries.iter().map(|g| (g.url.as_str(), g)).collect();
@@ -751,6 +793,17 @@ impl Library {
                         self.favorites.iter().rev().filter_map(resolve).collect()
                     }
                     LibraryView::Later => self.later.iter().rev().filter_map(resolve).collect(),
+                    LibraryView::Reading => {
+                        let mut seen = HashSet::new();
+                        self.history
+                            .iter()
+                            .filter(|url| seen.insert(url.as_str()))
+                            .enumerate()
+                            .filter_map(|(at, url)| resolve(url).map(|g| (at, g)))
+                            .filter(|(at, g)| self.is_reading(g, *at == 0))
+                            .map(|(_, g)| g)
+                            .collect()
+                    }
                     _ => self.history.iter().filter_map(resolve).collect(),
                 }
             }
@@ -758,13 +811,29 @@ impl Library {
         items.retain(|g| !self.blocking.gallery(g) && g.matches_query(query));
         match sort {
             SortOrder::Recent => {}
-            SortOrder::TitleAsc => items.sort_by_key(|g| g.title.to_lowercase()),
+            SortOrder::Opened => {
+                let ranks: HashMap<_, _> = self
+                    .history
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .map(|(rank, url)| (url.as_str(), rank))
+                    .collect();
+                items.sort_by_key(|g| ranks.get(g.url.as_str()).copied().unwrap_or(usize::MAX));
+            }
+            SortOrder::TitleAsc => items.sort_by_cached_key(|g| g.title.to_lowercase()),
             SortOrder::PagesDesc => {
                 items.sort_by(|a, b| b.pages.cmp(&a.pages).then_with(|| a.title.cmp(&b.title)))
             }
         }
         items
     }
+}
+
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs() as i64)
 }
 
 pub fn toggle(list: &mut Vec<String>, url: String) {
@@ -859,7 +928,7 @@ mod tests {
         );
         let mut mw = Query::default();
         mw.add(Tag::new("tag", "multi-work series"), false);
-        assert_eq!(mw.compile(Site::Eh), r#"other:"multi-work series$""#);
+        assert_eq!(mw.compile(Site::Ex), r#"other:"multi-work series$""#);
         assert_eq!(mw.compile(Site::Nh), r#"tag:"multi-work series""#);
     }
 
@@ -898,8 +967,8 @@ mod tests {
     fn saved_search_labels_and_local_filtering() {
         let mut lib = Library::default();
         let g1 = Gallery {
-            site: Site::Eh,
-            url: "https://e-hentai.org/g/1/a/".into(),
+            site: Site::Ex,
+            url: "https://exhentai.org/g/1/a/".into(),
             title: "Blue Hours".into(),
             cover: String::new(),
             pages: 24,
@@ -922,12 +991,12 @@ mod tests {
         lib.favorites.push(g1.url.clone());
 
         let mut q = Query {
-            source: Some(Site::Eh),
+            source: Some(Site::Ex),
             ..Default::default()
         };
         q.add(Tag::new("tag", "full color"), false);
         q.add(Tag::new("language", "japanese"), true);
-        assert_eq!(q.label(), "+full color · −japanese · e-hentai.org");
+        assert_eq!(q.label(), "+full color · −japanese · exhentai.org");
 
         let found = lib.filtered(LibraryView::Library, &q, SortOrder::TitleAsc);
         assert_eq!(found.len(), 1);
@@ -959,7 +1028,7 @@ mod tests {
             tags: vec![],
         };
         let merged = interleave_results(&[
-            (Site::Eh, vec![mk(Site::Eh, 1), mk(Site::Eh, 2)]),
+            (Site::Ex, vec![mk(Site::Ex, 1), mk(Site::Ex, 2)]),
             (Site::Nh, vec![mk(Site::Nh, 3)]),
         ]);
         assert_eq!(

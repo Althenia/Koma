@@ -53,6 +53,8 @@ pub(super) fn discard_changes(_w: &Window) -> bool {
         .is_ok_and(|s| s.success())
 }
 
+pub(super) const LIGHTS: Point<Pixels> = point(px(24.), px(27.));
+
 pub(super) fn dark(mode: WindowAppearance) -> bool {
     matches!(mode, WindowAppearance::Dark | WindowAppearance::VibrantDark)
 }
@@ -205,7 +207,7 @@ impl Desk {
                 self.set_window_icons(window, frame.dpi);
             }
             let t = self.theme();
-            let stage = if frame.reader { t.reader } else { t.stage };
+            let stage = if frame.reader { t.reader } else { t.ground };
             let text = if frame.reader {
                 Theme::for_mode(true).ink
             } else {
@@ -233,6 +235,17 @@ impl Desk {
                     );
                 }
             }
+        }
+        #[cfg(target_os = "macos")]
+        let away = frame.reader || self.bar_away;
+        #[cfg(target_os = "macos")]
+        if self.chrome.is_none() || self.lights_away != away {
+            self.lights_away = away;
+            w.set_traffic_light_position(if away {
+                point(px(-100.), LIGHTS.y)
+            } else {
+                LIGHTS
+            });
         }
         self.chrome = Some(frame);
     }

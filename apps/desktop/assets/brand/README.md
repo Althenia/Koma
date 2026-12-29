@@ -1,15 +1,16 @@
 # Koma artwork
 
-Edit [lockup-light.svg](lockup-light.svg). Its four panels leave a K in the gutters. The letters are hand-drawn paths. Keep the `symbol` and `wordmark` groups, the view box and the transparent gaps intact. Leave a quarter of the symbol width clear around the artwork.
+Edit [lockup-light.svg](lockup-light.svg). The symbol is a comic page with four panels, the same mark the app shows in its top bar. The letters are hand-drawn paths. Keep the `symbol` and `wordmark` groups, the view box and the transparent gaps intact. Leave a quarter of the symbol width clear around the artwork.
 
 | Use | File |
 | --- | --- |
 | Title bars and compact spaces, 16 px and up | `symbol-{light,dark,mono}.svg` |
 | Name alone | `wordmark-{light,dark,mono}.svg` |
 | Symbol with name, 96 px wide and up | `lockup-{light,dark,mono}.svg` |
-| Windows | `koma.ico` or `koma-{size}.png` |
+| Windows app icon | `koma.ico` or `koma-{size}.png` |
+| macOS app icon | `koma-mac-{size}.png`, packed by `scripts/macos.sh` |
 
-Choose `light` for light surfaces, `dark` for dark surfaces and `mono` for black ink. Each SVG has a transparent PNG beside it. The Windows icon uses `#1b8660` on transparent padding. At 128 px the mark is 104 px wide. The generator rounds each margin to a whole pixel and keeps a 1 px margin at 16 px. Keep the master tight: only the launcher needs this padding.
+Choose `light` for light surfaces, `dark` for dark surfaces and `mono` for black ink. Each SVG has a transparent PNG beside it. The app icon is the dark-surface mark in `#67d7a4` on a rounded `#181922` tile. The tile fills the canvas on Windows and keeps the usual Dock margin on macOS. `scripts/brand.py` draws the icon at each size on whole pixels, so the gaps stay open at 16 px. If you change the panels in the SVG, change `panels` in that script too.
 
 ## Regenerate
 

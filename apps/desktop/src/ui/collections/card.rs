@@ -1,0 +1,526 @@
+use super::*;
+
+pub(super) fn ordered_tags(g: &Gallery) -> impl Iterator<Item = &Tag> {
+    let shown = |tag: &&Tag| {
+        !matches!(tag.kind.as_str(), "language" | "category" | "uploader")
+            && !(tag.kind == "parody" && tag.name == "original")
+    };
+    let maker = |tag: &&Tag| matches!(tag.kind.as_str(), "artist" | "group");
+    g.tags
+        .iter()
+        .filter(maker)
+        .chain(g.tags.iter().filter(move |tag| shown(tag) && !maker(tag)))
+}
+
+struct Fields {
+    artist: bool,
+    tags: bool,
+    language: bool,
+    opened: bool,
+}
+
+impl Fields {
+    fn of(width: f32) -> Self {
+        Self {
+            artist: width >= 560.,
+            tags: width >= 900.,
+            language: width >= 1000.,
+            opened: width >= 700.,
+        }
+    }
+}
+
+fn share(grow: f32) -> Div {
+    div().flex_basis(px(0.)).flex_grow(grow).min_w_0()
+}
+
+fn fixed(width: f32) -> Div {
+    div().w(px(width)).flex_shrink_0()
+}
+
+impl Desk {
+    pub(super) fn card_title(&self, g: &Gallery) -> String {
+        if self.lib.hide_titles {
+            g.artist().unwrap_or(g.site.name()).to_owned()
+        } else {
+            g.title.clone()
+        }
+    }
+
+    pub(super) fn language_text(&self, g: &Gallery) -> Option<&'static str> {
+        let language = g.effective_language()?;
+        let normal = normalize_language(language);
+        LANGUAGES
+            .iter()
+            .find(|(slug, _)| *slug == normal)
+            .map(|(_, label)| self.tr(label))
+    }
+
+    pub(super) fn page_text(&self, g: &Gallery) -> Option<String> {
+        let page = self.page_of(g);
+        if page == 0 {
+            None
+        } else if page >= g.pages {
+            Some(self.tr("Read to the end").to_owned())
+        } else {
+            Some(
+                self.tr("Page {n} of {total}")
+                    .replace("{n}", &grouped(page))
+                    .replace("{total}", &grouped(g.pages)),
+            )
+        }
+    }
+
+    fn facts_text(&self, g: &Gallery) -> String {
+        let pages = (g.pages > 0).then(|| self.count_text(g.pages, "1 page", "{n} pages"));
+        self.language_text(g)
+            .map(str::to_owned)
+            .into_iter()
+            .chain(pages)
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    fn card_facts(&self, g: &Gallery) -> Div {
+        let t = self.theme();
+        let missing = g.site == Site::Local && !self.offline(g);
+        let known = self
+            .place()
+            .site()
+            .and_then(|_| self.catalog.facts(g))
+            .unwrap_or_default();
+        let text = if missing {
+            self.tr("File is missing").to_owned()
+        } else if self.place().site().is_some() {
+            let mut text = self.facts_text(g);
+            if let Some(rating) = known.rating {
+                text.push_str(&format!(", {:.1}", f32::from(rating) / 100.));
+            }
+            text
+        } else {
+            self.page_text(g).unwrap_or_else(|| self.facts_text(g))
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .h(px(19.))
+            .text_size(px(13.))
+            .line_height(px(19.))
+            .text_color(rgb(if missing { t.coral } else { t.second }))
+            .when(g.site != Site::Local && self.offline(g), |d| {
+                d.child(Icon::Download.draw(13., t.accent))
+            })
+            .child(div().min_w_0().truncate().child(text))
+            .children(known.favorites.map(|count| {
+                div()
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap(px(3.))
+                    .child(Icon::Heart.draw(12., t.second))
+                    .child(if count < 1000 {
+                        count.to_string()
+                    } else {
+                        format!("{:.1}K", count as f64 / 1000.)
+                    })
+            }))
+    }
+
+    fn tag_words(
+        &self,
+        g: &Gallery,
+        index: usize,
+        limit: usize,
+        gap: f32,
+        cx: &Context<Self>,
+    ) -> Vec<AnyElement> {
+        let t = self.theme();
+        ordered_tags(g)
+            .take(limit)
+            .enumerate()
+            .map(|(at, tag)| {
+                let picked = tag.clone();
+                let label = self.tag_label(tag);
+                self.labeled_trigger(
+                    format!("tag-{index}-{at}-{}", tag.name),
+                    label.clone(),
+                    false,
+                    cx,
+                    move |s, w, c| s.follow_card_tag(picked.clone(), w, c),
+                )
+                .tab_stop(false)
+                .m(px(-2.))
+                .mr(px(gap - 2.))
+                .flex_shrink_0()
+                .max_w_full()
+                .truncate()
+                .text_color(rgb(tag_color(&tag.kind, t)))
+                .hover(move |d| d.text_color(rgb(t.ink)))
+                .child(label)
+                .into_any_element()
+            })
+            .collect()
+    }
+
+    fn follow_card_tag(&mut self, tag: Tag, w: &mut Window, cx: &mut Context<Self>) {
+        if self.place() != Place::Library {
+            self.follow_tag(tag, w, cx);
+            return;
+        }
+        let mut query = self.query.clone();
+        query.add(tag, false);
+        self.active = None;
+        self.reset_detail();
+        self.restore_query(query, w, cx);
+    }
+
+    fn chosen(&self, g: &Gallery, index: usize) -> bool {
+        match &self.active {
+            Some(open) => open.url == g.url,
+            None => {
+                let shelf = &self.shelves[self.tab];
+                shelf.marked && shelf.selected == index
+            }
+        }
+    }
+
+    pub(super) fn card(&self, g: &Gallery, tile: &Tile, cx: &Context<Self>) -> Stateful<Div> {
+        let index = tile.index;
+        self.trigger(
+            format!("book-{index}-{}", g.url),
+            self.card_title(g),
+            cx,
+            move |s, w, c| s.open_card(index, w, c),
+        )
+        .aria_selected(self.chosen(g, index))
+        .aria_keyshortcuts("Shift+F10")
+        .absolute()
+        .left(px(tile.left - 2.))
+        .top(px(tile.top - 2.))
+        .w(px(tile.width + 4.))
+        .h(px(tile.height + 4.))
+        .on_key_down(cx.listener(move |s, e: &KeyDownEvent, w, c| {
+            if s.card_key(index, e, w, c) {
+                c.stop_propagation();
+                c.notify();
+            }
+        }))
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |s, e: &MouseDownEvent, w, c| {
+                s.card_menu(index, Some(e.position), w, c);
+                c.stop_propagation();
+            }),
+        )
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |s, e: &MouseDownEvent, w, c| {
+                let (tab, start) = (s.tab, e.position);
+                let timer = c.background_executor().timer(Duration::from_millis(550));
+                s.collections.held = false;
+                s.collections.hold = Some(c.spawn_in(w, async move |view, cx| {
+                    timer.await;
+                    let _ = view.update_in(cx, |s, w, c| {
+                        if s.tab == tab
+                            && s.page == 0
+                            && !s.palette
+                            && !s.lock.locked()
+                            && w.is_window_active()
+                            && (w.mouse_position() - start).magnitude() <= 6.
+                        {
+                            s.collections.held = true;
+                            s.card_menu(index, Some(start), w, c);
+                        }
+                    });
+                }));
+            }),
+        )
+    }
+
+    fn cover_box(&self, g: &Gallery, width: f32, height: f32) -> Div {
+        let t = self.theme();
+        let page = self.page_of(g);
+        self.covers
+            .watch(div(), &g.url)
+            .relative()
+            .flex_shrink_0()
+            .w(px(width))
+            .h(px(height))
+            .overflow_hidden()
+            .bg(rgb(t.raised))
+            .child(self.cover(g, width, height))
+            .when(page > 0 && g.pages > 0, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .bottom_0()
+                        .h(px(4.))
+                        .w(relative(page as f32 / g.pages as f32))
+                        .bg(rgb(t.accent)),
+                )
+            })
+    }
+
+    fn cover_ring(&self, width: f32, height: f32) -> Div {
+        div()
+            .absolute()
+            .left(px(-3.))
+            .top(px(-3.))
+            .w(px(width + 6.))
+            .h(px(height + 6.))
+            .border(px(3.))
+            .border_color(rgb(self.theme().accent))
+    }
+
+    pub(super) fn bare_tile(&self, g: &Gallery, tile: &Tile, cx: &Context<Self>) -> AnyElement {
+        self.card(g, tile, cx)
+            .child(self.cover_box(g, tile.width, tile.cover))
+            .when(self.chosen(g, tile.index), |d| {
+                d.child(self.cover_ring(tile.width, tile.cover))
+            })
+            .into_any_element()
+    }
+
+    pub(super) fn wall_tile(
+        &self,
+        g: &Gallery,
+        tile: &Tile,
+        layout: Layout,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        match layout {
+            Layout::Covers => self.bare_tile(g, tile, cx),
+            Layout::Gallery | Layout::Waterfall => self.captioned_tile(g, tile, cx),
+            Layout::List => self.line_tile(g, tile, cx),
+            Layout::Detailed => self.detailed_tile(g, tile, cx),
+        }
+    }
+
+    fn captioned_tile(&self, g: &Gallery, tile: &Tile, cx: &Context<Self>) -> AnyElement {
+        let tags = match self.lib.card_tags {
+            CardTags::None => None,
+            CardTags::OneLine => Some(
+                div()
+                    .flex()
+                    .h(px(19.))
+                    .overflow_hidden()
+                    .children(self.tag_words(g, tile.index, 4, 9., cx)),
+            ),
+            CardTags::All => Some(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .overflow_hidden()
+                    .children(self.tag_words(g, tile.index, usize::MAX, 9., cx)),
+            ),
+        };
+        self.card(g, tile, cx)
+            .child(self.cover_box(g, tile.width, tile.cover))
+            .child(
+                column()
+                    .pt(px(9.))
+                    .w_full()
+                    .when(!self.lib.hide_titles, |d| {
+                        d.child(
+                            div()
+                                .h(px(20.))
+                                .truncate()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(g.title.clone()),
+                        )
+                    })
+                    .child(self.card_facts(g))
+                    .children(tags.map(|tags| tags.text_size(px(13.)).line_height(px(19.)))),
+            )
+            .when(self.chosen(g, tile.index), |d| {
+                d.child(self.cover_ring(tile.width, tile.cover))
+            })
+            .into_any_element()
+    }
+
+    pub(super) fn list_head(&self) -> Div {
+        let t = self.theme();
+        let fields = Fields::of(self.available - 2. * self.pad());
+        let name = |cell: Div, label: &'static str| cell.truncate().child(self.tr(label));
+        div()
+            .flex()
+            .items_center()
+            .flex_shrink_0()
+            .h(px(34.))
+            .mx(px(self.pad()))
+            .gap(px(20.))
+            .text_color(rgb(t.third))
+            .border_b_1()
+            .border_color(rgb(t.rule))
+            .when(!self.lib.right_cover, |d| d.child(fixed(62.)))
+            .child(name(share(2.2), "Title"))
+            .when(fields.artist, |d| d.child(name(share(1.2), "Artist")))
+            .when(fields.tags, |d| d.child(name(share(1.6), "Tags")))
+            .when(fields.language, |d| d.child(name(fixed(100.), "Language")))
+            .child(name(fixed(90.), "Pages"))
+            .child(name(fixed(150.), "Progress"))
+            .when(fields.opened, |d| d.child(name(fixed(130.), "Opened")))
+            .when(self.lib.right_cover, |d| d.child(fixed(62.)))
+    }
+
+    fn progress_field(&self, g: &Gallery) -> Div {
+        let page = self.page_of(g);
+        if page == 0 || g.pages == 0 {
+            return div().child(self.tr("Unread"));
+        }
+        let t = self.theme();
+        column()
+            .child(format!("{}%", page * 100 / g.pages))
+            .child(meter(page, g.pages, t).mt(px(4.)))
+    }
+
+    fn opened_text(&self, g: &Gallery) -> String {
+        self.lib.opened.get(&g.url).map_or_else(String::new, |at| {
+            self.day_text(Day::of(Some(*at), unix_now(), self.lib.maintenance.utc))
+        })
+    }
+
+    fn line_tile(&self, g: &Gallery, tile: &Tile, cx: &Context<Self>) -> AnyElement {
+        let t = self.theme();
+        let fields = Fields::of(tile.width);
+        let cover = || {
+            fixed(62.).child(
+                self.covers
+                    .watch(div(), &g.url)
+                    .w(px(46.))
+                    .h(px(66.))
+                    .overflow_hidden()
+                    .child(self.cover(g, 46., 66.)),
+            )
+        };
+        self.card(g, tile, cx)
+            .flex()
+            .items_center()
+            .gap(px(20.))
+            .text_color(rgb(t.second))
+            .hover(move |d| d.bg(rgb(t.hover)))
+            .when(self.chosen(g, tile.index), |d| d.bg(rgb(t.selected)))
+            .when(!self.lib.right_cover, |d| d.child(cover()))
+            .child(
+                share(2.2)
+                    .truncate()
+                    .text_size(px(15.))
+                    .text_color(rgb(t.ink))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(self.card_title(g)),
+            )
+            .when(fields.artist, |d| {
+                d.child(
+                    share(1.2)
+                        .truncate()
+                        .text_color(rgb(t.teal))
+                        .child(g.artist().unwrap_or_default().to_owned()),
+                )
+            })
+            .when(fields.tags, |d| {
+                d.child(
+                    share(1.6)
+                        .flex()
+                        .overflow_hidden()
+                        .children(self.tag_words(g, tile.index, 5, 12., cx)),
+                )
+            })
+            .when(fields.language, |d| {
+                d.child(
+                    fixed(100.)
+                        .truncate()
+                        .child(self.language_text(g).unwrap_or_default()),
+                )
+            })
+            .child(fixed(90.).child(grouped(g.pages)))
+            .child(fixed(150.).child(self.progress_field(g)))
+            .when(fields.opened, |d| {
+                d.child(fixed(130.).truncate().child(self.opened_text(g)))
+            })
+            .when(self.lib.right_cover, |d| d.child(cover()))
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .h(px(1.))
+                    .bg(rgb(t.rule)),
+            )
+            .into_any_element()
+    }
+
+    fn detailed_tile(&self, g: &Gallery, tile: &Tile, cx: &Context<Self>) -> AnyElement {
+        let t = self.theme();
+        let (width, height) = wall::DETAIL_COVER;
+        let cover = || self.cover_box(g, width, height);
+        let place = if g.site == Site::Local {
+            self.tr(this_device())
+        } else {
+            g.site.name()
+        };
+        let facts = [Some(place.to_owned()), Some(self.facts_text(g))]
+            .into_iter()
+            .flatten()
+            .filter(|text| !text.is_empty())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let state = self
+            .page_text(g)
+            .unwrap_or_else(|| self.tr("Unread").to_owned());
+        let text = column()
+            .flex_1()
+            .h_full()
+            .child(
+                div()
+                    .truncate()
+                    .text_size(px(15.))
+                    .line_height(px(22.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(self.card_title(g)),
+            )
+            .child(div().truncate().text_color(rgb(t.second)).child(facts))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .overflow_hidden()
+                    .mt(px(4.))
+                    .line_height(px(22.))
+                    .text_size(px(13.))
+                    .children(self.tag_words(g, tile.index, usize::MAX, 9., cx)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(14.))
+                    .mt_auto()
+                    .text_color(rgb(t.second))
+                    .child(div().flex_shrink_0().child(state))
+                    .child(div().w(px(180.)).child(meter(self.page_of(g), g.pages, t)))
+                    .child(div().min_w_0().truncate().child(self.opened_text(g))),
+            );
+        self.card(g, tile, cx)
+            .flex()
+            .gap(px(20.))
+            .py(px(8.))
+            .hover(move |d| d.bg(rgb(t.hover)))
+            .when(self.chosen(g, tile.index), |d| d.bg(rgb(t.selected)))
+            .when(!self.lib.right_cover, |d| d.child(cover()))
+            .child(text)
+            .when(self.lib.right_cover, |d| d.child(cover()))
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .h(px(1.))
+                    .bg(rgb(t.rule)),
+            )
+            .into_any_element()
+    }
+}

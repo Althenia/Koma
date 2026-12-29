@@ -5,6 +5,7 @@ mod components;
 mod connection;
 mod discover;
 mod downloads;
+mod import;
 #[path = "input.rs"]
 mod input;
 mod lock;
@@ -23,13 +24,16 @@ mod storage;
 mod usage;
 
 use async_channel::Sender;
-use components::*;
+use components::{MenuItem, *};
 use gpui::{prelude::*, *};
 use koma_desktop::{
-    caption::Caption,
-    catalog::{Catalog, Request, Results, SourceState},
+    caption::{Caption, Message},
+    catalog::{Catalog, Page, Request},
+    frame::{self, Place},
     profile::Profile,
+    start,
     theme::{self, Theme},
+    update::{Arrival, GitHub},
 };
 use koma_domain::*;
 use koma_provider as net;
@@ -43,19 +47,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-const NAV: [(&str, Icon); 8] = [
-    ("Home", Icon::Home),
-    ("Discover", Icon::Discover),
-    ("Library", Icon::Library),
-    ("Downloads", Icon::Download),
-    ("History", Icon::Clock),
-    ("Favorites", Icon::Heart),
-    ("Read later", Icon::Bookmark),
-    ("Settings", Icon::Settings),
-];
-
 struct AppTheme(Theme, koma_desktop::locale::Locale);
 impl Global for AppTheme {}
+
+struct ReleaseSource(GitHub);
+impl Global for ReleaseSource {}
 
 const CLIPBOARD_BUSY: &str = "Couldn't copy to the clipboard. Try again.";
 
@@ -87,51 +83,60 @@ fn state() -> PathBuf {
 }
 
 enum Event {
-    Results(Request, Results, Option<koma_domain::ResultCount>),
+    Results(Box<(Request, Result<Page, String>)>),
     Hints(u64, Site, Vec<Tag>),
     Photo(media::Photo),
     Transfer(downloads::TransferEvent),
-    Offline(u64, HashSet<String>),
+    Offline(Vec<(String, bool)>),
     Account(settings::AccountEvent),
-    SaveFailed,
     Link(u64, Result<(Gallery, usize), String>),
 }
 
 struct Desk {
     focus: FocusHandle,
+    bar_focus: FocusHandle,
+    bar_away: bool,
+    #[cfg(target_os = "macos")]
+    lights_away: bool,
     input: Entity<input::TextInput>,
-    fields: [Entity<input::TextInput>; 8],
+    fields: [Entity<input::TextInput>; 6],
     commands: Entity<input::TextInput>,
     palette: bool,
     command_index: usize,
     prior_focus: Option<FocusHandle>,
     source_focus: Option<FocusHandle>,
+    focused: Option<FocusHandle>,
+    layer: Option<SharedString>,
+    layer_focus: Option<FocusHandle>,
+    pressed_layer: Option<SharedString>,
+    bar_pressed: bool,
+    dropping: Option<shell::Dropping>,
     tab: usize,
     lib: Library,
     writer: persist::Writer,
     protected: bool,
     save_error: bool,
+    adopting: bool,
     query: Query,
-    queries: [Query; 8],
+    queries: [Query; 6],
     catalog: Catalog,
     search_pool: discover::SearchPool,
-    feed: net::Feed,
-    search_tools: discover::Tools,
+    sites: discover::Sites,
     suggestion_tags: Vec<(Site, Tag)>,
     vocabulary: Vec<Tag>,
     hint: Option<usize>,
     hint_open: bool,
     hint_namespace: Option<&'static str>,
     advanced: advanced::Panel,
-    shelves: [collections::Shelf; 8],
-    shelf_languages: Vec<String>,
-    shelf_language_status: LanguageStatus,
+    shelves: [collections::Shelf; frame::TABS],
+    collections: collections::Collections,
     active: Option<Gallery>,
     page: usize,
     reader: reader::Reader,
     media: media::Media,
     transfers: downloads::Transfers,
     storage: storage::Storage,
+    import: import::Import,
     records: records::Records,
     community: community::Community,
     settings: settings::Settings,
@@ -145,11 +150,9 @@ struct Desk {
     status: String,
     tx: Sender<Event>,
     motion: bool,
+    covers: motion::Covers,
     viewport: (f32, f32),
     available: f32,
-    compact_override: Option<bool>,
-    cover_origin: Option<Bounds<Pixels>>,
-    lift: Option<motion::Lift>,
     layer_start: Instant,
     colors: Theme,
     chrome: Option<platform::Frame>,
@@ -177,40 +180,34 @@ impl Desk {
         let focus = cx.focus_handle();
         focus.focus(w, cx);
         let (tx, rx) = async_channel::bounded(64);
-        let fields = std::array::from_fn(|tab| {
-            let field = input::create(
-                cx,
-                if tab == 1 {
-                    "Search titles, keywords, or type to add tags…"
-                } else {
-                    "Filter by title, artist, or type to add tags…"
-                },
-            );
+        let fields = Place::ALL.map(|place| {
+            let field = input::inline(cx, place.search_hint());
             cx.observe(&field, move |s: &mut Self, entry, c| {
-                if s.tab != tab {
+                let text = &entry.read(c).content;
+                if s.place() != place || s.query.text == text.as_str() {
                     return;
                 }
-                let new = &entry.read(c).content;
-                if s.query.text != new.as_str() {
-                    s.query.text = new.to_string();
+                s.query.text = text.to_string();
+                if place != Place::Settings {
                     s.query_changed();
-                    s.hint_open = true;
-                    s.search_tools = discover::Tools::Closed;
-                    s.request_hints(c);
-                    c.notify();
                 }
+                if place.site().is_some() {
+                    s.hint_open = true;
+                    s.request_hints(c);
+                }
+                c.notify();
             })
             .detach();
             field
         });
-        let commands = input::create(cx, "Find a command or paste a gallery link");
+        let commands = input::inline(cx, "Type a command or paste a book link");
         cx.observe(&commands, |s: &mut Self, _, c| {
             s.command_index = 0;
             c.notify()
         })
         .detach();
-        let tab = lib.startup.min(7);
-        let input = fields[tab].clone();
+        let tab = frame::start_tab(lib.startup);
+        let input = fields[Place::of(tab) as usize].clone();
         let motion = !cx.reduce_motion();
         let (link_queue, jobs) = async_channel::bounded::<(u64, String, ReadControl)>(1);
         let answers = tx.clone();
@@ -234,6 +231,10 @@ impl Desk {
             exit_prompt: None,
             swipe_start: None,
             focus,
+            bar_focus: cx.focus_handle(),
+            bar_away: false,
+            #[cfg(target_os = "macos")]
+            lights_away: false,
             input,
             fields,
             commands,
@@ -241,35 +242,41 @@ impl Desk {
             command_index: 0,
             prior_focus: None,
             source_focus: None,
+            focused: None,
+            layer: None,
+            layer_focus: None,
+            pressed_layer: None,
+            bar_pressed: false,
+            dropping: None,
             tab,
             lib,
-            writer: persist::Writer::start(tx.clone()),
+            writer: persist::Writer::start(cx),
             protected,
             save_error: false,
+            adopting: false,
             query: Query::default(),
             queries: Default::default(),
             catalog: Catalog::default(),
             search_pool: discover::SearchPool::new(&tx),
-            feed: net::Feed::Newest,
-            search_tools: Default::default(),
+            sites: discover::Sites::new(cx),
             suggestion_tags: vec![],
             vocabulary: vec![],
             hint: None,
             hint_open: false,
             hint_namespace: None,
-            advanced: advanced::Panel::new(cx),
+            advanced: advanced::Panel::new(),
             shelves: Default::default(),
-            shelf_languages: vec![],
-            shelf_language_status: LanguageStatus::Any,
+            collections: Default::default(),
             active: None,
             page: 0,
             reader: reader::Reader::new(cx),
             media: media::Media::new(&tx),
             transfers: downloads::Transfers::new(cx),
             storage: Default::default(),
+            import: import::Import::new(),
             records: records::Records::new(cx),
             community: community::Community::new(cx),
-            settings: Default::default(),
+            settings: settings::Settings::new(cx),
             connection: connection::Panel::new(cx),
             sources: Default::default(),
             lock: lock::Lock::new(cx),
@@ -280,11 +287,9 @@ impl Desk {
             status: String::new(),
             tx,
             motion,
+            covers: Default::default(),
             viewport: (1200., 820.),
             available: 944.,
-            compact_override: None,
-            cover_origin: None,
-            lift: None,
             layer_start: Instant::now() - Duration::from_secs(1),
             link_epoch: 0,
             link_queue,
@@ -293,6 +298,8 @@ impl Desk {
             after_unlock: None,
         };
         desk.guard_session(w, cx);
+        desk.watch_tag_field(cx);
+        desk.pause_hidden_pictures(w, cx);
         if !desk.lock.locked() {
             desk.unlocked(w, cx);
         }
@@ -337,11 +344,14 @@ impl Desk {
             }
         })
         .detach();
+        // A pressed button can leave with its page. Without a focus no shortcut arrives.
+        cx.on_focus(&desk.bar_focus.clone(), w, |s, w, c| s.focus.focus(w, c))
+            .detach();
+        cx.on_focus_lost(w, |s, w, c| s.focus.focus(w, c)).detach();
         cx.observe_window_activation(w, |s, w, c| {
             s.follow_appearance(w, c);
             if !w.is_window_active() {
                 s.revealed = None;
-                s.lift = None;
                 s.swipe_start = None;
                 s.suspend_reader();
                 s.hint_open = false;
@@ -359,6 +369,13 @@ impl Desk {
         .detach();
         cx.observe_window_bounds(w, |s, w, c| platform::remember(&mut s.lib, w, c))
             .detach();
+        cx.on_app_quit(|s, _| {
+            if !s.protected {
+                s.writer.finish(&s.lib);
+            }
+            async {}
+        })
+        .detach();
         let view = cx.weak_entity();
         w.on_window_should_close(cx, move |w, cx| {
             view.update(cx, |s, c| s.prepare_close(w, c))
@@ -371,16 +388,47 @@ impl Desk {
         if !self.started {
             self.started = true;
             self.restore_connection(w, cx);
+            net::use_nh_server(self.lib.nh_server.as_deref());
             self.start_maintenance(cx);
             self.init_vocabulary();
-            self.restore_downloads();
-            self.refresh_offline();
+            self.adopt_downloads(cx);
             self.account_status();
         }
         self.schedule_usage(cx);
         if let Some(link) = self.after_unlock.take() {
             self.open_link(link);
         }
+    }
+    fn adopt_downloads(&mut self, cx: &mut Context<Self>) {
+        self.adopting = true;
+        let downloaded = start::downloaded(&self.lib);
+        let folder = self.downloads_dir();
+        cx.spawn(async move |this, c| {
+            let moved = c
+                .background_spawn(async move { start::adopt(downloaded, &folder) })
+                .await;
+            let _ = this.update(c, |s, c| {
+                s.adopting = false;
+                if !moved.is_empty() {
+                    s.lib.rename_files(&moved);
+                    s.writer.start_over();
+                    if let Some(book) = &mut s.active {
+                        for link in [&mut book.url, &mut book.cover] {
+                            if let Some(new) = moved.get(link) {
+                                link.clone_from(new);
+                            }
+                        }
+                    }
+                    s.invalidate();
+                    s.save();
+                }
+                s.restore_downloads();
+                s.refresh_offline();
+                s.start_imports(c);
+                c.notify();
+            });
+        })
+        .detach();
     }
     fn cancel_link(&mut self) {
         if let Some(control) = self.link_control.take() {
@@ -397,23 +445,25 @@ impl Desk {
         self.clipboard_link = koma_desktop::instance::open_address(&text).ok();
     }
     fn prepare_close(&mut self, w: &Window, cx: &mut Context<Self>) -> bool {
-        platform::remember(&mut self.lib, w, cx);
-        self.save();
-        if self.writer.finish() || platform::discard_changes(w) {
+        if self.protected {
             return true;
         }
-        self.writer = persist::Writer::start(self.tx.clone());
+        platform::remember(&mut self.lib, w, cx);
+        self.save();
+        if self.writer.finish(&self.lib) || platform::discard_changes(w) {
+            return true;
+        }
         self.save_error = true;
-        self.leave_reader();
+        self.leave_reader(cx);
         self.page = 0;
         cx.notify();
         false
     }
     fn save(&mut self) {
         if !self.protected {
-            self.lib.schema = 1;
-            self.writer.save(&self.lib);
+            self.writer.changed();
         }
+        self.transfers.stale = true;
     }
     fn theme(&self) -> Theme {
         self.colors
@@ -422,9 +472,6 @@ impl Desk {
         self.colors = platform::colors(&self.lib);
         self.motion = !self.lib.reduced_motion && motion::enabled();
         cx.set_reduce_motion(!self.motion);
-        if !self.motion {
-            self.lift = None;
-        }
         let locale = koma_desktop::locale::Locale::from_code(&self.lib.locale);
         if cx.global::<AppTheme>().0 != self.theme() || cx.global::<AppTheme>().1 != locale {
             cx.set_global(AppTheme(self.theme(), locale));
@@ -443,25 +490,16 @@ impl Desk {
         match e {
             Event::Photo(photo) => self.media.store(photo, cx),
             Event::Transfer(event) => self.receive_transfer(event, cx),
-            Event::Offline(id, urls) => self.media.scanned(id, urls),
-            Event::Account(event) => self.receive_account(event, w, cx),
-            Event::Results(job, result, count) => {
-                if self.catalog.finish_counted(job, result, count) {
-                    self.shelves[1].dirty = true;
-                    self.init_vocabulary();
-                }
+            Event::Offline(found) => {
+                self.media.checked(found);
+                self.transfers.stale = true;
             }
-            Event::Hints(id, site, tags) => {
-                if id == self.search_pool.serial() && self.tab == 1 {
-                    self.suggestion_tags.retain(|(source, _)| *source != site);
-                    self.suggestion_tags
-                        .extend(tags.into_iter().map(|tag| (site, tag)));
-                }
+            Event::Account(event) => {
+                self.receive_account(event, w, cx);
+                self.access_checked();
             }
-            Event::SaveFailed => {
-                self.save_error = true;
-                self.note_save_failure();
-            }
+            Event::Results(answer) => self.receive_results(answer.0, answer.1),
+            Event::Hints(serial, site, tags) => self.receive_hints(serial, site, tags),
             Event::Link(epoch, result) if epoch == self.link_epoch => {
                 self.link_control = None;
                 let link = self.opening_link.take();
@@ -476,9 +514,8 @@ impl Desk {
                     Ok((g, p)) => {
                         self.palette = false;
                         self.status.clear();
-                        self.leave_reader();
+                        self.leave_reader(cx);
                         self.reset_detail();
-                        self.cover_origin = None;
                         if p > 0 {
                             self.open_reader(g, p, w, cx);
                         } else {
@@ -493,8 +530,7 @@ impl Desk {
     }
     fn open_link(&mut self, url: String) {
         let Ok(url) = koma_desktop::instance::open_address(&url).and_then(|link| {
-            net::gallery_link(&link, self.lib.forum_links)
-                .map_err(|_| std::io::ErrorKind::InvalidInput.into())
+            net::gallery_link(&link).map_err(|_| std::io::ErrorKind::InvalidInput.into())
         }) else {
             self.status = "Copy a full HTTPS gallery or page link from a supported source.".into();
             return;
@@ -516,42 +552,44 @@ impl Desk {
             self.opening_link = Some(url);
         }
     }
-    fn navigate(&mut self, tab: usize) {
+    fn navigate(&mut self, tab: usize, cx: &mut App) {
+        let (from, to) = (self.place(), Place::of(tab));
+        if from != to {
+            self.leave_site();
+        }
         if tab != self.tab {
             self.history_tabs.retain(|t| *t != self.tab);
             self.history_tabs.push(self.tab);
+            self.shelves[tab].dirty |= to.site().is_none();
         }
-        self.close_shelf_overlay();
+        self.layer = None;
+        self.show_bar(tab);
+        self.covers.land();
         self.exit_prompt = None;
         self.revealed = None;
-        self.leave_reader();
-        self.reset_detail();
+        self.leave_reader(cx);
         self.cancel_link();
-        self.active = None;
         self.page = 0;
+        self.reset_detail();
+        self.active = None;
         self.source_focus = None;
-        self.cover_origin = None;
-        self.lift = None;
         self.hint = None;
         self.hint_open = false;
         self.hint_namespace = None;
         self.status.clear();
         self.palette = false;
-        self.search_tools = discover::Tools::Closed;
-        if tab != self.tab {
-            self.queries[self.tab] = std::mem::take(&mut self.query);
-            self.tab = tab;
-            self.query = std::mem::take(&mut self.queries[tab]);
-            self.input = self.fields[tab].clone();
+        if from != to {
+            self.queries[from as usize] = std::mem::take(&mut self.query);
+            self.query = std::mem::take(&mut self.queries[to as usize]);
+            self.input = self.fields[to as usize].clone();
         }
-        if tab == 3 {
+        self.tab = tab;
+        if to == Place::Downloads {
             self.refresh_offline();
         }
     }
-    pub(super) fn matches_shelf_language(&self, g: &Gallery) -> bool {
-        g.matches_languages(&self.shelf_languages, self.shelf_language_status)
-    }
     fn invalidate(&mut self) {
+        self.transfers.stale = true;
         for shelf in &mut self.shelves {
             shelf.dirty = true;
         }
@@ -560,15 +598,24 @@ impl Desk {
         if self.active.is_none() {
             self.reset_detail();
             self.source_focus = w.focused(cx);
+        } else if let Some(prior) = self.active.as_ref().filter(|prior| prior.url != g.url) {
+            let versions = &mut self.community.pane.versions;
+            if versions.last().is_none_or(|v| v.0.url != prior.url) {
+                versions.clear();
+                if !self.focus.is_focused(w) {
+                    self.source_focus = w.focused(cx);
+                }
+            }
         }
         self.cancel_link();
         self.hint_open = false;
+        self.layer = None;
         self.status.clear();
         self.page = 0;
         if self.active.as_ref().is_none_or(|prior| prior.url != g.url) {
             self.revealed = None;
+            self.lift(&g);
         }
-        self.lift(&g, false);
         self.active = Some(g);
         self.focus.focus(w, cx);
     }
@@ -583,22 +630,22 @@ impl Desk {
         }
         self.cancel_link();
         self.hint_open = false;
-        self.lift = None;
+        self.layer = None;
+        self.covers.land();
         self.focus.focus(w, cx);
         self.show(g, p);
     }
     fn back(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.status.clear();
         if self.page > 0 {
-            self.leave_reader();
+            self.leave_reader(cx);
             self.page = 0;
             self.focus.focus(w, cx);
         } else if self.active.is_some() && self.detail_back(w, cx) {
             self.focus.focus(w, cx);
         } else if let Some(book) = self.active.take() {
             self.revealed = None;
-            self.lift(&book, true);
-            self.cover_origin = None;
+            self.lift(&book);
             self.focus.focus(w, cx);
             if let Some(handle) = self.source_focus.take() {
                 cx.on_next_frame(w, move |s, w, cx| {
@@ -611,7 +658,7 @@ impl Desk {
     }
     fn search_tag(&mut self, t: Tag, w: &mut Window, cx: &mut Context<Self>) {
         if t.kind == "local" || self.active.as_ref().is_some_and(|g| g.site == Site::Local) {
-            self.navigate(2);
+            self.navigate(2, cx);
             let mut query = Query {
                 source: (t.kind != "local").then_some(Site::Local),
                 ..Default::default()
@@ -638,37 +685,43 @@ impl Desk {
 
 impl Render for Desk {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.settle_bar(w, cx);
         self.frame_style(w);
         let size = w.viewport_size();
         self.viewport = (f32::from(size.width), f32::from(size.height));
-        self.available = (self.viewport.0 - self.rail_width() - 2. * self.margin()).max(180.);
+        self.available = self.viewport.0;
+        self.focused = w.focused(cx);
+        if !cx.has_active_drag() {
+            self.dropping = None;
+        }
         let t = self.theme();
         let mut base = div()
             .relative()
             .size_full()
             .overflow_hidden()
             .font(self.settings.font.clone())
-            .text_size(px(13.))
+            .text_size(px(14.))
             .line_height(px(20.))
             .text_color(rgb(t.ink))
-            .bg(rgb(t.stage))
+            .bg(rgb(t.ground))
             .track_focus(&self.focus)
             .capture_key_down(cx.listener(Self::handle_key))
-            .on_mouse_down(MouseButton::Left, cx.listener(Self::begin_swipe))
-            .on_mouse_up(MouseButton::Left, cx.listener(Self::finish_swipe));
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::begin_press))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::finish_press))
+            .on_drag_move(cx.listener(Self::drag_files))
+            .on_drop(cx.listener(Self::drop_files));
         if self.lock.locked() {
             self.suspend_reader();
-            return base.child(self.render_lock(cx));
+            return base.child(self.render_lock(w, cx));
         }
-        self.media
-            .expire(u64::from(self.lib.connection.image_minutes), cx);
+        self.begin_pictures(w, cx);
         if self.lib.privacy && !w.is_window_active() {
             self.suspend_reader();
-            return base.flex().items_center().justify_center().child(mark(
-                self.lib.dark,
-                128.,
-                false,
-            ));
+            return base
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(mark(self.lib.dark, 64.));
         }
         self.observe_display(w);
         if self.active.is_some() && self.page > 0 {
@@ -680,23 +733,15 @@ impl Render for Desk {
                 base = base.child(self.image_curtain(policy, cx));
             }
         } else {
-            let stage = self.render_stage(w, cx);
-            base = base.child(
-                div()
-                    .size_full()
-                    .flex()
-                    .child(self.navigation(cx))
-                    .child(stage),
-            );
+            let flying = self.flying_cover(w, cx);
+            base = base.child(self.render_frame(w, cx)).children(flying);
         }
-        if let Some(lift) = self.flying_cover(w, cx) {
-            base = base.child(lift);
-        }
+        base = base.children(self.cover_layer(w, cx));
         let opacity = self.layer_opacity(w, cx);
         if self.palette || opacity > 0. {
             base = base.child(self.render_palette(opacity, cx));
         }
-        base
+        base.children(self.drop_frame())
     }
 }
 
@@ -733,6 +778,21 @@ fn startup_error(text: &str) {
 
 pub fn run() {
     let args = koma_desktop::instance::filter_platform_args(std::env::args_os().skip(1));
+    let chosen = koma_desktop::stand_in::sites(args.collect())
+        .and_then(|(sites, args)| Ok((sites, GitHub::chosen(args)?)));
+    #[cfg_attr(not(debug_assertions), allow(unused_variables))]
+    let (sites, (github, args)) = match chosen {
+        Ok(chosen) => chosen,
+        Err(reason) => {
+            eprintln!("{reason}");
+            std::process::exit(2);
+        }
+    };
+    #[cfg(debug_assertions)]
+    if let Some(sites) = &sites {
+        net::connection::stand_in(sites);
+    }
+    let (arrival, args) = Arrival::read(args);
     let primary = match koma_desktop::instance::launch(&root(), args) {
         Ok(Some(primary)) => primary,
         Ok(None) => return,
@@ -749,6 +809,7 @@ pub fn run() {
     let mut lib = result.unwrap_or_default();
     gpui_platform::application().run(move |cx| {
         cx.set_app_identity("Althenia.Koma", "Koma");
+        cx.set_global(ReleaseSource(github));
         cx.text_system()
             .add_fonts(theme::bundled_fonts())
             .expect("Koma's bundled fonts could not be loaded");
@@ -763,6 +824,7 @@ pub fn run() {
             }
         })
         .detach();
+        let arrived = arrival.clone();
         let window = cx.open_window(
             WindowOptions {
                 window_bounds: Some(window_bounds),
@@ -771,13 +833,21 @@ pub fn run() {
                 app_id: Some("Althenia.Koma".into()),
                 titlebar: Some(TitlebarOptions {
                     title: Some("Koma".into()),
-                    ..Default::default()
+                    appears_transparent: cfg!(target_os = "macos"),
+                    traffic_light_position: cfg!(target_os = "macos")
+                        .then(|| platform::LIGHTS),
                 }),
                 ..Default::default()
             },
             move |w, cx| {
                 w.set_window_title("Koma");
-                cx.new(|cx| Desk::new(lib, protected, incoming, w, cx))
+                cx.new(|cx| {
+                    let mut desk = Desk::new(lib, protected, incoming, w, cx);
+                    if arrived != Arrival::Ordinary {
+                        desk.status = arrived.message(env!("CARGO_PKG_VERSION"));
+                    }
+                    desk
+                })
             },
         );
         cx.spawn(async move |c| {
@@ -787,6 +857,9 @@ pub fn run() {
                 #[cfg(target_os = "macos")]
                 startup_error("Koma could not open a window. Start it in an interactive macOS desktop session with Metal available.");
                 c.update(|cx|cx.quit());
+            } else if let Ok(program) = std::env::current_exe() {
+                c.background_spawn(async move { arrival.settle(&program, &maintenance::downloads()) })
+                    .await;
             }
         }).detach();
         cx.activate(true);

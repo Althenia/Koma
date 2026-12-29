@@ -1,5 +1,9 @@
 use super::*;
 
+pub(super) const PANEL: f32 = 440.;
+pub(super) const HEADER: f32 = 64.;
+pub(super) const FOOTER: f32 = 128.;
+
 #[derive(Clone, Copy)]
 struct Frame {
     page: usize,
@@ -10,13 +14,34 @@ struct Frame {
 }
 
 impl Desk {
-    fn stage_size(&self) -> (f32, f32) {
+    pub(super) fn side_width(&self) -> f32 {
+        let beside = matches!(
+            self.reader.panel,
+            Panel::Options | Panel::Keys | Panel::Sharper
+        );
+        if beside && !self.narrow() { PANEL } else { 0. }
+    }
+    fn bars_shown(&self) -> bool {
+        matches!(self.reader.panel, Panel::Closed | Panel::Tools)
+    }
+    /// Bars that hide by themselves lie over the page. Bars that stay get their own room.
+    fn bar_room(&self) -> (f32, f32) {
+        if self.lib.reader.immersive || !self.bars_shown() {
+            return (0., 0.);
+        }
+        let header = if self.reader.controls { HEADER } else { 0. };
+        let footer = if self.reader.footer { FOOTER } else { 0. };
+        if self.lib.reader.bottom_menu {
+            (0., header + footer)
+        } else {
+            (header, footer)
+        }
+    }
+    pub(super) fn stage_size(&self) -> (f32, f32) {
+        let (above, below) = self.bar_room();
         (
-            self.viewport.0.max(1.),
-            (self.viewport.1
-                - if self.reader.controls { 48. } else { 0. }
-                - if self.reader.footer { 48. } else { 0. })
-            .max(1.),
+            (self.viewport.0 - self.side_width()).max(1.),
+            (self.viewport.1 - above - below).max(1.),
         )
     }
     fn sheet_size(&self, g: &Gallery, p: usize, pair: bool) -> (f32, f32) {
@@ -274,9 +299,9 @@ impl Desk {
             .overflow_hidden()
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(move |s, _, w, cx| {
+                cx.listener(move |s, e: &MouseDownEvent, w, cx| {
                     if s.reader.panel == Panel::Closed {
-                        s.open_panel(Panel::Tools, w, cx);
+                        s.open_page_menu(Some(e.position), w, cx);
                         s.reader.selected = page;
                         cx.notify();
                         cx.stop_propagation();
@@ -297,7 +322,7 @@ impl Desk {
         let (w, h) = self.stage_size();
         let start_x = (-x).max(0.);
         let start_y = (-y).max(0.);
-        let mut state = div()
+        let state = div()
             .absolute()
             .left(px(start_x))
             .top(px(start_y))
@@ -305,51 +330,91 @@ impl Desk {
             .h(px((height - start_y).min(h - y.max(0.)).max(1.)))
             .flex()
             .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(px(8.))
-            .bg(rgb(t.surface_1))
-            .text_color(rgb(t.ink));
-        if too_large {
-            state = state
-                .child(format!(
-                    "Page {page} exceeds {} KiB.",
-                    self.lib.reader.limit.max_kib
-                ))
-                .child(self.button(
+            .justify_end()
+            .p(px(44.))
+            .bg(rgb(t.raised))
+            .text_color(rgb(t.ink))
+            .child(folio_num(page.to_string(), 72.).text_color(rgb(t.edge)));
+        let title = |text: &'static str| heading(text, 28.).mt(px(14.));
+        let state = if too_large {
+            state
+                .child(title("This page is over your size limit"))
+                .child(
+                    div()
+                        .mt(px(8.))
+                        .text_color(rgb(t.second))
+                        .child(format!("{} KiB", self.lib.reader.limit.max_kib)),
+                )
+                .child(row().mt(px(22.)).gap(px(24.)).child(self.button(
                     cx,
                     format!("reader-limit-{page}"),
-                    ButtonKind::Secondary,
+                    ButtonKind::Primary,
                     "Change limit",
-                    |s, w, cx| s.open_panel(Panel::Options, w, cx),
-                ));
+                    |s, _, cx| s.open_reading_settings(cx),
+                )))
         } else if self.image_failed(g, page) {
-            state = state
-                .child(format!("Page {page} unavailable"))
-                .child(self.button(
-                    cx,
-                    format!("retry-page-{page}"),
-                    ButtonKind::Secondary,
-                    format!("Retry page {page}"),
-                    move |s, _, _| {
-                        if let Some(g) = s.active.clone() {
-                            s.retry_image(&g, page);
-                        }
-                    },
-                ));
+            let reason = if g.site == Site::Local {
+                self.tr("The file could not be read. The other pages are fine.")
+                    .to_string()
+            } else {
+                format!(
+                    "{} {}",
+                    g.site.name(),
+                    self.tr("did not send this page. The other pages are fine.")
+                )
+            };
+            state
+                .child(title("This page did not load"))
+                .child(
+                    div()
+                        .mt(px(8.))
+                        .text_size(px(16.))
+                        .line_height(px(24.))
+                        .text_color(rgb(t.second))
+                        .child(reason),
+                )
+                .child(
+                    row()
+                        .mt(px(22.))
+                        .gap(px(24.))
+                        .flex_wrap()
+                        .child(self.action(
+                            cx,
+                            format!("retry-page-{page}"),
+                            ButtonKind::Primary,
+                            Icon::Refresh,
+                            "Load again",
+                            move |s, _, _| {
+                                if let Some(g) = s.active.clone() {
+                                    s.retry_image(&g, page);
+                                }
+                            },
+                        ))
+                        .when(page < g.pages, |el| {
+                            el.child(self.button(
+                                cx,
+                                format!("skip-page-{page}"),
+                                ButtonKind::Quiet,
+                                "Skip this page",
+                                move |s, _, _| s.goto_page(page + 1),
+                            ))
+                        }),
+                )
         } else {
-            state = state.child(meta(format!("Loading page {page}…"), t));
-        }
+            state.child(title("Loading page…"))
+        };
         layer = layer.child(state.occlude());
         layer.into_any_element()
     }
     fn move_canvas(&mut self, e: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
         if !e.dragging() {
             self.reader.drag = None;
+            self.reader.moved = Some(Instant::now());
             let edge = f32::from(self.lib.reader.edge_width.min(64));
             if (!self.reader.controls || !self.reader.footer)
                 && self.reader.seek.is_none()
-                && (f32::from(e.position.y) < edge
+                && (self.lib.reader.immersive
+                    || f32::from(e.position.y) < edge
                     || f32::from(e.position.y) > self.viewport.1 - edge)
             {
                 self.reader.toggle_controls(true);
@@ -414,14 +479,9 @@ impl Desk {
             return;
         }
         let (width, height) = self.stage_size();
-        let top = if self.reader.controls && !self.lib.reader.bottom_menu {
-            48.
-        } else {
-            0.
-        };
         let action = self.lib.reader.tap(
             f32::from(e.position.x) / width,
-            (f32::from(e.position.y) - top) / height,
+            (f32::from(e.position.y) - self.bar_room().0) / height,
         );
         if self.lib.reader.double_zoom || self.lib.reader.drag_zoom {
             #[cfg(windows)]
@@ -457,7 +517,19 @@ impl Desk {
             cx.notify();
         }
     }
-    fn page_canvas(&mut self, g: &Gallery, cx: &Context<Self>) -> AnyElement {
+    fn held_pages(&self, g: &Gallery) -> Vec<usize> {
+        let mut pages = self
+            .frames(g)
+            .iter()
+            .map(|frame| frame.page)
+            .collect::<Vec<_>>();
+        let last = pages.iter().copied().max().unwrap_or(self.page);
+        let offline = g.site == Site::Local || self.offline(g);
+        let ahead = last.saturating_add(self.lib.reader.preload(offline));
+        pages.extend(last + 1..=ahead.min(g.pages));
+        pages
+    }
+    pub(super) fn page_canvas(&mut self, g: &Gallery, cx: &Context<Self>) -> AnyElement {
         let (w, h) = self.stage_size();
         let frames = self.frames(g);
         let last = frames.iter().map(|f| f.page).max().unwrap_or(self.page);
@@ -474,11 +546,8 @@ impl Desk {
             if !self.lib.reader.can_preload(offline, n, distance, h) {
                 break;
             }
-            if page > self.reader.prefetched_to {
-                if self.image(g, page).is_none() && !self.image_failed(g, page) {
-                    break;
-                }
-                self.reader.prefetched_to = page;
+            if self.image(g, page).is_none() && !self.image_failed(g, page) {
+                break;
             }
             if self.image_size(g, page).is_none() && !self.image_failed(g, page) {
                 break;
@@ -489,7 +558,7 @@ impl Desk {
                 self.sheet_size(g, page, false).1
             } + self.spacing();
         }
-        let mut stage = div()
+        let stage = div()
             .relative()
             .w(px(w))
             .h(px(h))
@@ -497,10 +566,14 @@ impl Desk {
             .overflow_hidden()
             .children(layers);
         if self.reader.panel != Panel::Closed {
-            return stage.into_any_element();
-        }
-        if self.lib.reader.side_buttons {
-            stage = self.side_input(stage, cx);
+            return stage
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|s, _, w, cx| {
+                        s.close_reader_panel(w, cx);
+                    }),
+                )
+                .into_any_element();
         }
         stage
             .id("reader-canvas")
@@ -508,11 +581,12 @@ impl Desk {
                 MouseButton::Left,
                 cx.listener(|s, e: &MouseDownEvent, w, cx| {
                     w.focus(&s.focus, cx);
-                    let ignore = s.lib.reader.suppress_taps
-                        && (s.reader.automatic && s.lib.reader.auto_scroll
-                            || s.reader
-                                .scrolled
-                                .is_some_and(|t| t.elapsed() < Duration::from_millis(180)));
+                    let ignore = s.layer.is_some()
+                        || s.lib.reader.suppress_taps
+                            && (s.reader.automatic && s.lib.reader.auto_scroll
+                                || s.reader
+                                    .scrolled
+                                    .is_some_and(|t| t.elapsed() < Duration::from_millis(180)));
                     s.reader.tap = None;
                     s.reader.play(false);
                     s.reader.drag = Some(Drag {
@@ -567,6 +641,16 @@ impl Desk {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        self.in_reader_colors(|s| s.reader_view(w, cx))
+    }
+    pub(super) fn in_reader_colors<R>(&mut self, draw: impl FnOnce(&mut Self) -> R) -> R {
+        let dark = Theme::accent(true, self.lib.dark_accent);
+        let chosen = std::mem::replace(&mut self.colors, dark);
+        let drawn = draw(self);
+        self.colors = chosen;
+        drawn
+    }
+    fn reader_view(&mut self, w: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(g) = self.active.clone().filter(|g| g.pages > 0) else {
             return div().into_any_element();
         };
@@ -575,13 +659,12 @@ impl Desk {
         let t = self.theme();
         let mut stage = div()
             .relative()
-            .flex()
-            .flex_col()
             .size_full()
             .overflow_hidden()
-            .bg(rgb(t.reader));
-        if self.reader.controls && !self.lib.reader.bottom_menu {
-            stage = stage.child(self.reader_header(&g, cx));
+            .bg(rgb(t.reader))
+            .text_color(rgb(t.ink));
+        if self.lib.reader.side_buttons || self.reader.capture.is_some() {
+            stage = self.side_input(stage, cx);
         }
         let opacity = if let Some(start) = self.reader.turned
             && self.lib.reader.animate_turn(self.motion)
@@ -597,31 +680,85 @@ impl Desk {
         } else {
             1.
         };
+        let compared = (self.reader.panel == Panel::Sharper)
+            .then(|| self.comparison(&g))
+            .flatten();
+        let pictures = compared.unwrap_or_else(|| self.page_canvas(&g, cx));
+        let held = self.held_pages(&g);
+        self.keep_pages(&g.url, &held, cx);
         stage = stage.child(
             div()
-                .flex_none()
+                .absolute()
+                .top(px(self.bar_room().0))
+                .left_0()
                 .opacity(opacity)
-                .child(self.page_canvas(&g, cx)),
+                .child(pictures),
         );
-        if self.reader.controls && self.lib.reader.bottom_menu {
-            stage = stage.child(self.reader_header(&g, cx));
+        if self.bars_shown() {
+            if self.reader.controls && !self.lib.reader.bottom_menu {
+                stage = stage.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .child(self.reader_header(&g, cx)),
+                );
+            }
+            let mut bottom = column().absolute().bottom_0().left_0().right_0();
+            if self.reader.controls && self.lib.reader.bottom_menu {
+                bottom = bottom.child(self.reader_header(&g, cx));
+            }
+            if self.reader.footer {
+                bottom = bottom.child(self.reader_footer(&g, cx));
+            }
+            stage = stage.child(bottom);
+            if !self.reader.footer && self.lib.reader.show_position {
+                stage = stage.child(
+                    folio_num(
+                        format!(
+                            "{} {} {}",
+                            self.folio(&g, self.page),
+                            self.tr("of"),
+                            g.pages
+                        ),
+                        16.,
+                    )
+                    .absolute()
+                    .bottom(px(14.))
+                    .right(px(20.))
+                    .text_color(rgb(t.third)),
+                );
+            }
         }
-        if self.reader.footer {
-            stage = stage.child(self.reader_footer(&g, cx));
-        } else if self.lib.reader.show_position {
+        match self.reader.panel {
+            Panel::Closed => {}
+            Panel::Tools => stage = stage.child(self.page_menu(&g, cx)),
+            Panel::Options => stage = stage.child(self.options_panel(cx)),
+            Panel::Pages => stage = stage.child(self.all_pages(&g, cx)),
+            Panel::Keys => {
+                stage = stage.child(self.tap_areas(cx)).child(self.keys_panel(cx));
+            }
+            Panel::Sharper => stage = stage.child(self.sharper_panel(cx)),
+            Panel::Inspect => stage = stage.child(self.inspect_page(&g, cx)),
+        }
+        if !self.reader.notice.is_empty() {
             stage = stage.child(
                 div()
                     .absolute()
-                    .bottom(px(12.))
-                    .right(px(12.))
-                    .px(px(8.))
-                    .bg(rgb(t.surface))
-                    .text_color(rgb(t.ink))
-                    .child(heading(format!("{} / {}", self.page, g.pages), 14.)),
+                    .bottom(px(144.))
+                    .left_0()
+                    .w(px(self.stage_size().0))
+                    .flex()
+                    .justify_center()
+                    .child(self.button(
+                        cx,
+                        "reader-notice",
+                        ButtonKind::Secondary,
+                        self.reader.notice.clone(),
+                        |s, _, _| s.reader.notice.clear(),
+                    )),
             );
-        }
-        if self.reader.panel != Panel::Closed {
-            stage = stage.child(self.reader_panel(&g, cx));
         }
         stage.into_any_element()
     }

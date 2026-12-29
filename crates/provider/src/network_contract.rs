@@ -17,8 +17,19 @@ thread_local! {
     static PROVIDER: RefCell<Fixture> = RefCell::default();
 }
 
-pub(super) fn session(_: Site) -> Result<Value> {
-    Ok(PROVIDER.with_borrow(|f| f.token.clone()))
+pub(super) fn session(site: Site) -> Result<Value> {
+    let token = PROVIDER.with_borrow(|f| f.token.clone());
+    Ok(if account::header(site, &token).is_some() {
+        token
+    } else {
+        Value::Null
+    })
+}
+
+pub(crate) fn sign_in_to_exhentai() {
+    PROVIDER.with_borrow_mut(|f| {
+        f.token = json!({"cookie":"ipb_member_id=42; ipb_pass_hash=example; igneous=sample"})
+    });
 }
 
 pub(super) fn refresh(_: Value) -> Result<()> {
@@ -74,15 +85,15 @@ fn discovery_distinguishes_empty_access_denied_and_retry() -> Result<()> {
             .contains("Sign in")
     );
     assert!(search(Site::Local, &q).is_err());
-    assert!(feed_page(Site::Ex, Feed::RankDay, &q, None).is_err());
-    assert!(feed_page(Site::Eh, Feed::Popular, &filters(), None).is_err());
-    assert!(search_page(Site::Eh, &q, Some("1&f_search=else")).is_err());
+    assert!(feed_page(Site::Ex, Feed::Popular, &filters(), None).is_err());
+    assert!(search_page(Site::Ex, &q, Some("next=1&f_search=else")).is_err());
     assert!(search_page(Site::Nh, &q, Some("0")).is_err());
     assert!(sent().is_empty());
+    sign_in_to_exhentai();
     respond(200, "<p>No hits found</p>");
-    assert!(search(Site::Eh, &q)?.is_empty());
+    assert!(search(Site::Ex, &q)?.is_empty());
     respond(200, "<script>No hits found</script>");
-    assert!(search(Site::Eh, &q).is_err());
+    assert!(search(Site::Ex, &q).is_err());
     respond(200, r#"{"num_pages":0,"result":[]}"#);
     assert!(search(Site::Nh, &q)?.is_empty());
     for bad in [
@@ -134,7 +145,7 @@ fn expired_user_retries_once_and_never_falls_back_to_guest() {
 fn real_suggestion_contracts_are_isolated_by_namespace_and_source() -> Result<()> {
     respond(200, r#"{"tags":{"1":{"ns":"other","tn":"full color"}}}"#);
     respond(200, r#"[{"type":"tag","name":"full color","id":20905}]"#);
-    for site in [Site::Eh, Site::Nh] {
+    for site in [Site::Ex, Site::Nh] {
         assert_eq!(
             suggest(site, "full colour")?,
             [Tag::new("tag", "full color")]
@@ -146,7 +157,7 @@ fn real_suggestion_contracts_are_isolated_by_namespace_and_source() -> Result<()
         [Tag::new("artist", "Mio Arai")]
     );
     respond(200, r#"{"tags":[]}"#);
-    assert!(suggest(Site::Eh, "no match")?.is_empty());
+    assert!(suggest(Site::Ex, "no match")?.is_empty());
     let requests = sent();
     assert_eq!(requests.len(), 4);
     assert_eq!(requests[0].uri(), "https://api.e-hentai.org/api.php");
@@ -167,23 +178,25 @@ const GDATA: &str = r#"{"gmetadata":[{"gid":42,"token":"abc","filecount":"3","th
 
 #[test]
 fn shared_forum_credentials_preserve_origin_paging_and_real_metadata() -> Result<()> {
-    PROVIDER.with_borrow_mut(|f| {
-        f.token = json!({"cookie":"ipb_member_id=42; ipb_pass_hash=example; igneous=sample"})
-    });
+    sign_in_to_exhentai();
     let q = filters();
     respond(
         200,
         r#"<div class="itg gld"><div><a href="https://exhentai.org/g/42/abc/"><div class="glink">Coast</div></a></div></div><a id="unext" href="/?next=42-1"></a>"#,
     );
     respond(200, GDATA);
-    let (rows, next) = search_page(Site::Ex, &q, None)?;
-    assert_eq!(next.as_deref(), Some("42-1"));
+    let SearchPage { rows, paging, .. } = search_page(Site::Ex, &q, None)?;
+    assert_eq!(paging.next.as_deref(), Some("next=42-1"));
     assert_eq!(rows[0].site, Site::Ex);
     assert!(rows[0].tags.contains(&Tag::new("uploader", "Harbor")));
     assert_eq!(rows[0].artist(), Some("mio arai"));
     assert_eq!(rows[0].pages, 3);
     respond(200, "<p>No hits found</p>");
-    assert!(search_page(Site::Ex, &q, next.as_deref())?.0.is_empty());
+    assert!(
+        search_page(Site::Ex, &q, paging.next.as_deref())?
+            .rows
+            .is_empty()
+    );
     respond(
         200,
         r#"<table><tr><td><a href="https://e-hentai.org/g/42/abc/"><div class="glink">Coast</div></a></td></tr></table>"#,
@@ -194,10 +207,12 @@ fn shared_forum_credentials_preserve_origin_paging_and_real_metadata() -> Result
         r#"<table><tr><td><a href="/g/42/abc/"><div class="glink">Coast</div></a></td></tr></table><table class="ptt"><tr><td><a href="/toplist.php?tl=15&amp;p=1">&gt;</a></td></tr></table>"#,
     );
     respond(200, GDATA);
-    let (_, next) = feed_page(Site::Eh, Feed::RankDay, &Query::default(), None)?;
-    assert_eq!(next.as_deref(), Some("1"));
+    let board = feed_page(Site::Ex, Feed::RankDay, &Query::default(), None)?;
+    assert_eq!(board.paging.next.as_deref(), Some("2"));
+    assert_eq!(board.rows[0].site, Site::Ex);
+    assert_eq!(board.rows[0].url, "https://exhentai.org/g/42/abc/");
     let requests = sent();
-    assert_eq!(requests[1].uri(), "https://exhentai.org/api.php");
+    assert_eq!(requests[1].uri(), "https://api.e-hentai.org/api.php");
     assert_eq!(
         serde_json::from_slice::<Value>(requests[1].body())?,
         json!({"method":"gdata","gidlist":[[42,"abc"]],"namespace":1})
@@ -219,9 +234,7 @@ fn shared_forum_credentials_preserve_origin_paging_and_real_metadata() -> Result
 
 #[test]
 fn exhentai_category_search_keeps_the_mask_on_the_wire_and_never_falls_back() -> Result<()> {
-    PROVIDER.with_borrow_mut(|f| {
-        f.token = json!({"cookie":"ipb_member_id=42; ipb_pass_hash=example; igneous=sample"})
-    });
+    sign_in_to_exhentai();
     let mut query = Query {
         source: Some(Site::Ex),
         ..Default::default()
@@ -240,11 +253,11 @@ fn exhentai_category_search_keeps_the_mask_on_the_wire_and_never_falls_back() ->
     filters.excluded = 516;
     filters.rating = Some(4);
     respond(200, "<p>No hits found</p>");
-    discover(Site::Ex, Feed::Watched, &query, Some("42-1"), &filters)?;
+    discover(Site::Ex, Feed::Watched, &query, Some("next=42-1"), &filters)?;
     filters.excluded = 1023;
     assert!(discover(Site::Ex, Feed::Newest, &query, None, &filters).is_err());
     filters.excluded = 4;
-    for site in [Site::Eh, Site::Nh, Site::Local] {
+    for site in [Site::Nh, Site::Local] {
         assert!(discover(site, Feed::Newest, &query, None, &filters).is_err());
     }
     respond(403, "Access denied");
@@ -279,9 +292,9 @@ fn nhentai_page_identity_tag_lookup_and_cdn_recovery() -> Result<()> {
         200,
         r#"{"thumb_servers":["https://t3.nhentai.net"],"image_servers":["https://i2.nhentai.net","https://i4.nhentai.net"]}"#,
     );
-    let (rows, next) = search_page(Site::Nh, &q, Some("2"))?;
+    let SearchPage { rows, paging, .. } = search_page(Site::Nh, &q, Some("2"))?;
     assert_eq!(rows.len(), 1);
-    assert_eq!(next.as_deref(), Some("3"));
+    assert_eq!(paging.next.as_deref(), Some("3"));
     let g = &rows[0];
     assert_eq!(g.artist(), Some("mio arai"));
     assert_eq!(g.cover, "https://t3.nhentai.net/galleries/45/thumb.webp");
@@ -327,13 +340,14 @@ fn nhentai_page_identity_tag_lookup_and_cdn_recovery() -> Result<()> {
 
 #[test]
 fn forum_permalinks_skip_other_books_and_quota_placeholders() -> Result<()> {
-    let link = "https://e-hentai.org/s/abcd/42-3";
+    sign_in_to_exhentai();
+    let link = "https://exhentai.org/s/abcd/42-3";
     respond(
         200,
-        r#"<div id="i5"><div class="sb"><a href="https://e-hentai.org/g/42/abc/"></a></div></div>"#,
+        r#"<div id="i5"><div class="sb"><a href="https://exhentai.org/g/42/abc/"></a></div></div>"#,
     );
     respond(200, GDATA);
-    let (g, n) = open_link(link)?;
+    let (g, n) = open_link("https://e-hentai.org/s/abcd/42-3")?;
     assert_eq!(n, 3);
     respond(
         200,
@@ -344,7 +358,7 @@ fn forum_permalinks_skip_other_books_and_quota_placeholders() -> Result<()> {
     respond(200, r#"<img id="img" src="https://ehgt.org/g/509.gif">"#);
     assert!(page(&g, 3).unwrap_err().to_string().contains("quota"));
     let requests = sent();
-    assert_eq!(requests[3].uri(), "https://e-hentai.org/g/42/abc/?p=1");
+    assert_eq!(requests[3].uri(), "https://exhentai.org/g/42/abc/?p=1");
     assert_eq!(requests[4].uri(), link);
     Ok(())
 }
@@ -381,18 +395,19 @@ fn feed_paths_do_not_drop_filters_or_follow_foreign_cursors() -> Result<()> {
         &[("sort".into(), "popular-month".into())],
     )?;
     assert!(feed_page(Site::Nh, Feed::Favorites, &q, None).is_err());
+    sign_in_to_exhentai();
     respond(
         200,
         r#"<p>No hits found</p><a id="unext" href="https://unrelated.invalid/?next=5"></a>"#,
     );
-    let (_, next) = feed_with_params(
-        Site::Eh,
+    let page = feed_with_params(
+        Site::Ex,
         Feed::Newest,
         &q,
         None,
         &[("f_spf".into(), "4".into())],
     )?;
-    assert_eq!(next, None);
+    assert_eq!(page.paging, Paging::default());
     let requests = sent();
     assert_eq!(requests.len(), 4);
     assert_eq!(
@@ -407,7 +422,7 @@ fn feed_paths_do_not_drop_filters_or_follow_foreign_cursors() -> Result<()> {
         requests[2].uri(),
         "https://nhentai.net/api/v2/galleries/tagged?tag_id=5&page=1&sort=popular-month"
     );
-    assert_eq!(requests[3].uri(), "https://e-hentai.org/?f_spf=4");
+    assert_eq!(requests[3].uri(), "https://exhentai.org/?f_spf=4");
     Ok(())
 }
 
@@ -450,9 +465,10 @@ fn forum_image_retry_keeps_the_same_page_and_no_cdn_credentials() -> Result<()> 
 
 #[test]
 fn stale_forum_page_is_resolved_again_on_manual_retry() -> Result<()> {
+    sign_in_to_exhentai();
     let g = Gallery {
-        site: Site::Eh,
-        url: "https://e-hentai.org/g/91/abc/".into(),
+        site: Site::Ex,
+        url: "https://exhentai.org/g/91/abc/".into(),
         title: "Coast".into(),
         cover: String::new(),
         pages: 1,
@@ -467,18 +483,19 @@ fn stale_forum_page_is_resolved_again_on_manual_retry() -> Result<()> {
     respond(200, bytes.clone());
     assert_eq!(page(&g, 1)?, bytes);
     let requests = sent();
-    assert_eq!(requests[3].uri(), "https://e-hentai.org/s/new/91-1");
+    assert_eq!(requests[3].uri(), "https://exhentai.org/s/new/91-1");
     Ok(())
 }
 
 #[test]
 fn contradictory_metadata_never_appears_as_a_match() {
+    sign_in_to_exhentai();
     respond(
         200,
         r#"<table><tr><td><a href="/g/42/abc/"><div class="glink">Coast</div></a></td></tr></table>"#,
     );
     respond(200, GDATA.replace("artist:Mio Arai", "language:japanese"));
-    assert!(search(Site::Eh, &filters()).is_err());
+    assert!(search(Site::Ex, &filters()).is_err());
     respond(
         200,
         r#"{"result":[{"id":48,"english_title":"Coast","num_pages":2,"tag_ids":[5],"thumbnail":"galleries/45/thumb.webp"}],"num_pages":1}"#,
@@ -490,16 +507,17 @@ fn contradictory_metadata_never_appears_as_a_match() {
 
 #[test]
 fn transient_reads_retry_once_without_replaying_denials_or_posts() -> Result<()> {
+    sign_in_to_exhentai();
     respond(503, "unavailable");
     respond(200, "<p>No hits found</p>");
-    assert!(search(Site::Eh, &Query::default())?.is_empty());
+    assert!(search(Site::Ex, &Query::default())?.is_empty());
     respond(502, "");
     respond(502, "");
-    assert!(search(Site::Eh, &Query::default()).is_err());
+    assert!(search(Site::Ex, &Query::default()).is_err());
     respond(403, "");
-    assert!(search(Site::Eh, &Query::default()).is_err());
+    assert!(search(Site::Ex, &Query::default()).is_err());
     respond(503, "");
-    assert!(suggest(Site::Eh, "azure").is_err());
+    assert!(suggest(Site::Ex, "azure").is_err());
     assert_eq!(sent().len(), 6);
     Ok(())
 }
@@ -564,9 +582,9 @@ fn private_provider_requests_never_print_the_session_in_header_diagnostics() -> 
     PROVIDER.with_borrow_mut(|f| {
         f.token = json!({"cookie":"ipb_member_id=42; ipb_pass_hash=synthetic-private-cookie"})
     });
-    for site in [Site::Eh, Site::Ex] {
+    for feed in [Feed::Newest, Feed::RankDay] {
         respond(200, "<p>No hits found</p>");
-        search(site, &Query::default())?;
+        feed_page(Site::Ex, feed, &Query::default(), None)?;
     }
     let requests = sent();
     assert_eq!(requests.len(), 2);
@@ -636,9 +654,9 @@ fn nhentai_category_union_uses_resolved_types_without_leaking_hidden_or_filtered
             .collect::<Vec<_>>(),
         ["Book 1", "Book 2", "Book 7"]
     );
-    assert_eq!(page.next.as_deref(), Some("2"));
-    assert_eq!(page.numbered, Some((1, 2)));
-    assert_eq!((page.count, page.range), (None, None));
+    assert_eq!(page.paging.next.as_deref(), Some("2"));
+    assert_eq!(page.paging.numbered, Some((1, 2)));
+    assert_eq!((page.count, page.paging.position), (None, None));
     assert_eq!(page.announcement.as_deref(), Some("Notice"));
     assert_eq!(page.gallery_tags.len(), 3);
     for book in &page.rows {
@@ -648,7 +666,7 @@ fn nhentai_category_union_uses_resolved_types_without_leaking_hidden_or_filtered
     assert_eq!(requests.len(), 3);
     assert_eq!(
         requests[1].uri(),
-        "https://nhentai.net/api/v2/search?query=Ink+pages%3A%3E%3D8+language%3Aenglish&page=1&sort=popular-week"
+        "https://nhentai.net/api/v2/search?query=Ink+-category%3A%22doujinshi%22+-category%3A%22gamecg%22+-category%3A%22western%22+-category%3A%22non-h%22+-category%3A%22imageset%22+-category%3A%22cosplay%22+-category%3A%22asianporn%22+-category%3A%22misc%22+pages%3A%3E%3D8+language%3Aenglish&page=1&sort=popular-week"
     );
     assert_eq!(
         requests[2].uri(),
@@ -697,15 +715,17 @@ fn category_only_pages_preserve_next_through_zero_matches_and_distinguish_invali
         respond(200, listing(5));
         respond(200, other);
         let page = advanced::search_counted(Site::Nh, Feed::Newest, &q, cursor, &filters)?;
-        assert_eq!(page.next.as_deref(), next);
+        assert_eq!(page.paging.next.as_deref(), next);
         assert!(page.rows.is_empty() && page.gallery_tags.is_empty());
-        assert_eq!((page.count, page.range), (None, None));
+        assert_eq!((page.count, page.paging.position), (None, None));
         let requests = sent();
         assert_eq!(requests.len(), 2);
-        assert_eq!(requests[0].uri().path(), "/api/v2/galleries");
         assert_eq!(
-            requests[0].uri().query(),
-            Some(if cursor.is_some() { "page=2" } else { "page=1" })
+            requests[0].uri().to_string(),
+            format!(
+                "https://nhentai.net/api/v2/search?query=-category%3A%22doujinshi%22+-category%3A%22artistcg%22+-category%3A%22gamecg%22+-category%3A%22western%22+-category%3A%22non-h%22+-category%3A%22imageset%22+-category%3A%22cosplay%22+-category%3A%22asianporn%22+-category%3A%22misc%22&page={}",
+                cursor.unwrap_or("1")
+            )
         );
     }
     for malformed in [
@@ -734,7 +754,7 @@ fn category_only_pages_preserve_next_through_zero_matches_and_distinguish_invali
     let all = advanced::search_counted(Site::Nh, Feed::Newest, &q, None, &Advanced::default())?;
     assert_eq!(all.rows.len(), 1);
     assert_eq!(
-        (all.count, all.range),
+        (all.count, all.paging.position),
         (Some(ResultCount::Exact(2)), Some((1, 1)))
     );
     assert_eq!(sent().len(), 3);
@@ -743,9 +763,7 @@ fn category_only_pages_preserve_next_through_zero_matches_and_distinguish_invali
 
 #[test]
 fn forum_categories_are_verified_by_gallery_not_listing_text_or_tag_names() -> Result<()> {
-    PROVIDER.with_borrow_mut(|f| {
-        f.token = json!({"cookie":"ipb_member_id=42; ipb_pass_hash=example; igneous=sample"})
-    });
+    sign_in_to_exhentai();
     let rows=(1..=4).map(|n| {
         format!(r#"<tr><td>Manga<a href="/g/{n}/abc/"><div class="glink">Book {n}</div></a></td></tr>"#)
     }).collect::<String>();
@@ -758,48 +776,41 @@ fn forum_categories_are_verified_by_gallery_not_listing_text_or_tag_names() -> R
         excluded: 1017,
         ..Default::default()
     };
-    for site in [Site::Ex, Site::Eh] {
-        respond(200, listing.clone());
-        let records = [
-            gallery(1, "Manga"),
-            gallery(2, "Cosplay"),
-            gallery(3, "Doujinshi"),
-            gallery(4, ""),
-        ];
-        respond(200, json!({"gmetadata":records}).to_string());
-        let result = discover(site, Feed::Newest, &q, None, &filters)?;
-        assert_eq!(
-            result
-                .rows
-                .iter()
-                .map(|g| g.title.as_str())
-                .collect::<Vec<_>>(),
-            ["Book 1", "Book 3"]
-        );
-        assert!(
-            result
-                .rows
-                .iter()
-                .all(|g| g.site == site && g.tags == [Tag::new("artist", "manga")])
-        );
-        assert_eq!(result.next.as_deref(), Some("4"));
-        assert_eq!((result.count, result.range), (None, None));
-        let requests = sent();
-        assert_eq!(requests.len(), 2);
-        assert_eq!(requests[0].uri().query(), Some("f_cats=1017"));
-        assert_eq!(
-            requests[1].uri().host(),
-            Some(if site == Site::Ex {
-                "exhentai.org"
-            } else {
-                "api.e-hentai.org"
-            })
-        );
-        assert!(
-            requests.iter().all(|r| r.headers().contains_key("cookie")
+    respond(200, listing.clone());
+    let records = [
+        gallery(1, "Manga"),
+        gallery(2, "Cosplay"),
+        gallery(3, "Doujinshi"),
+        gallery(4, ""),
+    ];
+    respond(200, json!({"gmetadata":records}).to_string());
+    let result = discover(Site::Ex, Feed::Newest, &q, None, &filters)?;
+    assert_eq!(
+        result
+            .rows
+            .iter()
+            .map(|g| g.title.as_str())
+            .collect::<Vec<_>>(),
+        ["Book 1", "Book 3"]
+    );
+    assert!(
+        result
+            .rows
+            .iter()
+            .all(|g| g.site == Site::Ex && g.tags == [Tag::new("artist", "manga")])
+    );
+    assert_eq!(result.paging.next.as_deref(), Some("next=4"));
+    assert_eq!((result.count, result.paging.position), (None, None));
+    let requests = sent();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].uri().query(), Some("f_cats=1017"));
+    assert_eq!(requests[1].uri().host(), Some("api.e-hentai.org"));
+    assert!(
+        requests
+            .iter()
+            .all(|r| r.headers().contains_key("cookie")
                 && !r.headers().contains_key("authorization"))
-        );
-    }
+    );
     let single = r#"<table><tr><td><a href="/g/1/abc/"><div class="glink">Manga</div></a></td></tr></table>"#;
     respond(200, single);
     respond(200, json!({"gmetadata":[gallery(1,"Cosplay")]}).to_string());
@@ -821,7 +832,7 @@ fn raw_forum_category_parameters_cannot_bypass_source_or_result_validation() -> 
     let mask = ("f_cats".to_owned(), "1019".to_owned());
     for (site, feed) in [
         (Site::Nh, Feed::Newest),
-        (Site::Eh, Feed::Favorites),
+        (Site::Ex, Feed::Favorites),
         (Site::Ex, Feed::Popular),
     ] {
         assert!(feed_with_params(site, feed, &q, None, std::slice::from_ref(&mask)).is_err());
@@ -829,7 +840,7 @@ fn raw_forum_category_parameters_cannot_bypass_source_or_result_validation() -> 
     for value in ["1023", "1024", "-1", "invalid"] {
         assert!(
             feed_with_params(
-                Site::Eh,
+                Site::Ex,
                 Feed::Newest,
                 &q,
                 None,
@@ -840,7 +851,7 @@ fn raw_forum_category_parameters_cannot_bypass_source_or_result_validation() -> 
     }
     assert!(
         feed_with_params(
-            Site::Eh,
+            Site::Ex,
             Feed::Newest,
             &q,
             None,
@@ -849,18 +860,19 @@ fn raw_forum_category_parameters_cannot_bypass_source_or_result_validation() -> 
         .is_err()
     );
     assert!(sent().is_empty());
+    sign_in_to_exhentai();
     let listing = r#"<table><tr><td><a href="/g/42/abc/"><div class="glink">Coast</div></a></td></tr></table>"#;
     respond(200, listing);
     respond(200, GDATA);
     assert_eq!(
         feed_with_params(
-            Site::Eh,
+            Site::Ex,
             Feed::Newest,
             &q,
             None,
             &[("f_cats".into(), "0".into())]
         )?
-        .0
+        .rows
         .len(),
         1
     );
@@ -870,8 +882,8 @@ fn raw_forum_category_parameters_cannot_bypass_source_or_result_validation() -> 
         GDATA.replace("\"gid\":42", "\"gid\":42,\"category\":\"Cosplay\""),
     );
     assert!(
-        feed_with_params(Site::Eh, Feed::Newest, &q, None, &[mask])?
-            .0
+        feed_with_params(Site::Ex, Feed::Newest, &q, None, &[mask])?
+            .rows
             .is_empty()
     );
     assert_eq!(sent().len(), 4);
@@ -879,26 +891,27 @@ fn raw_forum_category_parameters_cannot_bypass_source_or_result_validation() -> 
 }
 
 #[test]
-fn eh_and_nh_language_post_filtering_and_legacy_jp_work_end_to_end() -> Result<()> {
-    let eh_listing = r#"<table><tr><td><a href="/g/1/abc/"><div class="glink">One</div></a></td></tr><tr><td><a href="/g/2/abc/"><div class="glink">Two</div></a></td></tr><tr><td><a href="/g/3/abc/"><div class="glink">Three</div></a></td></tr></table>"#;
-    let eh_book = |gid: u64, tags: &[&str]| json!({"gid":gid,"token":"abc","filecount":"8","thumb":"https://ehgt.org/t/coast.jpg","title":format!("Book {gid}"),"category":"Manga","tags":tags});
+fn exhentai_and_nhentai_filter_languages_and_untagged_japanese_end_to_end() -> Result<()> {
+    sign_in_to_exhentai();
+    let ex_listing = r#"<table><tr><td><a href="/g/1/abc/"><div class="glink">One</div></a></td></tr><tr><td><a href="/g/2/abc/"><div class="glink">Two</div></a></td></tr><tr><td><a href="/g/3/abc/"><div class="glink">Three</div></a></td></tr></table>"#;
+    let ex_book = |gid: u64, tags: &[&str]| json!({"gid":gid,"token":"abc","filecount":"8","thumb":"https://ehgt.org/t/coast.jpg","title":format!("Book {gid}"),"category":"Manga","tags":tags});
 
     let jp_orig = Advanced {
         languages: vec!["japanese".into()],
         language_status: LanguageStatus::Original,
         ..Default::default()
     };
-    respond(200, eh_listing);
+    respond(200, ex_listing);
     respond(
         200,
         json!({"gmetadata":[
-            eh_book(1, &["artist:a"]),
-            eh_book(2, &["language:japanese"]),
-            eh_book(3, &["language:japanese", "language:rewrite"])
+            ex_book(1, &["artist:a"]),
+            ex_book(2, &["language:japanese"]),
+            ex_book(3, &["language:japanese", "language:rewrite"])
         ]})
         .to_string(),
     );
-    let page = discover(Site::Eh, Feed::Newest, &Query::default(), None, &jp_orig)?;
+    let page = discover(Site::Ex, Feed::Newest, &Query::default(), None, &jp_orig)?;
     assert_eq!(
         page.rows
             .iter()
@@ -916,17 +929,17 @@ fn eh_and_nh_language_post_filtering_and_legacy_jp_work_end_to_end() -> Result<(
         language_status: LanguageStatus::Original,
         ..Default::default()
     };
-    respond(200, eh_listing);
+    respond(200, ex_listing);
     respond(
         200,
         json!({"gmetadata":[
-            eh_book(1, &["artist:a"]),
-            eh_book(2, &["language:english", "language:translated"]),
-            eh_book(3, &["language:chinese", "language:rewrite"])
+            ex_book(1, &["artist:a"]),
+            ex_book(2, &["language:english", "language:translated"]),
+            ex_book(3, &["language:chinese", "language:rewrite"])
         ]})
         .to_string(),
     );
-    let page_orig = discover(Site::Eh, Feed::Newest, &Query::default(), None, &pure_orig)?;
+    let page_orig = discover(Site::Ex, Feed::Newest, &Query::default(), None, &pure_orig)?;
     assert_eq!(
         page_orig
             .rows
@@ -938,21 +951,21 @@ fn eh_and_nh_language_post_filtering_and_legacy_jp_work_end_to_end() -> Result<(
     let reqs_orig = sent();
     assert_eq!(reqs_orig[0].uri().query(), Some("f_sfl=on"));
 
-    let multi_eh = Advanced {
+    let multi_ex = Advanced {
         languages: vec!["english".into(), "chinese".into()],
         ..Default::default()
     };
-    respond(200, eh_listing);
+    respond(200, ex_listing);
     respond(
         200,
         json!({"gmetadata":[
-            eh_book(1, &["language:english", "language:translated"]),
-            eh_book(2, &["language:chinese"]),
-            eh_book(3, &["language:korean"])
+            ex_book(1, &["language:english", "language:translated"]),
+            ex_book(2, &["language:chinese"]),
+            ex_book(3, &["language:korean"])
         ]})
         .to_string(),
     );
-    let page_multi = discover(Site::Eh, Feed::Newest, &Query::default(), None, &multi_eh)?;
+    let page_multi = discover(Site::Ex, Feed::Newest, &Query::default(), None, &multi_ex)?;
     assert_eq!(
         page_multi
             .rows

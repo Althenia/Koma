@@ -14,7 +14,7 @@ pub(super) struct Preferences {
     pub home: bool,
     pub direct: bool,
     pub checkins: HashMap<String, u64>,
-    pub pending: Vec<(Gallery, String)>,
+    pub pending: Vec<KeptArchive>,
 }
 impl Preferences {
     fn path() -> PathBuf {
@@ -61,14 +61,19 @@ impl Desk {
         let field = input::create(cx, "HTTPS bot endpoint");
         field.update(cx, |i, c| i.set(&self.sources.prefs.endpoint, w, c));
         self.sources.endpoint = Some(field);
-        self.sources.preview = Preview::default();
-        self.sources.preview.gallery = self
+        let url = self
             .active
             .as_ref()
             .map(|g| g.url.clone())
             .unwrap_or_default();
+        if self.sources.preview.gallery != url {
+            self.sources.preview = Preview {
+                gallery: url,
+                ..Default::default()
+            };
+        }
     }
-    fn bot_action(&mut self, action: BotAction, cx: &mut Context<Self>) {
+    pub(super) fn bot_action(&mut self, action: BotAction, cx: &mut Context<Self>) {
         if self.sources.preview.stop.is_some() || !self.archives_writable() {
             return;
         }
@@ -104,48 +109,43 @@ impl Desk {
         };
         let prefs = &self.sources.prefs;
         let t = self.theme();
-        let mut types = row().flex_wrap();
-        for (home, id, protocol) in [
+        let protocols = [
             (false, "bot-eh", Protocol::EhArBot),
             (true, "bot-home", Protocol::ArchiveAtHome),
-        ] {
-            types = types.child(self.button(
-                cx,
-                id,
-                if home == prefs.home {
-                    ButtonKind::Selected
-                } else {
-                    ButtonKind::Secondary
-                },
-                protocol.name(),
-                move |s, _, _| {
-                    s.sources.prefs.home = home;
-                    s.sources.preview.clear_choice();
-                },
-            ));
-        }
-        types = types.child(self.button(
+        ];
+        let kind = self.segmented(
             cx,
-            "bot-route",
-            ButtonKind::Secondary,
-            if prefs.direct {
-                "Bot: direct"
-            } else {
-                "Bot: use app proxy settings"
-            },
-            |s, _, _| {
-                s.sources.prefs.direct = !s.sources.prefs.direct;
+            "bot-protocol",
+            &protocols.map(|(_, _, protocol)| protocol.name().into()),
+            usize::from(prefs.home),
+            |s, i, _, _| {
+                s.sources.prefs.home = i == 1;
                 s.sources.preview.clear_choice();
             },
-        ));
-        let mut actions = row().flex_wrap();
+        );
+        let route = setting_row(
+            "Use app proxy settings",
+            "",
+            self.switch(
+                cx,
+                "bot-route",
+                "Use app proxy settings",
+                !prefs.direct,
+                |s, _, _| {
+                    s.sources.prefs.direct = !s.sources.prefs.direct;
+                    s.sources.preview.clear_choice();
+                },
+            ),
+            t,
+        );
+        let mut controls = row().flex_wrap();
         for (id, label, action) in [
             ("key", "Save key in Windows", BotAction::Key),
             ("balance", "Check balance", BotAction::Balance),
             ("daily", "Check in today", BotAction::CheckIn),
             ("quote", "Estimate archive cost", BotAction::Quote),
         ] {
-            actions = actions.child(self.button(
+            controls = controls.child(self.button(
                 cx,
                 format!("bot-{id}"),
                 ButtonKind::Secondary,
@@ -153,7 +153,7 @@ impl Desk {
                 move |s, _, cx| s.bot_action(action, cx),
             ));
         }
-        actions = actions.child(self.button(
+        controls = controls.child(self.button(
             cx,
             "bot-forget",
             ButtonKind::Quiet,
@@ -169,7 +169,7 @@ impl Desk {
             && *home == prefs.home
             && field.read(cx).content.as_ref() == endpoint.as_str()
         {
-            actions = actions.child(self.button(
+            controls = controls.child(self.button(
                 cx,
                 "bot-forget-confirm",
                 ButtonKind::Danger,
@@ -187,47 +187,22 @@ impl Desk {
                 },
             ));
         }
-        column().gap_2().child(meta("Use only an authorized bot. Its key is separate from gallery login. Enter an HTTPS service address, never a key, here.",t)).child(types).child(field.clone()).child(actions).into_any_element()
-    }
-    pub(in crate::ui) fn archive_queue(&self, cx: &Context<Self>) -> AnyElement {
-        self.archive_rows(None, cx)
+        column().gap(px(8.)).child(meta("Use only an authorized bot. Its key is separate from gallery login. Enter an HTTPS service address, never a key, here.",t)).child(setting_row("Archive bot","",kind,t)).child(route).child(field.clone()).child(controls).into_any_element()
     }
     pub(super) fn archive_rows(&self, filter: Option<&str>, cx: &Context<Self>) -> AnyElement {
         use JobState::*;
         let t = self.theme();
-        let mut panel = column().gap_2().flex_none();
+        let mut panel = column().gap(px(8.)).flex_none();
         let queue = self.sources.queue.entries();
         if let Some(url) = filter
             && !queue.iter().any(|e| e.book.url == url)
         {
             return panel.into_any_element();
         }
-        let mut header = row().flex_wrap().child(heading("Site archives", 18.));
-        if filter.is_none() {
-            for (jobs, label, n) in [
-                (true, "Concurrent jobs", self.sources.prefs.jobs),
-                (false, "Page workers per job", self.sources.prefs.workers),
-            ] {
-                header = header.child(self.button(
-                    cx,
-                    format!("archive-limit-{jobs}"),
-                    ButtonKind::Secondary,
-                    format!("{label}: {n}"),
-                    move |s, _, cx| {
-                        let prefs = &mut s.sources.prefs;
-                        let field = if jobs {
-                            &mut prefs.jobs
-                        } else {
-                            &mut prefs.workers
-                        };
-                        *field = *field % 4 + 1;
-                        if s.sources.persist() {
-                            s.pump_archives(cx);
-                        }
-                    },
-                ));
-            }
-        }
+        let mut header = row()
+            .flex_wrap()
+            .px(px(12.))
+            .child(heading("Site archives", 15.));
         if queue.iter().any(|e| matches!(e.state, Queued | Running)) {
             header = header.child(self.button(
                 cx,
@@ -248,7 +223,7 @@ impl Desk {
         }
         panel = panel.child(header);
         if let Some(error) = &self.sources.storage_error {
-            panel = panel.child(meta(error.clone(), t).text_color(rgb(t.danger)));
+            panel = panel.child(told(error.clone(), t).text_color(rgb(t.coral)));
         }
         if queue.is_empty() {
             panel=panel.child(meta("Choose a site archive or torrent in gallery details. These limits do not affect gallery downloads.",t));
@@ -282,7 +257,7 @@ impl Desk {
                 actions = actions.child(self.button(
                     cx,
                     format!("archive-resume-{id}"),
-                    ButtonKind::Primary,
+                    ButtonKind::Secondary,
                     if entry.state == Failed {
                         "Retry existing link"
                     } else {
@@ -293,12 +268,24 @@ impl Desk {
             }
             if matches!(entry.state, Failed | Review) && self.sources.preview.stop.is_none() {
                 let book = entry.book.clone();
-                actions=actions.child(self.button(cx,format!("archive-reselect-{id}"),ButtonKind::Secondary,"Review sources / re-unlock",move|s,w,cx|{
-                    if s.sources.preview.stop.is_some(){return;}
-                    s.details(book.clone(),w,cx);
-                    s.sources.endpoint=None;
-                    s.sources.preview=Preview{gallery:book.url.clone(),notice:"Check existing sessions first. Choose a source and review the new price. No payment has been repeated.".into(),..Default::default()};
-                }));
+                actions = actions.child(self.button(
+                    cx,
+                    format!("archive-reselect-{id}"),
+                    ButtonKind::Secondary,
+                    "Review sources / re-unlock",
+                    move |s, w, cx| {
+                        if s.sources.preview.stop.is_some() {
+                            return;
+                        }
+                        s.open_book_at(&book, w, cx);
+                        s.sources.endpoint = None;
+                        s.sources.preview = Preview {
+                            gallery: book.url.clone(),
+                            ..Default::default()
+                        };
+                        s.open_tab(koma_desktop::book::BookTab::Download, w, cx);
+                    },
+                ));
             }
             if let Some(saved) = entry
                 .pages
@@ -310,7 +297,7 @@ impl Desk {
                 actions = actions.child(self.button(
                     cx,
                     format!("archive-read-{id}"),
-                    ButtonKind::Primary,
+                    ButtonKind::Secondary,
                     "Read saved book",
                     move |s, w, cx| s.open_reader(saved.clone(), 1, w, cx),
                 ));
@@ -332,21 +319,39 @@ impl Desk {
                     },
                 ));
             }
+            let tone = match entry.state {
+                Failed if self.sources.preview.stop.is_none() => t.coral,
+                Review if self.sources.preview.stop.is_none() => t.amber,
+                Running => t.blue,
+                _ => t.second,
+            };
             panel = panel.child(
-                column()
-                    .gap_1()
-                    .child(title(format!("{} · {}", entry.book.title, entry.offer)))
+                row()
+                    .flex_wrap()
+                    .w_full()
+                    .min_h(px(56.))
+                    .px(px(12.))
+                    .py(px(6.))
+                    .border_b_1()
+                    .border_color(rgb(t.rule))
                     .child(
-                        meta(format!("{state} · {}", entry.message), t).text_color(rgb(
-                            if matches!(entry.state, Failed | Review)
-                                && self.sources.preview.stop.is_none()
-                            {
-                                t.attention
-                            } else {
-                                t.muted
-                            },
-                        )),
+                        column()
+                            .flex_1()
+                            .min_w(px(180.))
+                            .child(title(entry.book.title.clone()).truncate())
+                            .child(
+                                meta(
+                                    format!(
+                                        "{} · {}",
+                                        entry.offer,
+                                        self.translated(&entry.message)
+                                    ),
+                                    t,
+                                )
+                                .truncate(),
+                            ),
                     )
+                    .child(meta(state, t).w(px(96.)).text_color(rgb(tone)))
                     .child(actions),
             );
         }

@@ -3,60 +3,59 @@ use koma_domain::*;
 use koma_provider::{Feed, advanced::*};
 
 #[test]
-fn eh_and_ex_single_language_and_auto_f_sfl_without_duplicates() -> Result<()> {
-    for site in [Site::Eh, Site::Ex] {
-        let filters = Advanced {
-            languages: vec!["english".into()],
-            ..Default::default()
-        };
-        let req = compile(site, Feed::Newest, &Query::default(), &filters)?;
-        assert_eq!(req.query.compile(site), "language:english$");
-        assert_eq!(req.params.iter().filter(|(k, _)| k == "f_sfl").count(), 1);
-        assert!(req.params.contains(&("f_sfl".into(), "on".into())));
+fn exhentai_single_language_and_auto_f_sfl_without_duplicates() -> Result<()> {
+    let site = Site::Ex;
+    let filters = Advanced {
+        languages: vec!["english".into()],
+        ..Default::default()
+    };
+    let req = compile(site, Feed::Newest, &Query::default(), &filters)?;
+    assert_eq!(req.query.compile(site), "language:english$");
+    assert_eq!(req.params.iter().filter(|(k, _)| k == "f_sfl").count(), 1);
+    assert!(req.params.contains(&("f_sfl".into(), "on".into())));
 
-        let dedup = Advanced {
-            languages: vec!["english".into()],
-            ignore_language: true,
-            ..Default::default()
-        };
-        let req_dedup = compile(site, Feed::Newest, &Query::default(), &dedup)?;
-        assert_eq!(
-            req_dedup
-                .params
-                .iter()
-                .filter(|(k, _)| k == "f_sfl")
-                .count(),
-            1
-        );
+    let dedup = Advanced {
+        languages: vec!["english".into()],
+        ignore_language: true,
+        ..Default::default()
+    };
+    let req_dedup = compile(site, Feed::Newest, &Query::default(), &dedup)?;
+    assert_eq!(
+        req_dedup
+            .params
+            .iter()
+            .filter(|(k, _)| k == "f_sfl")
+            .count(),
+        1
+    );
 
-        let textless = Advanced {
-            languages: vec!["speechless".into()],
-            ..Default::default()
-        };
-        let req_tl = compile(site, Feed::Newest, &Query::default(), &textless)?;
-        assert_eq!(
-            req_tl.query.compile(site),
-            r#"language:"textless narrative$""#
-        );
-        assert!(req_tl.params.contains(&("f_sfl".into(), "on".into())));
+    let textless = Advanced {
+        languages: vec!["speechless".into()],
+        ..Default::default()
+    };
+    let req_tl = compile(site, Feed::Newest, &Query::default(), &textless)?;
+    assert_eq!(
+        req_tl.query.compile(site),
+        r#"language:"textless narrative$""#
+    );
+    assert!(req_tl.params.contains(&("f_sfl".into(), "on".into())));
 
-        let fav_req = compile(site, Feed::Favorites, &Query::default(), &filters)?;
-        assert!(!fav_req.params.iter().any(|(k, _)| k == "f_sfl"));
-        assert!(fav_req.params.contains(&("st".into(), "on".into())));
-    }
+    let fav_req = compile(site, Feed::Favorites, &Query::default(), &filters)?;
+    assert!(!fav_req.params.iter().any(|(k, _)| k == "f_sfl"));
+    assert!(fav_req.params.contains(&("st".into(), "on".into())));
     Ok(())
 }
 
 #[test]
-fn eh_and_ex_multi_language_or_respects_five_inclusion_budget() -> Result<()> {
+fn exhentai_multi_language_or_respects_five_inclusion_budget() -> Result<()> {
     let multi = Advanced {
         languages: vec!["english".into(), "chinese".into()],
         ..Default::default()
     };
-    let req = compile(Site::Eh, Feed::Newest, &Query::default(), &multi)?;
+    let req = compile(Site::Ex, Feed::Newest, &Query::default(), &multi)?;
     assert!(req.query.chips.is_empty());
     assert_eq!(
-        req.query.compile(Site::Eh),
+        req.query.compile(Site::Ex),
         "~language:english$ ~language:chinese$"
     );
     assert!(req.params.contains(&("f_sfl".into(), "on".into())));
@@ -75,7 +74,7 @@ fn eh_and_ex_multi_language_or_respects_five_inclusion_budget() -> Result<()> {
     for i in 1..=4 {
         heavy.add(Tag::new("female", &format!("tag{i}")), false);
     }
-    let over_budget = compile(Site::Eh, Feed::Newest, &heavy, &multi)?;
+    let over_budget = compile(Site::Ex, Feed::Newest, &heavy, &multi)?;
     assert!(over_budget.query.text.is_empty());
     assert_eq!(over_budget.query.chips.len(), 4);
     assert!(over_budget.params.contains(&("f_sfl".into(), "on".into())));
@@ -84,21 +83,21 @@ fn eh_and_ex_multi_language_or_respects_five_inclusion_budget() -> Result<()> {
     for i in 1..=3 {
         at_budget.add(Tag::new("female", &format!("tag{i}")), false);
     }
-    let fits = compile(Site::Eh, Feed::Newest, &at_budget, &multi)?;
+    let fits = compile(Site::Ex, Feed::Newest, &at_budget, &multi)?;
     assert_eq!(fits.query.text, "~language:english$ ~language:chinese$");
     Ok(())
 }
 
 #[test]
-fn eh_and_ex_language_status_and_pure_exclusion_guard() -> Result<()> {
+fn exhentai_language_status_and_pure_exclusion_guard() -> Result<()> {
     let jp_orig = Advanced {
         languages: vec!["japanese".into()],
         language_status: LanguageStatus::Original,
         ..Default::default()
     };
-    let req = compile(Site::Eh, Feed::Newest, &Query::default(), &jp_orig)?;
+    let req = compile(Site::Ex, Feed::Newest, &Query::default(), &jp_orig)?;
     assert_eq!(
-        req.query.compile(Site::Eh),
+        req.query.compile(Site::Ex),
         "language:japanese$ -language:translated$"
     );
     assert!(req.params.contains(&("f_sfl".into(), "on".into())));
@@ -107,8 +106,8 @@ fn eh_and_ex_language_status_and_pure_exclusion_guard() -> Result<()> {
         language_status: LanguageStatus::Original,
         ..Default::default()
     };
-    let pure_req = compile(Site::Eh, Feed::Newest, &Query::default(), &pure_orig)?;
-    assert_eq!(pure_req.query.compile(Site::Eh), "");
+    let pure_req = compile(Site::Ex, Feed::Newest, &Query::default(), &pure_orig)?;
+    assert_eq!(pure_req.query.compile(Site::Ex), "");
     assert!(pure_req.params.contains(&("f_sfl".into(), "on".into())));
 
     let with_term = Query {
@@ -127,9 +126,9 @@ fn eh_and_ex_language_status_and_pure_exclusion_guard() -> Result<()> {
         ..Default::default()
     };
     assert_eq!(
-        compile(Site::Eh, Feed::Newest, &Query::default(), &translated)?
+        compile(Site::Ex, Feed::Newest, &Query::default(), &translated)?
             .query
-            .compile(Site::Eh),
+            .compile(Site::Ex),
         "language:english$ language:translated$"
     );
 
@@ -186,6 +185,6 @@ fn nhentai_single_multi_language_mapping_and_rewrite_rejection() -> Result<()> {
         languages: vec!["english123".into()],
         ..Default::default()
     };
-    assert!(compile(Site::Eh, Feed::Newest, &Query::default(), &bad).is_err());
+    assert!(compile(Site::Ex, Feed::Newest, &Query::default(), &bad).is_err());
     Ok(())
 }

@@ -1,16 +1,23 @@
 use super::*;
+use koma_desktop::magnet::copy_magnet;
 use net::sources::{
-    self as provider, ArchiveQueue, Bot, CheckIn, JobState, Listing, Protocol, Source,
+    self as provider, ArchiveQueue, Ask, Bot, CheckIn, JobState, KeptArchive, Listing, Protocol,
+    Source,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 mod panel;
+mod queue;
 use panel::{BotAction, Preferences};
 
 pub(super) struct Sources {
+    pub(super) account: u64,
     preview: Preview,
     prefs: Preferences,
     endpoint: Option<Entity<input::TextInput>>,
     forget: Option<(bool, String)>,
+    balance: Option<(std::time::Instant, Option<String>)>,
+    balance_loading: bool,
+    quoting: bool,
     queue: ArchiveQueue,
     epoch: Arc<()>,
     storage_error: Option<String>,
@@ -22,14 +29,18 @@ impl Default for Sources {
         let unreadable = loaded.is_err();
         let mut prefs = loaded.unwrap_or_default();
         let mut queue = ArchiveQueue::default();
-        for (book, name) in prefs.pending.drain(..) {
-            queue.restore(book, name);
+        for kept in prefs.pending.drain(..) {
+            queue.restore(kept);
         }
         Self {
+            account: 0,
             preview: Preview::default(),
             prefs,
             endpoint: None,
             forget: None,
+            balance: None,
+            balance_loading: false,
+            quoting: false,
             queue,
             epoch: Arc::new(()),
             storage_error: unreadable.then(|| {
@@ -48,10 +59,12 @@ impl Drop for Sources {
 }
 impl Sources {
     pub(super) fn account_changed(&mut self) {
+        self.account = self.account.wrapping_add(1);
         if let Some(stop) = &self.preview.stop {
             stop.store(true, Ordering::Release);
         }
         self.preview.clear_choice();
+        self.balance = None;
         self.preview.notice = "Account changed. Refresh the choices before authorizing.".into();
         self.queue.account_changed();
         self.persist();
@@ -68,6 +81,17 @@ impl Sources {
             })
             .count()
     }
+    pub(super) fn limits(&self) -> [usize; 2] {
+        [self.prefs.jobs, self.prefs.workers]
+    }
+    pub(super) fn stop_reading(&mut self) {
+        if self.preview.reading
+            && let Some(stop) = &self.preview.stop
+        {
+            stop.store(true, Ordering::Release);
+            self.preview = Preview::default();
+        }
+    }
     pub(super) fn busy(&self) -> bool {
         self.queue.busy() || self.preview.stop.is_some()
     }
@@ -75,13 +99,7 @@ impl Sources {
         if self.unreadable {
             return false;
         }
-        self.prefs.pending = self
-            .queue
-            .entries()
-            .iter()
-            .filter(|e| e.state != JobState::Complete)
-            .map(|e| (e.book.clone(), e.offer.clone()))
-            .collect();
+        self.prefs.pending = self.queue.kept();
         self.storage_error = self.prefs.save().err().map(|_| {
             "Could not save the archive queue. Check profile permissions and disk space.".into()
         });
@@ -91,8 +109,10 @@ impl Sources {
 #[derive(Default)]
 struct Preview {
     gallery: String,
-    listing: Option<Listing>,
-    choice: Option<usize>,
+    lists: [Option<Listing>; 2],
+    asked: [bool; 2],
+    choice: Option<(usize, usize)>,
+    reading: bool,
     remove: bool,
     stop: Option<Arc<AtomicBool>>,
     notice: String,
@@ -101,12 +121,14 @@ struct Preview {
 }
 impl Preview {
     fn clear_choice(&mut self) {
-        self.listing = None;
+        self.lists = [None, None];
+        self.asked = [false; 2];
         self.choice = None;
         self.remove = false;
     }
     fn error(&mut self, message: String) {
-        self.clear_choice();
+        self.choice = None;
+        self.remove = false;
         self.failed = true;
         self.notice = message;
     }
@@ -117,23 +139,29 @@ enum Work {
     Bot(Bot, BotAction),
 }
 enum Answer {
-    Preview(Box<Listing>),
+    Preview(usize, Box<Listing>),
     Pages(Gallery),
     Message(String),
 }
 impl Work {
-    fn run(self, book: &Gallery, stop: &AtomicBool) -> anyhow::Result<Answer> {
+    fn run(self, book: &Gallery, stop: &Arc<AtomicBool>) -> anyhow::Result<Answer> {
         anyhow::ensure!(!stop.load(Ordering::Acquire), "Stopped locally.");
         match self {
-            Self::Preview(source) => provider::preview(book, source)
-                .map(Box::new)
-                .map(Answer::Preview),
+            Self::Preview(source) => {
+                let slot = usize::from(matches!(source, Source::Torrents));
+                let flag = stop.clone();
+                net::connection::until(
+                    move || flag.load(Ordering::Acquire),
+                    || provider::preview(book, source),
+                )
+                .map(|list| Answer::Preview(slot, Box::new(list)))
+            }
             Self::Extract(saved) => provider::extract(&saved, stop).map(Answer::Pages),
             Self::Bot(bot, action) => Ok(Answer::Message(match action {
                 BotAction::Key => {
                     bot.prompt()?;
                     if cfg!(target_os = "macos") {
-                        format!("Key saved for {} in macOS Keychain.", bot.label())
+                        format!("Key saved for {} on this Mac.", bot.label())
                     } else {
                         format!(
                             "Key saved for {} in Windows Credential Manager.",
@@ -152,13 +180,95 @@ impl Work {
                         format!("Checked in · +{reward} GP · Balance: {balance} GP")
                     }
                 },
-                BotAction::Quote => return bot.preview(book).map(Box::new).map(Answer::Preview),
+                BotAction::Quote => {
+                    return bot
+                        .preview(book)
+                        .map(|list| Answer::Preview(0, Box::new(list)));
+                }
             })),
         }
     }
 }
 
+#[cfg(target_os = "macos")]
+fn system_open(link: &str) -> bool {
+    std::process::Command::new("/usr/bin/open")
+        .arg(link)
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+#[cfg(windows)]
+fn system_open(link: &str) -> bool {
+    use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+    let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let (verb, file) = (wide("open"), wide(link));
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            file.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    result as usize > 32
+}
+
 impl Desk {
+    fn open_magnet(&mut self, link: String, cx: &mut Context<Self>) {
+        let Some(book) = self.active.clone() else {
+            return;
+        };
+        if !copy_text(&link, cx) {
+            self.sources.preview.notice = CLIPBOARD_BUSY.into();
+            return;
+        }
+        let shown = book.url.clone();
+        self.sources.queue.keep_torrent(book, link.clone());
+        self.sources.persist();
+        let opening = link.clone();
+        let job = cx.background_spawn(async move { provider::open_torrent(&opening, system_open) });
+        cx.spawn(async move |view, cx| {
+            let accepted = job.await;
+            let _ = view.update(cx, |s, cx| {
+                s.sources.queue.torrent_opened(&link, accepted);
+                s.sources.persist();
+                if s.sources.preview.gallery == shown {
+                    s.sources.preview.notice = s.translated(if accepted {
+                        "Opened in your torrent app"
+                    } else {
+                        "No torrent app found. The link is copied."
+                    });
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    pub(super) fn restore_archives(&mut self) {
+        let finished: Vec<_> = self
+            .sources
+            .queue
+            .entries()
+            .iter()
+            .filter(|e| e.state == JobState::Complete)
+            .map(|e| (e.book.clone(), e.saved.clone(), e.pages.clone()))
+            .collect();
+        for (book, saved, pages) in finished {
+            let known = |g: &Gallery| self.lib.entries.iter().any(|e| e.url == g.url);
+            let missing_pages = pages.as_ref().is_some_and(|g| !known(g));
+            let missing_saved = saved.as_ref().is_some_and(|g| !known(g));
+            if let Some(pages) = pages.filter(|_| missing_pages) {
+                self.lib.keep(&pages);
+                self.save();
+            }
+            if let Some(saved) = saved.filter(|_| missing_saved) {
+                self.archive_saved(&book, &saved);
+            }
+        }
+    }
     fn archives_writable(&mut self) -> bool {
         if self.settings.changing_account() {
             self.status = "Wait for the account change to finish.".into();
@@ -168,6 +278,18 @@ impl Desk {
             false
         } else {
             true
+        }
+    }
+    pub(super) fn step_archive_limit(&mut self, jobs: bool, delta: i32, cx: &mut Context<Self>) {
+        let prefs = &mut self.sources.prefs;
+        let field = if jobs {
+            &mut prefs.jobs
+        } else {
+            &mut prefs.workers
+        };
+        *field = field.saturating_add_signed(delta as isize).clamp(1, 4);
+        if self.sources.persist() {
+            self.pump_archives(cx);
         }
     }
     fn resume_archives(&mut self, id: Option<u64>, cx: &mut Context<Self>) {
@@ -193,11 +315,21 @@ impl Desk {
                 (task, result)
             });
             cx.spawn(async move |view, cx| {
+                let mut shown: Option<std::time::Instant> = None;
                 while let Ok(progress) = rx.recv().await {
+                    let due = shown.is_none_or(|at| at.elapsed().as_millis() >= 250);
+                    if due {
+                        shown = Some(std::time::Instant::now());
+                    }
                     let _ = view.update(cx, |s, cx| {
                         if Arc::ptr_eq(&epoch, &s.sources.epoch) {
                             s.sources.queue.progress(id, progress);
-                            cx.notify();
+                            if matches!(progress, provider::Progress::Paid) {
+                                s.sources.persist();
+                            }
+                            if due {
+                                cx.notify();
+                            }
                         }
                     });
                 }
@@ -222,7 +354,9 @@ impl Desk {
                 "Site task canceled locally. Check provider status before submitting again.".into();
             return;
         };
-        self.status = format!("{} · {}", entry.book.title, entry.message);
+        self.status = "Site archive of “{title}”. {message}"
+            .replace("{message}", &entry.message)
+            .replace("{title}", &entry.book.title);
         if entry.saved.is_none() && entry.pages.is_none() {
             return;
         }
@@ -259,12 +393,18 @@ impl Desk {
             }
             Work::Bot(..) => "Waiting for the selected bot…",
         };
-        self.sources.preview = Preview {
-            gallery: book.url.clone(),
-            stop: Some(stop.clone()),
-            notice: notice.into(),
-            ..Default::default()
-        };
+        if self.sources.preview.gallery != book.url {
+            self.sources.preview = Preview {
+                gallery: book.url.clone(),
+                ..Default::default()
+            };
+        }
+        let state = &mut self.sources.preview;
+        state.stop = Some(stop.clone());
+        state.notice = notice.into();
+        state.failed = false;
+        state.choice = None;
+        state.reading = matches!(work, Work::Preview(_));
         let flag = stop.clone();
         let job = cx.background_spawn(async move { work.run(&book, &flag) });
         cx.spawn(async move |view, cx| {
@@ -275,18 +415,25 @@ impl Desk {
                     return;
                 }
                 state.stop = None;
+                let mut listed = false;
                 match answer {
-                    Ok(Answer::Preview(_)) if stop.load(Ordering::Acquire) => {
+                    Ok(Answer::Preview(..)) if stop.load(Ordering::Acquire) => {
                         state.notice = "Stopped. No download or charge requested.".into()
                     }
-                    Ok(Answer::Preview(list)) => {
+                    Ok(Answer::Preview(slot, list)) => {
+                        listed = true;
                         state.notice = if list.offers().is_empty() {
                             "No available files for this gallery."
                         } else {
                             "Review the source and price before submitting."
                         }
                         .into();
-                        state.listing = Some(*list);
+                        if let Some(index) = list.preferred(s.lib.transfer_options.archive_original)
+                            && slot == 0
+                        {
+                            state.choice = Some((slot, index));
+                        }
+                        state.lists[slot] = Some(*list);
                     }
                     Ok(Answer::Message(message)) => state.notice = message,
                     Ok(Answer::Pages(book)) => {
@@ -304,28 +451,55 @@ impl Desk {
                     .is_none_or(|g| g.url != s.sources.preview.gallery)
                 {
                     s.status.clone_from(&s.sources.preview.notice);
+                } else if listed && s.community.pane.tab == koma_desktop::book::BookTab::Download {
+                    s.load_offers(cx);
                 }
                 cx.notify();
             });
         })
         .detach();
     }
-    fn begin_source_save(&mut self, index: usize, cx: &mut Context<Self>) {
+    pub(super) fn load_offers(&mut self, cx: &mut Context<Self>) {
+        let Some(g) = self.active.clone().filter(|g| g.site != Site::Local) else {
+            return;
+        };
+        if self.sources.preview.stop.is_some() {
+            return;
+        }
+        if self.sources.preview.gallery != g.url {
+            self.sources.preview = Preview {
+                gallery: g.url,
+                ..Default::default()
+            };
+        }
+        let Some(slot) = self.sources.preview.asked.iter().position(|asked| !asked) else {
+            return;
+        };
+        self.sources.preview.asked[slot] = true;
+        let source = if slot == 0 {
+            Source::Archives
+        } else {
+            Source::Torrents
+        };
+        self.start_source(Work::Preview(source), cx);
+    }
+    fn begin_source_save(&mut self, slot: usize, index: usize, cx: &mut Context<Self>) {
         if !self.archives_writable() {
             return;
         }
         let folder = self.downloads_dir();
+        let tags = self.lib.transfer_options.tags_in_zip;
         let state = &mut self.sources.preview;
-        if state.choice != Some(index)
+        if state.choice != Some((slot, index))
             || self.active.as_ref().is_none_or(|g| g.url != state.gallery)
         {
             return;
         }
-        let Some(list) = state.listing.take() else {
+        let Some(list) = state.lists[slot].take() else {
             return;
         };
         let result = list
-            .job(index, &folder)
+            .job(index, &folder, tags)
             .and_then(|job| self.sources.queue.add(job, state.remove));
         if let Err(e) = result {
             state.error(e.to_string());
@@ -339,6 +513,136 @@ impl Desk {
             self.sources.queue.pause(None);
         }
     }
+    pub(super) fn archive_balance(&self, url: &str) -> Option<Div> {
+        let state = &self.sources.preview;
+        let balance = state.lists[0]
+            .as_ref()
+            .filter(|_| state.gallery == url)?
+            .balance();
+        (!balance.is_empty()).then(|| meta(balance.to_owned(), self.theme()))
+    }
+    fn offer_row(
+        &self,
+        g: &Gallery,
+        slot: usize,
+        index: usize,
+        offer: &provider::Offer,
+        cx: &Context<Self>,
+    ) -> Div {
+        let t = self.theme();
+        let state = &self.sources.preview;
+        let outdated = "Outdated torrent · May not match this gallery version";
+        if state.choice != Some((slot, index)) {
+            let mut actions = row().gap(px(14.));
+            if let Some(link) = offer.magnet() {
+                let copied = link.clone();
+                actions = actions.child(self.button(
+                    cx,
+                    format!("source-copy-{slot}-{index}"),
+                    ButtonKind::Quiet,
+                    "Copy link",
+                    move |s, _, cx| {
+                        s.sources.preview.notice =
+                            copy_magnet(&copied, |text| copy_text(text, cx), CLIPBOARD_BUSY).into();
+                    },
+                ));
+                actions = actions.child(self.button(
+                    cx,
+                    format!("source-magnet-{slot}-{index}"),
+                    ButtonKind::Quiet,
+                    "Open in torrent app",
+                    move |s, _, cx| s.open_magnet(link.clone(), cx),
+                ));
+            }
+            actions = actions.child(self.button(
+                cx,
+                format!("source-review-{slot}-{index}"),
+                ButtonKind::Quiet,
+                "Choose",
+                move |s, _, _| s.sources.preview.choice = Some((slot, index)),
+            ));
+            let detail = if offer.outdated {
+                format!("{} · {}", offer.detail, self.tr(outdated))
+            } else {
+                offer.detail.clone()
+            };
+            return self.way(
+                offer.title.clone(),
+                detail,
+                "",
+                false,
+                actions.into_any_element(),
+            );
+        }
+        let mut item = column()
+            .gap(px(4.))
+            .py(px(8.))
+            .border_b_1()
+            .border_color(rgb(t.rule))
+            .child(title(offer.title.clone()))
+            .child(meta(offer.detail.clone(), t));
+        if offer.outdated {
+            item = item.child(meta(outdated, t).text_color(rgb(t.amber)));
+        }
+        item = item.child(
+            meta(
+                format!(
+                    "{} · {}. {}",
+                    g.site.host(),
+                    g.title,
+                    self.tr(
+                        "The selected provider may charge your account. Existing ZIPs stay unchanged."
+                    )
+                ),
+                t,
+            )
+            .text_color(rgb(t.amber)),
+        );
+        if offer.archive() {
+            for (remove, id, label) in [
+                (false, "source-retain", "Extract and keep new archive"),
+                (true, "source-remove", "Extract and remove new archive"),
+            ] {
+                item = item.child(self.check(
+                    cx,
+                    id,
+                    label,
+                    state.remove == remove,
+                    move |s, _, _| s.sources.preview.remove = remove,
+                ));
+            }
+            if state.remove {
+                item = item.child(
+                    meta(
+                        "The new archive will be discarded only after every extracted page passes verification.",
+                        t,
+                    )
+                    .text_color(rgb(t.coral)),
+                );
+            }
+        }
+        item.child(
+            row()
+                .gap(px(20.))
+                .child(self.button(
+                    cx,
+                    "source-authorize",
+                    ButtonKind::Primary,
+                    offer.authorization(),
+                    move |s, _, cx| s.begin_source_save(slot, index, cx),
+                ))
+                .child(self.button(
+                    cx,
+                    "source-decline",
+                    ButtonKind::Quiet,
+                    "Decline",
+                    |s, _, _| {
+                        s.sources.preview.choice = None;
+                        s.sources.preview.remove = false;
+                    },
+                )),
+        )
+    }
     pub(super) fn source_actions(&self, g: &Gallery, cx: &Context<Self>) -> AnyElement {
         let local = g.site == Site::Local;
         if local
@@ -348,30 +652,14 @@ impl Desk {
         }
         let t = self.theme();
         let state = &self.sources.preview;
-        let mut panel = column().gap_2().child(self.archive_rows(Some(&g.url), cx));
-        if let Some(stop) = &state.stop {
-            let mut status = row().flex_wrap().child(meta(state.notice.clone(), t));
-            if !stop.load(Ordering::Acquire) {
-                status = status.child(self.button(
-                    cx,
-                    "source-stop",
-                    ButtonKind::Secondary,
-                    "Stop locally",
-                    |s, _, _| {
-                        if let Some(stop) = &s.sources.preview.stop {
-                            stop.store(true, Ordering::Release);
-                            s.sources.preview.notice =
-                                "Stopping locally. A submitted request cannot be undone.".into();
-                        }
-                    },
-                ));
-            }
-            return panel.child(status).into_any_element();
-        }
-        let mut choices = row().flex_wrap();
+        let current = state.gallery == g.url;
+        let loading = current && state.stop.is_some();
+        let mut panel = column()
+            .gap(px(4.))
+            .child(self.archive_rows(Some(&g.url), cx));
         if local {
             let saved = g.clone();
-            choices = choices.child(self.button(
+            panel = panel.child(self.button(
                 cx,
                 "source-extract-local",
                 ButtonKind::Secondary,
@@ -379,161 +667,99 @@ impl Desk {
                 move |s, _, cx| s.start_source(Work::Extract(saved.clone()), cx),
             ));
         } else {
-            for (source, id, label) in [
-                (Source::Archives, "source-archives", "Official archives"),
-                (Source::Torrents, "source-torrents", "Torrents"),
+            for (slot, label, detail) in [
+                (
+                    0,
+                    "Archive from the site",
+                    "One ZIP, paid with your account",
+                ),
+                (1, "Torrent", "Saved for your torrent app"),
             ] {
-                choices = choices.child(self.button(
-                    cx,
-                    id,
-                    ButtonKind::Secondary,
-                    label,
-                    move |s, _, cx| s.start_source(Work::Preview(source), cx),
-                ));
+                let list = state.lists[slot].as_ref().filter(|_| current);
+                if let Some(list) = list
+                    && !list.offers().is_empty()
+                {
+                    for (index, offer) in list.offers().iter().enumerate() {
+                        panel = panel.child(self.offer_row(g, slot, index, offer, cx));
+                    }
+                    continue;
+                }
+                let end = if list.is_some() {
+                    meta("None available", t).into_any_element()
+                } else if loading {
+                    meta("Loading…", t).into_any_element()
+                } else {
+                    self.button(
+                        cx,
+                        format!("source-offers-{slot}"),
+                        ButtonKind::Quiet,
+                        "Try again",
+                        move |s, _, cx| {
+                            s.sources.preview.asked[slot] = false;
+                            s.load_offers(cx);
+                        },
+                    )
+                };
+                panel = panel.child(self.way(label, detail, "", false, end));
             }
-            if matches!(g.site, Site::Eh | Site::Ex) {
-                choices = choices.child(self.button(
-                    cx,
-                    "source-bot",
-                    ButtonKind::Secondary,
+            if g.site == Site::Ex {
+                let set_up =
+                    self.button(cx, "source-bot", ButtonKind::Quiet, "Set up", |s, w, cx| {
+                        s.bot_settings(w, cx)
+                    });
+                panel = panel.child(self.way(
                     "Archive bot",
-                    |s, w, cx| s.bot_settings(w, cx),
+                    "A service you authorize fetches the archive",
+                    "",
+                    false,
+                    set_up,
                 ));
             }
         }
-        if state.gallery != g.url {
-            return panel.child(choices).into_any_element();
+        if !current {
+            return panel.into_any_element();
         }
-        choices = choices.child(self.button(
-            cx,
-            "source-close",
-            ButtonKind::Quiet,
-            "Close",
-            |s, _, _| {
-                s.sources.preview = Preview::default();
-                s.sources.endpoint = None;
-                s.sources.forget = None;
-            },
-        ));
-        panel = panel.child(choices);
-        if self.sources.endpoint.is_some() && state.listing.is_none() {
+        if self.sources.endpoint.is_some() {
             panel = panel.child(self.bot_controls(cx));
         }
         if !state.notice.is_empty() {
             panel = panel.child(
-                meta(state.notice.clone(), t).text_color(rgb(if state.failed {
-                    t.danger
+                told(state.notice.clone(), t).text_color(rgb(if state.failed {
+                    t.coral
                 } else {
-                    t.muted
+                    t.second
                 })),
             );
         }
+        if let Some(stop) = &state.stop
+            && !stop.load(Ordering::Acquire)
+        {
+            panel = panel.child(self.button(
+                cx,
+                "source-stop",
+                ButtonKind::Quiet,
+                "Stop locally",
+                |s, _, _| {
+                    if let Some(stop) = &s.sources.preview.stop {
+                        stop.store(true, Ordering::Release);
+                        s.sources.preview.notice =
+                            "Stopping locally. A submitted request cannot be undone.".into();
+                    }
+                },
+            ));
+        }
         if let Some(error) = &self.sources.storage_error {
-            panel = panel.child(meta(error.clone(), t).text_color(rgb(t.danger)));
+            panel = panel.child(told(error.clone(), t).text_color(rgb(t.coral)));
         }
         if let Some(book) = &state.saved {
             let saved = book.clone();
             panel = panel.child(self.button(
                 cx,
                 "source-read",
-                ButtonKind::Primary,
+                ButtonKind::Quiet,
                 "Read saved book",
                 move |s, w, cx| s.open_reader(saved.clone(), 1, w, cx),
             ));
-        }
-        let Some(list) = &state.listing else {
-            return panel.into_any_element();
-        };
-        if !list.balance().is_empty() {
-            panel = panel.child(meta(list.balance().to_owned(), t));
-        }
-        for (index, offer) in list.offers().iter().enumerate() {
-            if state.choice.is_some_and(|i| i != index) {
-                continue;
-            }
-            let mut item = column()
-                .gap_1()
-                .border_t_1()
-                .border_color(rgb(t.rule))
-                .pt_2()
-                .child(title(offer.title.clone()))
-                .child(meta(offer.detail.clone(), t));
-            if offer.outdated {
-                item = item.child(
-                    meta("Outdated torrent · May not match this gallery version", t)
-                        .text_color(rgb(t.attention)),
-                );
-            }
-            let mut actions = row().flex_wrap();
-            if state.choice == Some(index) {
-                item=item.child(meta(format!("{} · {}. The selected provider may charge your account. Existing ZIPs stay unchanged.",g.site.host(),g.title),t).text_color(rgb(t.attention)));
-                if offer.archive() {
-                    let mut retention = row().flex_wrap();
-                    for (remove, id, label) in [
-                        (false, "source-retain", "Extract and keep new archive"),
-                        (true, "source-remove", "Extract and remove new archive"),
-                    ] {
-                        retention = retention.child(self.button(
-                            cx,
-                            id,
-                            if state.remove == remove {
-                                ButtonKind::Selected
-                            } else {
-                                ButtonKind::Secondary
-                            },
-                            label,
-                            move |s, _, _| s.sources.preview.remove = remove,
-                        ));
-                    }
-                    item = item.child(retention);
-                    if state.remove {
-                        item=item.child(meta("The new archive will be discarded only after every extracted page passes verification.",t).text_color(rgb(t.danger)));
-                    }
-                }
-                actions = actions
-                    .child(self.button(
-                        cx,
-                        "source-decline",
-                        ButtonKind::Secondary,
-                        "Decline",
-                        |s, _, _| {
-                            s.sources.preview.choice = None;
-                            s.sources.preview.remove = false;
-                        },
-                    ))
-                    .child(self.button(
-                        cx,
-                        "source-authorize",
-                        ButtonKind::Primary,
-                        offer.authorization(),
-                        move |s, _, cx| s.begin_source_save(index, cx),
-                    ));
-            } else {
-                actions = actions.child(self.button(
-                    cx,
-                    format!("source-review-{index}"),
-                    ButtonKind::Secondary,
-                    "Review",
-                    move |s, _, _| s.sources.preview.choice = Some(index),
-                ));
-                if let Some(link) = offer.magnet() {
-                    actions = actions.child(self.button(
-                        cx,
-                        format!("source-copy-{index}"),
-                        ButtonKind::Quiet,
-                        "Copy magnet",
-                        move |s, _, cx| {
-                            s.sources.preview.notice = if copy_text(&link, cx) {
-                                "Magnet copied. No client was started."
-                            } else {
-                                CLIPBOARD_BUSY
-                            }
-                            .into();
-                        },
-                    ));
-                }
-            }
-            panel = panel.child(item.child(actions));
         }
         panel.into_any_element()
     }

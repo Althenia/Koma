@@ -9,13 +9,17 @@ httpdate = "1"
 serde_json.workspace = true
 anyhow.workspace = true
 koma-domain.workspace = true
-ureq = { version = "3", default-features = false, features = ["native-tls", "json", "socks-proxy"] }
+ureq = { version = "3", default-features = false, features = ["json", "socks-proxy"] }
 scraper = "0.24"
 url = "2"
 zip = { version = "4", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 tempfile = "3"
 sha1_smol = "1"
-image = { version = "0.25", default-features = false, features = ["webp", "png", "jpeg", "gif"] }
+time = "0.3"
+image = { version = "0.25", default-features = false, features = ["webp", "png", "jpeg", "gif", "bmp", "tiff"] }
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+ureq = { version = "3", default-features = false, features = ["native-tls"] }
 
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3.6", features = ["windows-native"] }
@@ -24,5 +28,5 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Network
 zeroize = "1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-keyring = { version = "3.6", features = ["apple-native"] }
+ureq = { version = "3", default-features = false, features = ["rustls"] }
 zeroize = "1"

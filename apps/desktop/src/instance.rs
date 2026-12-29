@@ -26,7 +26,7 @@ pub(crate) fn gallery(raw: &str) -> io::Result<String> {
     if raw.is_empty() || raw.len() > LIMIT || raw.chars().any(char::is_control) {
         return Err(invalid());
     }
-    koma_provider::gallery_link(raw, None).map_err(|_| invalid())
+    koma_provider::gallery_link(raw).map_err(|_| invalid())
 }
 
 fn shared(raw: &str) -> io::Result<String> {
@@ -39,10 +39,12 @@ fn shared(raw: &str) -> io::Result<String> {
         return Err(invalid());
     }
     let url = format!("https://{address}");
-    if gallery(&url)? != url {
+    let opened = gallery(&url)?;
+    let asked = url.replacen("https://e-hentai.org/", "https://exhentai.org/", 1);
+    if opened != asked {
         return Err(invalid());
     }
-    Ok(url)
+    Ok(opened)
 }
 
 pub fn open_address(raw: &str) -> io::Result<String> {

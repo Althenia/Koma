@@ -1,20 +1,48 @@
 use anyhow::Result;
 use image::{DynamicImage, ImageFormat};
-use koma_domain::{Library, Site, Tag};
+use koma_domain::{CoverChoice, ImportBook, ImportJob, Library, Site, Tag};
 use koma_provider::{
-    local::{available, copy_to_downloads, import, scan, writable_directory},
+    local::{admit, available, copy_to_downloads, import, look, writable_directory},
     read_page,
 };
 use std::{
     fs,
     io::{Cursor, Write},
-    path::Path,
+    path::{Path, PathBuf},
     sync::atomic::AtomicBool,
 };
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
 static RUN: AtomicBool = AtomicBool::new(false);
 static STOP: AtomicBool = AtomicBool::new(true);
+
+fn bring(roots: &[PathBuf], lib: &mut Library) -> Result<usize> {
+    let found = look(roots, lib, &RUN, &|_, _| ())?;
+    for book in &found.known {
+        lib.refresh_local(
+            &book.gallery.url,
+            book.gallery.pages,
+            book.local.clone(),
+            CoverChoice::page(book.pick.page),
+        );
+    }
+    let books: Vec<ImportBook> = found
+        .books
+        .iter()
+        .map(|book| ImportBook {
+            gallery: book.gallery.clone(),
+            local: book.local.clone(),
+            cover: CoverChoice::page(book.pick.page),
+        })
+        .collect();
+    lib.imports
+        .push(ImportJob::new("books".into(), books, 0, false));
+    while let Some((book, _)) = lib.next_import() {
+        let g = book.gallery.clone();
+        lib.finish_import(&g.url, Some(admit(&g, None, &RUN)?));
+    }
+    Ok(found.books.len())
+}
 
 fn page(width: u32) -> Result<Vec<u8>> {
     let mut out = Cursor::new(Vec::new());
@@ -62,10 +90,10 @@ fn h18_long_unicode_paths_overlap_and_survive_offline_restart() -> Result<()> {
     assert_eq!(g.site, Site::Local);
     assert_eq!(g.title, "雲と汽車");
     assert!(g.tags.contains(&Tag::new("group", "夏休み📚")));
-    assert_eq!(scan(&roots, &RUN)?.apply(&mut lib), 1);
+    assert_eq!(bring(&roots, &mut lib)?, 1);
     lib.read(&g, 2);
     lib.favorites.push(g.url.clone());
-    assert_eq!(scan(&roots, &RUN)?.apply(&mut lib), 0);
+    assert_eq!(bring(&roots, &mut lib)?, 0);
     let mut reopened: Library = serde_json::from_slice(&serde_json::to_vec(&lib)?)?;
     assert_eq!(reopened.entries.len(), 1);
     assert_eq!(reopened.scan_roots, lib.scan_roots);
@@ -78,7 +106,7 @@ fn h18_long_unicode_paths_overlap_and_survive_offline_restart() -> Result<()> {
     assert_eq!(read_page(book, 2, tmp.path())?, page(10)?);
     assert!(read_page(book, 3, tmp.path()).is_err());
     fs::remove_file(folder.join("10.png"))?;
-    scan(&roots, &RUN)?.apply(&mut reopened);
+    bring(&roots, &mut reopened)?;
     assert_eq!(reopened.entries[0].pages, 1);
     assert_eq!(reopened.progress[&g.url], 1);
     reopened.remove(&g.url);
@@ -166,22 +194,23 @@ fn h18_missing_drive_oversize_and_failed_book_do_not_hide_healthy_siblings() -> 
     assert!(writable_directory(&bad).is_err());
     fs::write(tmp.path().join("broken.zip"), b"bad header")?;
     let roots = [tmp.path().to_owned(), missing.clone()];
-    assert!(scan(&roots, &STOP).is_err());
-    let found = scan(&roots, &RUN)?;
-    assert_eq!(found.skipped, 3);
-    assert!(found.first_error.is_some());
     let mut lib = Library::default();
-    assert_eq!(found.apply(&mut lib), 1);
+    assert!(look(&roots, &lib, &STOP, &|_, _| ()).is_err());
+    let found = look(&roots, &lib, &RUN, &|_, _| ())?;
+    let mut unread: Vec<_> = found.unread.iter().map(|file| file.name.as_str()).collect();
+    unread.sort_unstable();
+    assert_eq!(unread, ["broken.zip", "drive", "huge"]);
+    assert_eq!(bring(&roots, &mut lib)?, 1);
     let book = lib.entries[0].clone();
     assert_eq!(book.title, "good");
     lib.read(&book, 2);
     fs::rename(&good, &missing)?;
     assert!(!available(&book));
     assert!(read_page(&book, 1, tmp.path()).is_err());
-    scan(std::slice::from_ref(&good), &RUN)?.apply(&mut lib);
+    bring(std::slice::from_ref(&good), &mut lib)?;
     assert_eq!(lib.entries.len(), 1);
     fs::rename(&missing, &good)?;
-    assert_eq!(scan(&roots, &RUN)?.apply(&mut lib), 0);
+    assert_eq!(bring(&roots, &mut lib)?, 0);
     assert_eq!(lib.progress[&book.url], 2);
     assert_eq!(read_page(&book, 2, tmp.path())?, page(10)?);
     Ok(())
@@ -189,7 +218,7 @@ fn h18_missing_drive_oversize_and_failed_book_do_not_hide_healthy_siblings() -> 
 
 #[cfg(unix)]
 #[test]
-fn h18_scan_does_not_follow_links_or_read_redirected_pages() -> Result<()> {
+fn h18_looking_does_not_follow_links_or_read_redirected_pages() -> Result<()> {
     use std::os::unix::fs::symlink;
     let tmp = tempfile::tempdir()?;
     let root = tmp.path().join("books");
@@ -198,9 +227,14 @@ fn h18_scan_does_not_follow_links_or_read_redirected_pages() -> Result<()> {
     pair(&outside)?;
     symlink(&outside, root.join("linked"))?;
     symlink(&root, root.join("cycle"))?;
-    let found = scan(std::slice::from_ref(&root), &RUN)?;
+    let found = look(
+        std::slice::from_ref(&root),
+        &Library::default(),
+        &RUN,
+        &|_, _| (),
+    )?;
     assert_eq!(found.books.len(), 1);
-    let book = &found.books[0];
+    let book = &found.books[0].gallery;
     let first = root.join("2.PNG");
     fs::remove_file(&first)?;
     symlink(outside.join("10.png"), &first)?;
@@ -225,7 +259,7 @@ fn h18_managed_copy_is_repeatable_and_keeps_original_identity_and_files() -> Res
     assert_eq!(fs::read(src.join("2.PNG"))?, page(2)?);
     let mut lib = Library::default();
     lib.read(&copy, 2);
-    assert_eq!(scan(&[tmp.path().to_owned()], &RUN)?.apply(&mut lib), 0);
+    assert_eq!(bring(&[tmp.path().to_owned()], &mut lib)?, 0);
     fs::rename(&src, tmp.path().join("removed"))?;
     let saved: Library = serde_json::from_slice(&serde_json::to_vec(&lib)?)?;
     assert_eq!(saved.progress[&g.url], 2);

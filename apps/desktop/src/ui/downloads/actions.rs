@@ -27,7 +27,7 @@ impl Desk {
         }
         self.transfers.operation = Some(Operation::Tags);
         let tx = self.tx.clone();
-        thread::spawn(move || {
+        self.transfers.background.run(move || {
             let records = net::refresh_downloads_with(books, net::metadata);
             let _ = tx.send_blocking(Event::Transfer(TransferEvent::Refresh(records, total)));
         });
@@ -39,7 +39,7 @@ impl Desk {
         self.transfers.operation = Some(Operation::Recover);
         let folder = self.downloads_dir();
         let tx = self.tx.clone();
-        thread::spawn(move || {
+        self.transfers.background.run(move || {
             let result = net::recover_downloads(&folder).map_err(|e| e.to_string());
             let _ = tx.send_blocking(Event::Transfer(TransferEvent::Recovery(result)));
         });
@@ -50,7 +50,7 @@ impl Desk {
         }
         self.transfers.operation = Some(Operation::Version);
         let tx = self.tx.clone();
-        thread::spawn(move || {
+        self.transfers.background.run(move || {
             let result = net::download_update(&g).map_err(|e| e.to_string());
             let _ = tx.send_blocking(Event::Transfer(TransferEvent::Version(g.url, result)));
         });
@@ -93,7 +93,6 @@ impl Desk {
         for selected in &mut self.transfers.selected {
             selected.retain(|id| !urls.contains(id));
         }
-        self.transfers.menu = None;
     }
     pub(super) fn review_removal(&mut self, urls: &[String], files: bool) {
         if !self.can_modify_downloads() {
@@ -151,14 +150,14 @@ impl Desk {
         let tx = self.tx.clone();
         if files {
             self.transfers.operation = Some(Operation::CheckFiles);
-            thread::spawn(move || {
+            self.transfers.background.run(move || {
                 let review = net::preview_deletion(&records, &folder).map_err(|e| e.to_string());
                 let _ = tx.send_blocking(Event::Transfer(TransferEvent::Reviewed(review)));
             });
         } else {
             let urls = urls.to_vec();
             self.transfers.operation = Some(Operation::Remove);
-            thread::spawn(move || {
+            self.transfers.background.run(move || {
                 let jobs = records
                     .iter()
                     .filter_map(|r| match r {
@@ -212,7 +211,7 @@ impl Desk {
         }
         self.transfers.operation = Some(Operation::Remove);
         let tx = self.tx.clone();
-        thread::spawn(move || {
+        self.transfers.background.run(move || {
             let result = preview
                 .delete()
                 .into_iter()
@@ -265,146 +264,127 @@ impl Desk {
         }
     }
     pub(super) fn confirm_download(&self, confirmation: &Confirmation, cx: &Context<Self>) -> Div {
+        let t = self.theme();
+        let counted = |key: &'static str, n: usize| self.tr(key).replace("{n}", &n.to_string());
         let (message, action, danger) = match confirmation {
             Confirmation::Group(name) => (
-                format!("Remove group “{name}”? Books become ungrouped. No files are deleted."),
+                self.tr("Remove group “{name}”? Books become ungrouped. No files are deleted.")
+                    .replace("{name}", name),
                 "Remove group",
                 false,
             ),
-            Confirmation::Redo(ids, Some(n)) => (
-                format!(
-                    "Fetch page {n} again for {} book? All other pages come from your ZIP.",
-                    ids.len()
-                ),
+            Confirmation::Redo(ids, Some(page)) => (
+                counted(
+                    "Fetch page {page} again for {n} books? All other pages come from your ZIP.",
+                    ids.len(),
+                )
+                .replace("{page}", &page.to_string()),
                 "Replace page",
                 false,
             ),
             Confirmation::Redo(ids, None) => (
-                format!(
-                    "Download {} galleries again? Keep the last complete ZIP as a previous copy.",
-                    ids.len()
+                counted(
+                    "Download {n} galleries again? The last complete ZIP stays as a previous copy.",
+                    ids.len(),
                 ),
                 "Download again",
                 false,
             ),
             Confirmation::Upgrade(_, new) => (
-                format!(
-                    "Update to “{}” ({} pages)? Keep the old ZIP and move your reading position and shelves after verification.",
-                    new.title, new.pages
-                ),
+                self.tr("Update to “{title}” ({n} pages)? The old ZIP stays, and your reading position and shelves move after it is checked.")
+                    .replace("{n}", &new.pages.to_string())
+                    .replace("{title}", &new.title),
                 "Update gallery",
                 false,
             ),
             Confirmation::Remove(ids) => (
-                format!(
-                    "Remove {} tasks? Incomplete pages will be discarded. Finished files and library entries stay.",
-                    ids.len()
+                counted(
+                    "Remove {n} tasks? Incomplete pages are discarded. Finished files and library entries stay.",
+                    ids.len(),
                 ),
                 "Remove tasks only",
                 false,
             ),
             Confirmation::Cancel(ids) => (
-                format!(
-                    "Cancel {} downloads and discard their incomplete pages? Finished ZIPs stay.",
-                    ids.len()
+                counted(
+                    "Cancel {n} downloads and discard their incomplete pages? Finished ZIPs stay.",
+                    ids.len(),
                 ),
                 "Cancel downloads",
                 true,
             ),
             Confirmation::Delete(preview) => (
-                format!(
-                    "Permanently delete {} selected files, their Koma metadata and tasks? Only the listed files are included. Online library entries stay.",
-                    preview.paths().len()
+                counted(
+                    "Permanently delete {n} files with their Koma records and tasks? Only the listed files are deleted. Online library entries stay.",
+                    preview.paths().len(),
                 ),
                 "Delete files permanently",
                 true,
             ),
         };
-        let mut review = div().flex().flex_col().gap_2();
-        let targets = match confirmation {
-            Confirmation::Delete(preview) => preview.paths().len(),
+        let lines: Vec<String> = match confirmation {
+            Confirmation::Delete(preview) => preview
+                .paths()
+                .map(|path| path.display().to_string())
+                .collect(),
             Confirmation::Remove(ids) | Confirmation::Cancel(ids) | Confirmation::Redo(ids, _) => {
-                ids.len()
-            }
-            _ => 0,
-        };
-        if targets > 0 {
-            let pages = targets.div_ceil(GROUP_PAGE);
-            let current = self.transfers.review_page.min(pages.saturating_sub(1));
-            let offset = current * GROUP_PAGE;
-            if let Confirmation::Delete(preview) = confirmation {
-                review = review.children(
-                    preview
-                        .paths()
-                        .skip(offset)
-                        .take(GROUP_PAGE)
-                        .map(|path| meta(path.display().to_string(), self.theme())),
-                );
-            } else if let Confirmation::Remove(ids)
-            | Confirmation::Cancel(ids)
-            | Confirmation::Redo(ids, _) = confirmation
-            {
-                let shown = ids
-                    .iter()
-                    .skip(offset)
-                    .take(GROUP_PAGE)
-                    .collect::<HashSet<_>>();
                 let titles = self
                     .lib
                     .entries
                     .iter()
                     .chain(self.lib.transfers.iter().map(|j| &j.gallery))
                     .chain(self.lib.transfer_options.archives.iter().map(|a| &a.book))
-                    .filter(|g| shown.contains(&g.url))
-                    .map(|g| (&g.url, &g.title))
+                    .map(|g| (g.url.as_str(), g.title.as_str()))
                     .collect::<HashMap<_, _>>();
-                review = review.children(
-                    ids.iter()
-                        .skip(offset)
-                        .take(GROUP_PAGE)
-                        .map(|id| meta(titles.get(id).copied().unwrap_or(id), self.theme())),
-                );
+                ids.iter()
+                    .map(|id| {
+                        titles
+                            .get(id.as_str())
+                            .copied()
+                            .unwrap_or(id.as_str())
+                            .to_owned()
+                    })
+                    .collect()
             }
-            if pages > 1 {
-                let mut buttons = row().flex_wrap().child(meta(
-                    format!("Review · {} of {pages}", current + 1),
-                    self.theme(),
-                ));
-                for (step, label) in [(-1, "Previous"), (1, "Next")] {
-                    if let Some(next) = current.checked_add_signed(step).filter(|p| *p < pages) {
-                        buttons = buttons.child(self.button(
-                            cx,
-                            format!("files-{step}"),
-                            ButtonKind::Secondary,
-                            label,
-                            move |s, _, _| {
-                                s.transfers.review_page = next;
-                                s.transfers.scroll.scroll_to_top_of_item(0);
-                            },
-                        ));
-                    }
+            _ => vec![],
+        };
+        let pages = lines.len().div_ceil(REVIEW_PAGE);
+        let current = self.transfers.review_page.min(pages.saturating_sub(1));
+        let mut review = column().gap(px(4.)).children(
+            lines
+                .into_iter()
+                .skip(current * REVIEW_PAGE)
+                .take(REVIEW_PAGE)
+                .map(|line| meta(line, t).truncate()),
+        );
+        if pages > 1 {
+            let mut turns = row().gap(px(18.)).child(meta(
+                self.tr("{n} of {total}")
+                    .replace("{n}", &(current + 1).to_string())
+                    .replace("{total}", &pages.to_string()),
+                t,
+            ));
+            for (step, label) in [(-1, "Previous"), (1, "Next")] {
+                if let Some(next) = current.checked_add_signed(step).filter(|p| *p < pages) {
+                    turns = turns.child(self.button(
+                        cx,
+                        format!("review-{step}"),
+                        ButtonKind::Quiet,
+                        label,
+                        move |s, _, _| s.transfers.review_page = next,
+                    ));
                 }
-                review = review.child(buttons);
             }
+            review = review.child(turns);
         }
-        div()
-            .flex()
-            .flex_col()
-            .p_3()
-            .gap_2()
-            .bg(rgb(self.theme().surface_1))
-            .child(message)
+        column()
+            .gap(px(12.))
+            .child(div().child(message))
             .child(review)
             .child(
                 row()
                     .flex_wrap()
-                    .child(self.button(
-                        cx,
-                        "stop-confirm",
-                        ButtonKind::Secondary,
-                        "Go back",
-                        |s, _, _| s.transfers.confirm = None,
-                    ))
+                    .gap(px(26.))
                     .child(self.button(
                         cx,
                         "accept-confirm",
@@ -415,6 +395,13 @@ impl Desk {
                         },
                         action,
                         |s, _, _| s.accept_download(),
+                    ))
+                    .child(self.button(
+                        cx,
+                        "stop-confirm",
+                        ButtonKind::Quiet,
+                        "Go back",
+                        |s, _, _| s.transfers.confirm = None,
                     )),
             )
     }
@@ -436,30 +423,24 @@ impl Desk {
             self.status = "Selection changed. Select the rows to move again.".into();
         }
     }
-    pub(super) fn edit_download_group(
-        &mut self,
-        old: Option<&str>,
-        w: &Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn edit_download_group(&mut self, w: &Window, cx: &mut Context<Self>) {
         if !self.can_modify_downloads() {
             return;
         }
+        let Some(old) = self.transfers.naming.clone() else {
+            return;
+        };
         let name = self.transfers.name.read(cx).content.trim().to_owned();
-        let changed = match old {
+        let changed = match &old {
             Some(from) => self.lib.rename_transfer_group(from, &name),
             None => self.lib.add_transfer_group(&name),
         };
         if changed {
-            self.transfers.group_page = self
-                .lib
-                .transfer_options
-                .groups
-                .iter()
-                .position(|g| g == &name)
-                .unwrap_or_default()
-                / GROUP_PAGE;
-            self.transfers.choose_group(Some(name));
+            if old.is_some() && self.transfers.group == old {
+                self.transfers.choose_group(Some(name));
+            }
+            self.transfers.naming = None;
+            self.transfers.managing = None;
             self.transfers
                 .name
                 .update(cx, |field, cx| field.set("", w, cx));

@@ -1,19 +1,271 @@
-use koma_domain::{Advanced, Gallery, Query, ResultCount, Site, Tag, interleave_results};
+use crate::locale::Locale;
+use koma_domain::{
+    Advanced, Gallery, LanguageStatus, Query, ResultCount, SearchOrder, SearchScope, Site, Tag,
+    TagPower,
+};
+use koma_provider::{Facts, Feed, Paging, advanced};
+use std::collections::{HashMap, HashSet};
+
+pub const KEPT_PAGES: usize = 5;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum SourceState {
+    #[default]
+    Idle,
+    Loading,
+    Ready,
+    SignIn,
+    NoAccess,
+    Stopped,
+    Failed(String),
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum SourceState {
-    Loading,
-    Ready(usize),
-    SignIn,
-    Failed(String),
+pub struct Search {
+    pub query: Query,
+    pub feed: Feed,
+    pub filters: Advanced,
+}
+
+impl Search {
+    pub fn new(site: Site) -> Self {
+        Self {
+            query: Query {
+                source: Some(site),
+                ..Query::default()
+            },
+            feed: Feed::Newest,
+            filters: Advanced::default(),
+        }
+    }
+
+    pub fn show(&mut self, site: Site, feed: Feed) {
+        self.feed = feed;
+        let (query, filters) = self.carried(site);
+        self.query = query;
+        self.filters = filters;
+    }
+
+    pub fn settle(&mut self, site: Site) {
+        self.query.source = Some(site);
+        if self.carried(site) != (self.query.clone(), self.filters.clone()) {
+            self.show(site, Feed::Newest);
+        }
+    }
+
+    pub fn sent(&self, site: Site) -> Self {
+        let mut sent = self.clone();
+        sent.query.source = Some(site);
+        let filters = &mut sent.filters;
+        if sent.query.text.trim().is_empty() {
+            filters.scope = SearchScope::Anywhere;
+            filters.exclude = false;
+        }
+        if filters.scope != SearchScope::Tags {
+            filters.namespace.clear();
+            filters.exact = false;
+            filters.power = TagPower::Active;
+        } else if site == Site::Nh {
+            filters.exact = true;
+        }
+        if site == Site::Nh && sent.feed == Feed::Favorites {
+            sent.name_language();
+        }
+        sent
+    }
+
+    fn name_language(&mut self) {
+        let languages = self.filters.effective_languages();
+        if languages.len() > 1 {
+            return;
+        }
+        for name in &languages {
+            let name = if name == "textless narrative" {
+                "speechless"
+            } else {
+                name
+            };
+            self.query.add(Tag::new("language", name), false);
+        }
+        match self.filters.language_status {
+            LanguageStatus::Translated => {
+                self.query.add(Tag::new("language", "translated"), false);
+            }
+            LanguageStatus::Original => {
+                self.query.add(Tag::new("language", "translated"), true);
+            }
+            LanguageStatus::Any | LanguageStatus::Rewrite => {}
+        }
+        self.filters.clear_languages();
+    }
+
+    pub fn asked(&self, site: Site) -> Advanced {
+        let mut asked = self.filters.clone();
+        if self.feed == Feed::Favorites {
+            asked.excluded = 0;
+            asked.min_pages = None;
+            asked.max_pages = None;
+            asked.rating = None;
+            asked.min_favorites = None;
+            asked.max_favorites = None;
+            asked.newer.clear();
+            asked.older.clear();
+            if site == Site::Nh {
+                asked.clear_languages();
+            }
+        }
+        asked
+    }
+
+    pub fn sifts(&self, site: Site) -> bool {
+        self.asked(site) != self.filters
+    }
+
+    pub fn keeps(&self, g: &Gallery, facts: Facts, now: u64) -> bool {
+        if self.feed != Feed::Favorites {
+            return true;
+        }
+        let a = &self.filters;
+        let kind = g.tags.iter().find(|tag| tag.kind == "category");
+        let since = |age: &str| age_days(age).map(|days| now.saturating_sub(days as u64 * 86_400));
+        a.min_pages.is_none_or(|least| g.pages >= least as usize)
+            && a.max_pages.is_none_or(|most| g.pages <= most as usize)
+            && (a.excluded == 0 || kind.is_some_and(|kind| a.matches_category(&kind.name)))
+            && (!a.has_language_filter()
+                || g.matches_languages(&a.effective_languages(), a.language_status))
+            && a.rating
+                .is_none_or(|least| facts.rating.is_some_and(|r| r >= u16::from(least) * 100))
+            && a.min_favorites
+                .is_none_or(|least| facts.favorites.is_some_and(|n| n >= u64::from(least)))
+            && a.max_favorites
+                .is_none_or(|most| facts.favorites.is_some_and(|n| n <= u64::from(most)))
+            && since(&a.newer).is_none_or(|from| facts.added.is_some_and(|at| at >= from))
+            && since(&a.older).is_none_or(|until| facts.added.is_some_and(|at| at <= until))
+    }
+
+    fn carried(&self, site: Site) -> (Query, Advanced) {
+        let given = &self.filters;
+        let query = Query {
+            source: Some(site),
+            ..self.query.clone()
+        };
+        let words = Advanced {
+            scope: given.scope,
+            namespace: given.namespace.clone(),
+            exact: given.exact,
+            exclude: given.exclude,
+            power: given.power,
+            language: given.language.clone(),
+            languages: given.languages.clone(),
+            language_status: given.language_status,
+            ..Advanced::default()
+        };
+        let filters = match (site, self.feed) {
+            (Site::Nh, Feed::Newest) => Advanced {
+                scope: if given.scope == SearchScope::Tags {
+                    SearchScope::Tags
+                } else {
+                    SearchScope::Anywhere
+                },
+                power: TagPower::Active,
+                language_status: if given.language_status == LanguageStatus::Rewrite {
+                    LanguageStatus::Any
+                } else {
+                    given.language_status
+                },
+                excluded: given.excluded,
+                min_pages: given.min_pages,
+                max_pages: given.max_pages,
+                min_favorites: given.min_favorites,
+                max_favorites: given.max_favorites,
+                newer: given.newer.clone(),
+                older: given.older.clone(),
+                order: if given.order == SearchOrder::Favorited {
+                    SearchOrder::Default
+                } else {
+                    given.order
+                },
+                ..words
+            },
+            (Site::Nh, Feed::Favorites) => Advanced {
+                language: given.language.clone(),
+                languages: given.languages.clone(),
+                language_status: if given.language_status == LanguageStatus::Rewrite {
+                    LanguageStatus::Any
+                } else {
+                    given.language_status
+                },
+                excluded: given.excluded,
+                min_pages: given.min_pages,
+                max_pages: given.max_pages,
+                min_favorites: given.min_favorites,
+                max_favorites: given.max_favorites,
+                newer: given.newer.clone(),
+                older: given.older.clone(),
+                ..Advanced::default()
+            },
+            (_, Feed::Favorites) => Advanced {
+                scope: if given.scope == SearchScope::Description {
+                    SearchScope::Anywhere
+                } else {
+                    given.scope
+                },
+                favorite_category: given.favorite_category,
+                power: TagPower::Active,
+                rating: given.rating,
+                newer: given.newer.clone(),
+                older: given.older.clone(),
+                excluded: given.excluded,
+                min_pages: given.min_pages,
+                max_pages: given.max_pages,
+                order: if matches!(given.order, SearchOrder::Published | SearchOrder::Favorited) {
+                    given.order
+                } else {
+                    SearchOrder::Default
+                },
+                ..words
+            },
+            (_, Feed::Newest | Feed::Watched) => {
+                let newest = self.feed == Feed::Newest;
+                Advanced {
+                    scope: if given.scope == SearchScope::Notes {
+                        SearchScope::Anywhere
+                    } else {
+                        given.scope
+                    },
+                    favorite_category: None,
+                    order: SearchOrder::Default,
+                    min_favorites: None,
+                    max_favorites: None,
+                    hash: if newest {
+                        given.hash.clone()
+                    } else {
+                        String::new()
+                    },
+                    similar: given.similar.filter(|_| newest),
+                    ..given.clone()
+                }
+            }
+            _ => {
+                return (
+                    Query {
+                        source: Some(site),
+                        ..Query::default()
+                    },
+                    Advanced::default(),
+                );
+            }
+        };
+        (query, filters)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Request {
     pub site: Site,
+    pub search: Search,
     pub cursor: Option<String>,
     serial: u64,
-    pub page: Option<Box<PageInfo>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,398 +277,519 @@ pub struct GalleryTag {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct PageInfo {
-    pub numbered: Option<(u32, u32)>,
-    pub range: Option<(u64, u64)>,
-    pub ranks: Vec<u32>,
-    pub rank: Option<u32>,
-    pub by_date: bool,
-    pub date: Option<String>,
+pub struct Page {
+    pub rows: Vec<Gallery>,
+    pub paging: Paging,
+    pub count: Option<ResultCount>,
     pub announcement: Option<String>,
-    pub gallery_tags: std::collections::HashMap<String, Vec<GalleryTag>>,
+    pub gallery_tags: HashMap<String, Vec<GalleryTag>>,
+    pub lists: Vec<(String, u64)>,
+    pub added: Option<(u64, u64)>,
+    pub facts: HashMap<String, Facts>,
+    pub read: Option<usize>,
 }
 
-struct Source {
-    pending: Request,
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Move {
+    First,
+    Previous,
+    Next,
+    Last,
+    Page(u32),
+    Date(String),
+    Gallery(u64),
+    Percent(u8),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Step {
+    Load(Box<Request>),
+    Restored(f32),
+    Stay,
+}
+
+struct Left {
+    page: Page,
+    cursor: Option<String>,
+    scroll: f32,
+}
+
+pub struct SiteList {
+    pub search: Search,
     state: SourceState,
-    next: Option<String>,
-    pages: Vec<Gallery>,
-    used: std::collections::HashSet<String>,
-    ranges: Vec<std::ops::Range<usize>>,
-    count: Option<ResultCount>,
-    info: Vec<PageInfo>,
-    by_url: std::collections::HashMap<String, usize>,
-    jumping: bool,
-    back: Option<(u64, Box<Source>)>,
+    shown: Option<Page>,
+    cursor: Option<String>,
+    pending: Option<Request>,
+    trail: Vec<Left>,
+    leaving: Option<f32>,
+    newest: Option<u64>,
 }
 
-impl Source {
-    fn new(pending: Request) -> Self {
+impl SiteList {
+    fn new(site: Site) -> Self {
         Self {
-            pending,
-            state: SourceState::Loading,
-            next: None,
-            pages: vec![],
-            used: Default::default(),
-            ranges: vec![],
-            count: None,
-            info: vec![],
-            by_url: Default::default(),
-            jumping: false,
-            back: None,
+            search: Search::new(site),
+            state: SourceState::Idle,
+            shown: None,
+            cursor: None,
+            pending: None,
+            trail: vec![],
+            leaving: None,
+            newest: None,
         }
+    }
+    pub fn state(&self) -> &SourceState {
+        &self.state
+    }
+    pub fn page(&self) -> Option<&Page> {
+        self.shown.as_ref()
+    }
+    pub fn loading(&self) -> bool {
+        self.state == SourceState::Loading
+    }
+    pub fn no_hits(&self) -> bool {
+        self.state == SourceState::Ready
+            && self
+                .shown
+                .as_ref()
+                .is_some_and(|page| page.rows.is_empty() && page.paging.next.is_none())
+    }
+    pub fn has_previous(&self) -> bool {
+        !self.trail.is_empty()
+            || self
+                .shown
+                .as_ref()
+                .is_some_and(|page| page.paging.previous.is_some())
+    }
+    pub fn has_trail(&self) -> bool {
+        !self.trail.is_empty()
+    }
+    pub fn has_next(&self) -> bool {
+        self.shown
+            .as_ref()
+            .is_some_and(|page| page.paging.next.is_some())
+    }
+    pub fn takes_gallery(&self) -> bool {
+        self.search.feed != Feed::Favorites
+            && self.shown.as_ref().is_some_and(|page| page.paging.by_date)
+    }
+    pub fn takes_percent(&self) -> bool {
+        self.pages().is_some() || (self.takes_gallery() && self.newest.is_some())
+    }
+    fn pages(&self) -> Option<(u32, u32)> {
+        self.shown.as_ref()?.paging.numbered
+    }
+    pub fn moves(&self, typed: &str) -> Vec<Move> {
+        let typed = typed.trim();
+        if let Some(percent) = typed.strip_suffix('%') {
+            return percent
+                .trim_end()
+                .parse()
+                .ok()
+                .filter(|percent| *percent <= 100 && self.takes_percent())
+                .map(Move::Percent)
+                .into_iter()
+                .collect();
+        }
+        let Some(number) = typed.parse::<u64>().ok().filter(|number| *number > 0) else {
+            return vec![];
+        };
+        let page = u32::try_from(number)
+            .ok()
+            .filter(|number| self.pages().is_some_and(|(_, last)| *number <= last));
+        page.map(Move::Page)
+            .into_iter()
+            .chain(self.takes_gallery().then_some(Move::Gallery(number)))
+            .collect()
+    }
+    fn at_percent(&self, percent: u8) -> Option<String> {
+        let percent = percent.min(100);
+        if let Some((at, last)) = self.pages() {
+            let number = (u64::from(last) * u64::from(percent) / 100).max(1);
+            return (number != u64::from(at)).then(|| number.to_string());
+        }
+        let newest = self.newest.filter(|_| self.takes_gallery())?;
+        let number = u128::from(newest) * u128::from(100 - percent) / 100;
+        Some(format!("next={}", (number + 1).max(2)))
     }
 }
 
-#[derive(Default)]
 pub struct Catalog {
-    query: Query,
     serial: u64,
-    sources: Vec<Source>,
-    items: Vec<Gallery>,
-    arrival: Option<u64>,
+    ex: SiteList,
+    nh: SiteList,
 }
 
-pub type Results = Result<(Vec<Gallery>, Option<String>), String>;
+impl Default for Catalog {
+    fn default() -> Self {
+        Self {
+            serial: 0,
+            ex: SiteList::new(Site::Ex),
+            nh: SiteList::new(Site::Nh),
+        }
+    }
+}
 
 impl Catalog {
-    pub fn suspend(&mut self) -> Option<Self> {
-        if self.sources.is_empty() {
+    pub fn list(&self, site: Site) -> &SiteList {
+        if site == Site::Nh { &self.nh } else { &self.ex }
+    }
+    pub fn list_mut(&mut self, site: Site) -> &mut SiteList {
+        if site == Site::Nh {
+            &mut self.nh
+        } else {
+            &mut self.ex
+        }
+    }
+    pub fn items(&self, site: Site) -> &[Gallery] {
+        self.list(site).page().map_or(&[], |page| &page.rows)
+    }
+    pub fn facts(&self, g: &Gallery) -> Option<Facts> {
+        self.list(g.site).page()?.facts.get(&g.url).copied()
+    }
+    pub fn page_for(&self, g: &Gallery) -> Option<&Page> {
+        self.list(g.site)
+            .page()
+            .filter(|page| page.rows.iter().any(|row| row.url == g.url))
+    }
+
+    pub fn begin(&mut self, site: Site) -> Request {
+        let list = self.list_mut(site);
+        list.trail.clear();
+        list.newest = None;
+        self.load(site, None, None)
+    }
+    pub fn refresh(&mut self, site: Site) -> Request {
+        let list = self.list(site);
+        let (cursor, leaving) = list.pending.as_ref().map_or_else(
+            || (list.cursor.clone(), None),
+            |request| (request.cursor.clone(), list.leaving),
+        );
+        self.load(site, cursor, leaving)
+    }
+    pub fn sent(&self, site: Site) -> Result<Vec<String>, String> {
+        let list = self.list(site);
+        if list.search.filters.scope == SearchScope::Notes {
+            return Err("Private notes are not shown here.".into());
+        }
+        let search = list.search.sent(site);
+        let request = advanced::compile(site, search.feed, &search.query, &search.asked(site))
+            .map_err(|error| error.to_string())?;
+        let words = request.query.compile(site);
+        let name = match (site, search.feed) {
+            (Site::Nh, Feed::Favorites) => "q",
+            (Site::Nh, _) => "query",
+            _ => "f_search",
+        };
+        let mut lines = vec![];
+        if !words.is_empty() {
+            lines.push(format!("{name}={words}"));
+        }
+        lines.extend(
+            request
+                .params
+                .iter()
+                .map(|(name, value)| format!("{name}={value}")),
+        );
+        if self.list(site).pages().is_some() {
+            lines.push(format!("page={}", list.cursor.as_deref().unwrap_or("1")));
+        } else if let Some(cursor) = list.cursor.as_deref().filter(|cursor| cursor.contains('=')) {
+            lines.extend(cursor.split('&').map(str::to_owned));
+        }
+        Ok(lines)
+    }
+    fn load(&mut self, site: Site, cursor: Option<String>, leaving: Option<f32>) -> Request {
+        self.serial += 1;
+        let serial = self.serial;
+        let list = self.list_mut(site);
+        let request = Request {
+            site,
+            search: list.search.sent(site),
+            cursor,
+            serial,
+        };
+        list.leaving = leaving;
+        list.state = SourceState::Loading;
+        list.pending = Some(request.clone());
+        request
+    }
+
+    pub fn turn(&mut self, site: Site, to: Move, scroll: f32) -> Step {
+        let list = self.list_mut(site);
+        if list.loading() {
+            return Step::Stay;
+        }
+        let Some(page) = &list.shown else {
+            return Step::Stay;
+        };
+        let paging = page.paging.clone();
+        let forward = to == Move::Next;
+        if to == Move::Previous
+            && let Some(left) = list.trail.pop()
+        {
+            list.shown = Some(left.page);
+            list.cursor = left.cursor;
+            list.state = SourceState::Ready;
+            return Step::Restored(left.scroll);
+        }
+        let cursor = match to {
+            Move::First => paging.first,
+            Move::Previous => paging.previous,
+            Move::Next => paging.next,
+            Move::Last => paging.last,
+            Move::Page(number) => paging
+                .at_page(number)
+                .filter(|_| paging.numbered.is_some_and(|(at, _)| at != number)),
+            Move::Date(date) => paging.at_date(&date),
+            Move::Gallery(number) => list
+                .takes_gallery()
+                .then(|| format!("next={}", number.saturating_add(1))),
+            Move::Percent(percent) => list.at_percent(percent),
+        };
+        if cursor.is_none() {
+            return Step::Stay;
+        }
+        if !forward {
+            list.trail.clear();
+        }
+        Step::Load(Box::new(self.load(site, cursor, forward.then_some(scroll))))
+    }
+
+    pub fn retry(&mut self, site: Site) -> Option<Request> {
+        let list = self.list(site);
+        if !matches!(
+            list.state,
+            SourceState::Failed(_)
+                | SourceState::Stopped
+                | SourceState::SignIn
+                | SourceState::NoAccess
+        ) {
             return None;
         }
-        let serial = self.serial;
-        Some(std::mem::replace(
-            self,
-            Self {
-                serial,
-                ..Default::default()
-            },
-        ))
-    }
-    pub fn resume(&mut self, mut saved: Self) -> Vec<Request> {
-        saved.serial = self.serial.max(saved.serial);
-        *self = saved;
-        let mut pending = Vec::new();
-        for source in &mut self.sources {
-            if source.state == SourceState::Loading {
-                self.serial += 1;
-                source.pending.serial = self.serial;
-                pending.push(source.pending.clone());
-            }
-        }
-        pending
-    }
-    pub fn reset(&mut self) {
-        self.arrival = None;
-        self.sources.clear();
-        self.items.clear();
+        let (cursor, leaving) = list
+            .pending
+            .as_ref()
+            .map(|request| (request.cursor.clone(), list.leaving))
+            .unwrap_or_default();
+        Some(self.load(site, cursor, leaving))
     }
 
-    pub fn select_category(
-        &mut self,
-        applied: &mut Advanced,
-        draft: &mut Advanced,
-        bit: Option<u16>,
-    ) -> bool {
-        let before = applied.excluded;
-        match bit {
-            Some(bit) => applied.toggle_category(bit),
-            None => applied.excluded = 0,
-        }
-        draft.excluded = applied.excluded;
-        if before == applied.excluded {
-            return false;
-        }
-        self.reset();
-        true
-    }
-
-    pub fn edit(&mut self, query: &Query) {
-        if *query != self.query {
-            self.reset();
-            self.query = query.clone();
+    pub fn cancel(&mut self, site: Site) {
+        let list = self.list_mut(site);
+        if list.loading() {
+            list.state = SourceState::Idle;
         }
     }
 
-    pub fn begin(&mut self, query: &Query) -> Vec<Request> {
-        self.reset();
-        self.query = query.clone();
-        let mut jobs = Vec::new();
-        for site in Site::ALL
-            .into_iter()
-            .filter(|s| query.source.is_none_or(|only| only == *s))
-        {
-            self.serial += 1;
-            let pending = Request {
-                site,
-                cursor: None,
-                serial: self.serial,
-                page: None,
-            };
-            jobs.push(pending.clone());
-            self.sources.push(Source::new(pending));
+    pub fn wake(&mut self, site: Site) -> Option<Request> {
+        let list = self.list(site);
+        if list.state != SourceState::Idle {
+            return None;
         }
-        jobs
-    }
-
-    fn source(&self, site: Site) -> Option<&Source> {
-        self.sources.iter().find(|s| s.pending.site == site)
-    }
-    pub fn page(&self, site: Site) -> Option<&PageInfo> {
-        self.source(site)?.info.last()
-    }
-    pub fn page_for(&self, g: &Gallery) -> Option<&PageInfo> {
-        let s = self.source(g.site)?;
-        s.info.get(*s.by_url.get(&g.url)?)
-    }
-    pub fn jump(&mut self, site: Site, input: &str) -> Result<Request, String> {
-        let p = self.page(site).ok_or("Refresh before jumping.")?;
-        let input = input.trim();
-        let cursor = if p.by_date {
-            if input.len() != 10
-                || !input.bytes().enumerate().all(|(n, b)| {
-                    if matches!(n, 4 | 7) {
-                        b == b'-'
-                    } else {
-                        b.is_ascii_digit()
-                    }
-                })
-            {
-                return Err("Enter a date as YYYY-MM-DD.".into());
-            }
-            format!("seek:{input}")
-        } else {
-            let number = input.parse::<u32>().map_err(|_| "Enter a page number.")?;
-            if let Some((_, pages)) = p.numbered {
-                if !(1..=pages).contains(&number) {
-                    return Err(format!("Enter a page from 1 to {pages}."));
-                }
-                number.to_string()
-            } else if number > 0 && p.ranks.contains(&number) {
-                (number - 1).to_string()
-            } else {
-                return Err("Choose a linked page on this board.".into());
-            }
-        };
-        let source = self
-            .sources
-            .iter_mut()
-            .find(|s| s.pending.site == site)
-            .ok_or("No matching source.")?;
-        if !matches!(source.state, SourceState::Ready(_)) {
-            return Err("Wait for the source or finish recovery first.".into());
-        }
-        self.serial += 1;
-        source.jumping = true;
-        source.pending = Request {
-            site,
-            cursor: Some(cursor),
-            serial: self.serial,
-            page: None,
-        };
-        source.state = SourceState::Loading;
-        Ok(source.pending.clone())
-    }
-    pub fn jumping(&self, site: Site) -> bool {
-        self.source(site).is_some_and(|s| s.jumping)
-    }
-    pub fn cancel_jump(&mut self, site: Site) -> bool {
-        let Some(s) = self
-            .sources
-            .iter_mut()
-            .find(|s| s.pending.site == site && s.jumping)
-        else {
-            return false;
-        };
-        s.jumping = false;
-        s.state = SourceState::Ready(s.pages.len());
-        true
-    }
-    pub fn take_arrival(&mut self) -> Option<u64> {
-        self.arrival.take()
-    }
-    pub fn return_key(&self, site: Site) -> Option<u64> {
-        Some(self.source(site)?.back.as_ref()?.0)
-    }
-    pub fn back(&mut self, site: Site) -> Option<u64> {
-        let s = self.sources.iter_mut().find(|s| s.pending.site == site)?;
-        let (key, old) = s.back.take()?;
-        *s = *old;
-        self.arrival = None;
-        self.rebuild();
-        Some(key)
-    }
-    pub fn state(&self, site: Site) -> Option<&SourceState> {
-        self.sources
-            .iter()
-            .find(|s| s.pending.site == site)
-            .map(|s| &s.state)
-    }
-
-    pub fn items(&self) -> &[Gallery] {
-        &self.items
-    }
-
-    pub fn no_hits(&self) -> bool {
-        !self.sources.is_empty()
-            && self
-                .sources
-                .iter()
-                .all(|s| s.state == SourceState::Ready(0) && s.next.is_none())
-    }
-
-    pub fn has_more(&self, site: Site) -> bool {
-        self.sources.iter().any(|s| {
-            s.pending.site == site && s.next.is_some() && matches!(s.state, SourceState::Ready(_))
+        let left = list
+            .pending
+            .as_ref()
+            .map(|request| (request.cursor.clone(), list.leaving));
+        Some(match left {
+            Some((cursor, leaving)) => self.load(site, cursor, leaving),
+            None => self.begin(site),
         })
     }
 
-    pub fn more(&mut self, site: Site) -> Option<Request> {
-        self.issue(site, false)
-    }
-    pub fn retry(&mut self, site: Site) -> Option<Request> {
-        self.issue(site, true)
-    }
-
-    fn issue(&mut self, site: Site, retry: bool) -> Option<Request> {
-        let s = self.sources.iter_mut().find(|s| s.pending.site == site)?;
-        match (&s.state, retry) {
-            (SourceState::Ready(_), false) if s.next.is_some() => s.pending.cursor = s.next.take(),
-            (SourceState::Failed(_) | SourceState::SignIn, true) => {}
-            _ => return None,
+    pub fn dismiss(&mut self, site: Site) {
+        let list = self.list_mut(site);
+        if list.shown.is_some() && matches!(list.state, SourceState::Failed(_)) {
+            list.pending = None;
+            list.leaving = None;
+            list.state = SourceState::Ready;
         }
-        self.serial += 1;
-        s.pending.serial = self.serial;
-        s.state = SourceState::Loading;
-        Some(s.pending.clone())
     }
 
-    pub fn ranges(&self, site: Site) -> impl Iterator<Item = (std::ops::Range<usize>, &[Gallery])> {
-        self.sources
-            .iter()
-            .filter(move |s| s.pending.site == site)
-            .flat_map(|s| {
-                s.ranges
-                    .iter()
-                    .map(move |r| (r.clone(), &s.pages[r.clone()]))
-            })
-    }
-    pub fn count(&self, site: Site) -> Option<ResultCount> {
-        self.sources.iter().find(|s| s.pending.site == site)?.count
+    pub fn stop(&mut self, site: Site) {
+        let list = self.list_mut(site);
+        if list.loading() {
+            list.pending = None;
+            list.leaving = None;
+            list.state = if list.shown.is_some() {
+                SourceState::Ready
+            } else {
+                SourceState::Stopped
+            };
+        }
     }
 
-    pub fn finish(&mut self, job: Request, result: Results) -> bool {
-        self.finish_counted(job, result, None)
-    }
-    pub fn finish_counted(
-        &mut self,
-        mut job: Request,
-        result: Results,
-        count: Option<ResultCount>,
-    ) -> bool {
-        let info = job.page.take();
-        let Some(s) = self
-            .sources
-            .iter_mut()
-            .find(|s| s.pending == job && s.state == SourceState::Loading)
-        else {
-            return false;
+    pub fn suspend(&mut self, site: Site) -> SiteList {
+        self.cancel(site);
+        let fresh = SiteList {
+            search: self.list(site).search.clone(),
+            ..SiteList::new(site)
         };
+        std::mem::replace(self.list_mut(site), fresh)
+    }
+    pub fn resume(&mut self, site: Site, list: SiteList) {
+        *self.list_mut(site) = list;
+    }
+
+    pub fn forget(&mut self, site: Site) {
+        let search = self.list(site).search.clone();
+        *self.list_mut(site) = SiteList {
+            search,
+            ..SiteList::new(site)
+        };
+    }
+
+    pub fn finish(&mut self, request: Request, result: Result<Page, String>) -> bool {
+        let list = self.list_mut(request.site);
+        if !list.loading() || list.pending.as_ref() != Some(&request) {
+            return false;
+        }
         match result {
-            Ok((rows, next)) => {
-                if s.jumping {
-                    let continuation = rows.is_empty()
-                        && next
-                            .as_ref()
-                            .is_some_and(|n| !n.is_empty() && Some(n) != job.cursor.as_ref());
-                    if info.is_none() || (!continuation && !rows.iter().any(|g| g.site == job.site))
-                    {
-                        s.state = SourceState::Failed(
-                            "No usable galleries at that position. Try another destination.".into(),
-                        );
-                        return true;
+            Ok(mut page) => {
+                let mut seen = HashSet::new();
+                page.rows
+                    .retain(|g| g.site == request.site && seen.insert(identity(g)));
+                page.paging.next = page
+                    .paging
+                    .next
+                    .filter(|next| Some(next) != request.cursor.as_ref());
+                list.newest = list.newest.max(newest_id(&page.rows));
+                let left = list.shown.replace(page);
+                let cursor = std::mem::replace(&mut list.cursor, request.cursor);
+                if let (Some(scroll), Some(page)) = (list.leaving.take(), left) {
+                    list.trail.push(Left {
+                        page,
+                        cursor,
+                        scroll,
+                    });
+                    if list.trail.len() > KEPT_PAGES {
+                        list.trail.remove(0);
                     }
-                    s.jumping = false;
-                    s.state = SourceState::Ready(s.pages.len());
-                    s.back = None;
-                    let old = std::mem::replace(s, Source::new(job.clone()));
-                    s.back = Some((job.serial, Box::new(old)));
-                    self.arrival = Some(job.serial);
                 }
-                if let Some(cursor) = job.cursor {
-                    s.used.insert(cursor);
-                }
-                s.count = count.or(s.count);
-                let mut seen: std::collections::HashSet<String> =
-                    s.pages.iter().map(identity).collect();
-                let start = s.pages.len();
-                s.pages.extend(
-                    rows.into_iter()
-                        .filter(|g| g.site == job.site && seen.insert(identity(g))),
-                );
-                if let Some(page) = info {
-                    for g in &s.pages[start..] {
-                        s.by_url.insert(g.url.clone(), s.info.len());
-                    }
-                    s.info.push(*page);
-                }
-                if start < s.pages.len() {
-                    s.ranges.push(start..s.pages.len());
-                }
-                s.next = next.filter(|c| !c.is_empty() && !s.used.contains(c));
-                s.state = SourceState::Ready(s.pages.len());
-                self.rebuild();
+                list.pending = None;
+                list.state = SourceState::Ready;
             }
-            Err(error) => {
-                let lower = error.to_lowercase();
-                s.state = if lower
-                    .starts_with(&format!("sign in to {}", job.site.name().to_lowercase()))
-                    || [
-                        "sign-in required",
-                        "sign in required",
-                        "session expired",
-                        "signed out",
-                        "http 401",
-                    ]
-                    .iter()
-                    .any(|m| lower.contains(m))
-                {
-                    SourceState::SignIn
-                } else {
-                    SourceState::Failed(error)
-                };
-            }
+            Err(error) => list.state = failure(request.site, error),
         }
         true
     }
-    fn rebuild(&mut self) {
-        let mut pages: Vec<_> = self
-            .sources
-            .iter_mut()
-            .map(|s| (s.pending.site, std::mem::take(&mut s.pages)))
-            .collect();
-        self.items = interleave_results(&pages);
-        for (s, (_, rows)) in self.sources.iter_mut().zip(pages.drain(..)) {
-            s.pages = rows;
+}
+
+fn failure(site: Site, error: String) -> SourceState {
+    let lower = error.to_lowercase();
+    let says = |words: &[&str]| words.iter().any(|word| lower.contains(word));
+    let sign_in = format!("sign in to {}", site.name().to_lowercase());
+    if site == Site::Ex && says(&["doesn't open for this account"]) {
+        SourceState::NoAccess
+    } else if says(&[
+        sign_in.as_str(),
+        "sign-in required",
+        "sign in required",
+        "session expired",
+        "invalid session",
+        "signed out",
+        "http 401",
+    ]) {
+        SourceState::SignIn
+    } else {
+        SourceState::Failed(error)
+    }
+}
+
+const FAULTY: [&str; 15] = [
+    "ambiguous ",
+    "cannot read provider",
+    "conflicting ",
+    "different gallery",
+    "duplicate ",
+    "incomplete ",
+    "incorrect ",
+    "invalid ",
+    "mismatched ",
+    "missing ",
+    "multiple gallery tokens",
+    "provider rejected the request",
+    "provider response",
+    "returned ",
+    "unexpected ",
+];
+
+/// Says why a site failed in words for the reader, as whole sentences.
+pub fn explain(error: &str, locale: Locale) -> String {
+    let lower = error.to_lowercase();
+    let status = lower
+        .strip_prefix("http ")
+        .and_then(|rest| rest.split('.').next())
+        .filter(|code| code.len() == 3 && code.bytes().all(|b| b.is_ascii_digit()));
+    let number = |text: &str| {
+        text.split(|c: char| !c.is_ascii_digit())
+            .find(|part| !part.is_empty())
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let text = |key: &'static str| locale.text(key).unwrap_or(key).to_owned();
+    let mut said = if let Some((_, wait)) = lower.split_once("retry in ") {
+        text("The site asks Koma to wait. Try again in {n} seconds.").replace("{n}", &number(wait))
+    } else if status == Some("429") {
+        text("Too many requests. Try again later.")
+    } else if status == Some("403") {
+        text("The site refused access. Check your sign-in, or open the site in a browser once.")
+    } else if let Some(code) = status {
+        text("The site answered with error {n}.").replace("{n}", code)
+    } else if lower.starts_with("tls ") {
+        text(
+            "Koma couldn't make a safe connection. Check your connection and the date and time of this computer.",
+        )
+    } else if lower.contains("redirect refused") {
+        text("The site sent Koma to another page. Check your sign-in.")
+    } else if lower.contains("metadata matched") || lower.contains("metadata did not match") {
+        text("The books the site sent don't fit your filters. Try again or change the filters.")
+    } else if lower.contains("rejected gallery metadata") {
+        text("The site didn't give the details of these books. Check your sign-in.")
+    } else if FAULTY.iter().any(|start| lower.starts_with(start)) || lower.contains(" at line ") {
+        text("The site sent an answer that Koma can't read. Try again later.")
+    } else {
+        locale.say(error).trim_end().to_owned()
+    };
+    if !said.ends_with(['.', '!', '?', '…', '。', '！', '？']) {
+        said.push(match locale.code() {
+            code if code.starts_with("zh") => '。',
+            _ => '.',
+        });
+    }
+    said
+}
+
+pub fn flip(query: &mut Query, tag: &Tag) {
+    for (chip, out) in &mut query.chips {
+        if chip == tag {
+            *out = !*out;
         }
     }
 }
 
-fn identity(g: &Gallery) -> String {
+pub fn gallery_id(g: &Gallery) -> Option<u64> {
     g.url
-        .strip_prefix(&format!("https://{}/g/", g.site.host()))
-        .and_then(|p| p.split('/').next()?.parse::<u64>().ok())
-        .map_or_else(|| g.url.clone(), |n| n.to_string())
+        .strip_prefix(&format!("https://{}/g/", g.site.host()))?
+        .split('/')
+        .next()?
+        .parse()
+        .ok()
 }
 
-pub fn jump_index(input: &str, len: usize) -> Result<usize, String> {
-    input
-        .trim()
-        .parse::<usize>()
-        .ok()
-        .filter(|n| (1..=len).contains(n))
-        .map(|n| n - 1)
-        .ok_or_else(|| format!("Enter an index from 1 to {len}."))
+fn identity(g: &Gallery) -> String {
+    gallery_id(g).map_or_else(|| g.url.clone(), |id| id.to_string())
+}
+
+pub fn unseen(rows: &[Gallery], seen: Option<u64>) -> usize {
+    seen.map_or(0, |seen| {
+        rows.iter()
+            .filter(|g| gallery_id(g).is_some_and(|id| id > seen))
+            .count()
+    })
+}
+
+pub fn newest_id(rows: &[Gallery]) -> Option<u64> {
+    rows.iter().filter_map(gallery_id).max()
 }
 
 fn common_tag(tag: &Tag) -> bool {
@@ -532,7 +905,7 @@ fn ranked_hints_inner(
         add(None, tag, None);
     }
     for (tag, score) in translated {
-        add(Some(query.source.unwrap_or(Site::Eh)), tag, Some(*score));
+        add(Some(query.source.unwrap_or(Site::Ex)), tag, Some(*score));
     }
     ranked.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     let mut seen = std::collections::HashSet::new();
@@ -542,4 +915,85 @@ fn ranked_hints_inner(
         .filter(|hint| seen.insert(hint.clone()))
         .take(limit)
         .collect()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Day {
+    pub year: i32,
+    pub month: u32,
+    pub day: u32,
+}
+
+impl Day {
+    pub fn from_number(number: i64) -> Self {
+        let shifted = number + 719_468;
+        let era = shifted.div_euclid(146_097);
+        let of_era = shifted.rem_euclid(146_097);
+        let year_of_era = (of_era - of_era / 1460 + of_era / 36_524 - of_era / 146_096) / 365;
+        let of_year = of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+        let part = (5 * of_year + 2) / 153;
+        let month = if part < 10 { part + 3 } else { part - 9 };
+        Self {
+            year: (year_of_era + era * 400 + i64::from(month <= 2)) as i32,
+            month: month as u32,
+            day: (of_year - (153 * part + 2) / 5 + 1) as u32,
+        }
+    }
+    pub fn at(seconds: u64) -> Self {
+        Self::from_number((seconds / 86_400) as i64)
+    }
+    pub fn number(self) -> i64 {
+        let year = i64::from(self.year) - i64::from(self.month <= 2);
+        let era = year.div_euclid(400);
+        let year_of_era = year.rem_euclid(400);
+        let month = i64::from(self.month);
+        let part = if month > 2 { month - 3 } else { month + 9 };
+        let of_year = (153 * part + 2) / 5 + i64::from(self.day) - 1;
+        era * 146_097 + year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + of_year - 719_468
+    }
+    pub fn month_name(self) -> &'static str {
+        [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December",
+        ][self.month as usize - 1]
+    }
+    pub fn step_month(self, delta: i32) -> Self {
+        let months = self.year * 12 + self.month as i32 - 1 + delta;
+        Self {
+            year: months.div_euclid(12),
+            month: months.rem_euclid(12) as u32 + 1,
+            day: 1,
+        }
+    }
+    pub fn month_days(self) -> u32 {
+        (self.step_month(1).number() - Self { day: 1, ..self }.number()) as u32
+    }
+    pub fn weekday(self) -> u32 {
+        (self.number() + 3).rem_euclid(7) as u32
+    }
+    pub fn iso(self) -> String {
+        format!("{:04}-{:02}-{:02}", self.year, self.month, self.day)
+    }
+}
+
+pub fn age_days(age: &str) -> Option<i64> {
+    let (count, unit) = age
+        .trim()
+        .split_at_checked(age.trim().len().checked_sub(1)?)?;
+    let count = count.parse::<i64>().ok().filter(|count| *count > 0)?;
+    match unit {
+        "d" => Some(count),
+        "m" => Some(count * 30),
+        _ => None,
+    }
 }

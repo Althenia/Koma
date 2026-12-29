@@ -77,6 +77,9 @@ pub struct TransferOptions {
     pub collapsed_groups: HashSet<String>,
     pub local_order: Vec<String>,
     pub hidden_local: HashSet<String>,
+    pub archive_original: bool,
+    pub newest_group_first: bool,
+    pub tags_in_zip: bool,
 }
 
 impl Default for TransferOptions {
@@ -110,6 +113,9 @@ impl Default for TransferOptions {
             collapsed_groups: HashSet::new(),
             local_order: vec![],
             hidden_local: HashSet::new(),
+            archive_original: true,
+            newest_group_first: true,
+            tags_in_zip: true,
         }
     }
 }

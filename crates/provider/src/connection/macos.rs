@@ -1,4 +1,5 @@
 use super::*;
+use crate::vault::SignIns;
 use std::process::{Command, Stdio};
 use zeroize::Zeroizing;
 
@@ -75,17 +76,16 @@ pub(super) fn system() -> Result<Option<Proxy>> {
     parse_scutil(text)
 }
 
-fn store(endpoint: &str) -> Result<keyring::Entry> {
-    keyring::Entry::new("Koma.Proxy", &endpoint.to_ascii_lowercase())
-        .map_err(|_| anyhow!("macOS Keychain unavailable."))
+fn name(endpoint: &str) -> String {
+    format!("proxy {}", endpoint.to_ascii_lowercase())
 }
 
 pub(super) fn authenticated(endpoint: &str, host: &str, port: u16) -> Result<Proxy> {
-    let secret = Zeroizing::new(
-        store(endpoint)?
-            .get_password()
-            .map_err(|_| anyhow!("Sign in to the proxy in Settings."))?,
-    );
+    let secret = SignIns::default()
+        .get(&name(endpoint))
+        .ok()
+        .flatten()
+        .context("Sign in to the proxy in Settings.")?;
     let (name, pass) = secret
         .split_once(':')
         .context("Invalid proxy sign-in. Sign in again.")?;
@@ -99,10 +99,9 @@ pub(super) fn authenticated(endpoint: &str, host: &str, port: u16) -> Result<Pro
 }
 
 pub(super) fn forget(endpoint: &str) -> Result<()> {
-    match store(endpoint)?.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(_) => bail!("Cannot remove this proxy sign-in from macOS Keychain."),
-    }
+    SignIns::default()
+        .set(&name(endpoint), None)
+        .map_err(|_| anyhow!("Cannot remove this proxy sign-in from this Mac."))
 }
 
 fn dialog(message: &str, hidden: bool) -> Result<Zeroizing<String>> {
@@ -131,25 +130,25 @@ fn dialog(message: &str, hidden: bool) -> Result<Zeroizing<String>> {
 }
 
 pub(super) fn prompt(endpoint: &str) -> Result<()> {
-    let name = dialog(
-        &format!("Username for HTTPS proxy {endpoint}. Koma saves this sign-in in macOS Keychain."),
+    let user = dialog(
+        &format!("Username for HTTPS proxy {endpoint}. Koma saves this sign-in on this Mac."),
         false,
     )?;
     ensure!(
-        !name.contains(':'),
+        !user.contains(':'),
         "A proxy username cannot contain a colon."
     );
     let password = dialog(
-        &format!("Password for HTTPS proxy {endpoint}. Koma saves this sign-in in macOS Keychain."),
+        &format!("Password for HTTPS proxy {endpoint}. Koma saves this sign-in on this Mac."),
         true,
     )?;
-    let mut combined = Zeroizing::new(String::with_capacity(name.len() + password.len() + 1));
-    combined.push_str(&name);
+    let mut combined = Zeroizing::new(String::with_capacity(user.len() + password.len() + 1));
+    combined.push_str(&user);
     combined.push(':');
     combined.push_str(&password);
-    store(endpoint)?
-        .set_password(&combined)
-        .map_err(|_| anyhow!("Cannot save proxy sign-in in macOS Keychain."))
+    SignIns::default()
+        .set(&name(endpoint), Some(&combined))
+        .map_err(|_| anyhow!("Cannot save proxy sign-in on this Mac."))
 }
 
 #[cfg(test)]

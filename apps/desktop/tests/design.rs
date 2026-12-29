@@ -1,4 +1,4 @@
-use koma_desktop::theme::{Theme, columns};
+use koma_desktop::theme::{Theme, accents, columns, mix, screentone, tag_color};
 
 fn luminance(v: u32) -> f64 {
     let c = |shift: u32| {
@@ -12,36 +12,47 @@ fn luminance(v: u32) -> f64 {
     0.2126 * c(16) + 0.7152 * c(8) + 0.0722 * c(0)
 }
 
+fn contrast(a: u32, b: u32) -> f64 {
+    let (x, y) = (luminance(a), luminance(b));
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}
+
 #[test]
-fn input_selection_caret_primary_hover_status_and_focus_are_legible() {
+fn both_themes_carry_the_approved_colors() {
+    let dark = [
+        0x0d0e13, 0x181922, 0x22232e, 0x2d2e3b, 0x0a0b0f, 0x34364a, 0x8e91a6, 0xf2f2fa, 0xb4b6c7,
+        0x9a9db2, 0x73e3bd, 0x0d0e13, 0xcdb5f4, 0x8adad0, 0x9cc5e8, 0xf6c36b, 0xffb4a1, 0x0a0b0f,
+    ];
+    let light = [
+        0xf3f3f9, 0xffffff, 0xededf8, 0xe1e1f0, 0xebebf5, 0xc9c9dc, 0x5f6177, 0x191927, 0x4d5065,
+        0x5a5d72, 0x06614a, 0xffffff, 0x5d4384, 0x1f6059, 0x2b5a84, 0x92400e, 0x943700, 0x0a0b0f,
+    ];
+    for (mode, expected) in [(true, dark), (false, light)] {
+        let shown: Vec<_> = Theme::for_mode(mode)
+            .colors()
+            .into_iter()
+            .map(|(_, color)| color)
+            .collect();
+        assert_eq!(shown, expected);
+        assert_eq!(Theme::for_mode(mode).is_dark(), mode);
+    }
+}
+
+#[test]
+fn text_tags_and_focus_are_legible_on_every_surface() {
     for dark in [false, true] {
         let t = Theme::for_mode(dark);
-        let check = |a: u32, b: u32, min: f64| {
-            let (x, y) = (luminance(a), luminance(b));
-            let contrast = (x.max(y) + 0.05) / (x.min(y) + 0.05);
-            assert!(
-                contrast >= min,
-                "{a:06x} over {b:06x}: {contrast:.2}, need {min}"
-            );
-        };
-        for surface in [
-            t.stage,
-            t.surface,
-            t.surface_1,
-            t.surface_2,
-            t.field,
-            t.selection,
-        ] {
-            for text in [t.ink, t.muted, t.info] {
-                check(text, surface, 4.5);
+        for surface in [t.ground, t.raised, t.hover, t.selected, t.recess] {
+            for text in [
+                t.ink, t.second, t.third, t.accent, t.violet, t.teal, t.blue, t.amber, t.coral,
+            ] {
+                assert!(contrast(text, surface) >= 4.5, "{text:06x} {surface:06x}");
             }
-            check(t.focus, surface, 3.0);
+            assert!(contrast(t.edge, surface) >= 3.);
         }
-        check(t.rule, t.field, 3.0);
-        check(t.danger, t.danger_subtle, 4.5);
-        check(t.attention, t.attention_subtle, 4.5);
-        check(t.on_primary, t.primary, 4.5);
-        check(t.on_primary, t.primary_hover, 4.5);
+        assert!(contrast(t.on_accent, t.accent) >= 4.5);
+        assert!(contrast(t.ink, t.control()) >= 4.5);
+        assert!(contrast(t.second, t.control()) >= 4.5);
     }
 }
 
@@ -49,7 +60,7 @@ fn input_selection_caret_primary_hover_status_and_focus_are_legible() {
 fn only_add_a_column_when_its_cover_and_gutter_fit() {
     assert_eq!(columns(0., 152.), 1);
     for n in 2..=10 {
-        let boundary = n as f32 * 172. - 20.;
+        let boundary = n as f32 * 160. - 8.;
         assert_eq!(columns(boundary - 1., 152.), n - 1);
         assert_eq!(columns(boundary, 152.), n);
         assert_eq!(columns(boundary + 1., 152.), n);
@@ -57,87 +68,122 @@ fn only_add_a_column_when_its_cover_and_gutter_fit() {
 }
 
 #[test]
-fn accent_choice_keeps_controls_and_status_readable_in_each_theme() {
+fn five_accents_stay_as_chosen_and_any_saved_color_stays_readable() {
     for dark in [false, true] {
         let base = Theme::for_mode(dark);
-        assert_eq!(Theme::accent(dark, None), base);
+        assert_eq!(
+            accents(dark).map(|(name, _)| name),
+            ["Mint", "Sky", "Iris", "Rose", "Amber"]
+        );
+        for (_, choice) in accents(dark) {
+            let shown = Theme::accent(dark, choice);
+            assert_eq!(shown.accent, choice.unwrap_or(base.accent));
+        }
+        assert_eq!(Theme::accent(dark, Some(u32::MAX)), base);
         for color in [
-            0x000000,
-            0x23455a,
-            0x006948,
-            0x6bdba8,
-            0xff15cc,
-            0x2288ff,
-            0x333333,
-            0xffffff,
-            u32::MAX,
+            0x000000, 0x23455a, 0x006948, 0x6bdba8, 0xff15cc, 0x2288ff, 0xffffff,
         ] {
             let t = Theme::accent(dark, Some(color));
-            for bg in [t.on_primary, t.stage, t.surface, t.surface_2, t.selection] {
-                for ink in [t.primary, t.primary_hover] {
-                    let (x, y) = (luminance(ink), luminance(bg));
-                    assert!(
-                        (x.max(y) + 0.05) / (x.min(y) + 0.05) >= 4.5,
-                        "{color:x} {ink:x} {bg:x}"
-                    );
-                }
+            for surface in [t.on_accent, t.ground, t.raised, t.selected] {
+                assert!(contrast(t.accent, surface) >= 4.5, "{color:06x}");
             }
-            assert_ne!(t.primary, t.primary_hover);
-            assert_eq!(t.focus, base.focus);
-        }
-    }
-}
-
-#[test]
-fn tag_namespace_colors_are_legible_in_each_theme() {
-    let namespaces = [
-        "artist",
-        "group",
-        "parody",
-        "character",
-        "female",
-        "male",
-        "mixed",
-        "language",
-        "category",
-        "cosplayer",
-        "location",
-        "reclass",
-        "uploader",
-        "tag",
-        "other",
-        "temp",
-    ];
-    for dark in [false, true] {
-        let t = Theme::for_mode(dark);
-        assert_eq!(t.is_dark(), dark);
-        for kind in namespaces {
-            let (fg, bg, _) = t.tag_colors(kind);
-            let (x, y) = (luminance(fg), luminance(bg));
-            let contrast = (x.max(y) + 0.05) / (x.min(y) + 0.05);
-            assert!(
-                contrast >= 4.5,
-                "dark={dark} {kind}: {fg:06x} over {bg:06x} = {contrast:.2}, need 4.5"
+            assert_eq!(
+                Theme {
+                    accent: base.accent,
+                    ..t
+                },
+                base
             );
         }
     }
 }
 
-#[cfg(any(windows, target_os = "macos"))]
 #[test]
-fn embedded_reading_faces_shape_headings_digits_and_body_without_system_installs()
--> anyhow::Result<()> {
-    use gpui::{FontRun, FontWeight, PlatformTextSystem, font, px};
-    use koma_desktop::theme::{BODY, PIXEL, bundled_fonts, reading_font};
+fn tags_are_colored_by_what_they_name() {
+    let t = Theme::for_mode(true);
+    for (kind, color) in [
+        ("artist", t.teal),
+        ("group", t.teal),
+        ("parody", t.violet),
+        ("character", t.violet),
+        ("female", t.coral),
+        ("male", t.blue),
+        ("other", t.blue),
+        ("language", t.blue),
+        ("anything else", t.blue),
+    ] {
+        assert_eq!(tag_color(kind, t), color, "{kind}");
+    }
+}
+
+#[test]
+fn the_screentone_fades_out_along_its_angle() {
+    let down = screentone(160., 100., (180., 0.5));
+    assert!(
+        down.iter()
+            .any(|(x, y, faded)| (*x, *y) == (0., 0.) && *faded < 0.001)
+    );
+    assert!(down.iter().all(|(_, y, _)| *y < 50.));
+    let right = screentone(160., 100., (90., 0.5));
+    assert!(right.iter().all(|(x, ..)| *x < 80.));
+    assert!(right.iter().any(|(_, y, _)| *y > 90.));
+    assert!(screentone(0., 0., (180., 0.64)).len() <= 1);
+    assert_eq!(mix(0x2d2e3b, 0x181922, 0.), 0x2d2e3b);
+    assert_eq!(mix(0x2d2e3b, 0x181922, 1.), 0x181922);
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+fn text_system() -> anyhow::Result<std::sync::Arc<dyn gpui::PlatformTextSystem>> {
     #[cfg(windows)]
     let text = {
         use gpui::Platform;
         gpui_platform_windows::WindowsPlatform::new(false)?.text_system()
     };
     #[cfg(target_os = "macos")]
-    let text: std::sync::Arc<dyn PlatformTextSystem> =
+    let text: std::sync::Arc<dyn gpui::PlatformTextSystem> =
         std::sync::Arc::new(gpui_platform_apple::AppleTextSystem::new());
-    text.add_fonts(bundled_fonts())?;
+    text.add_fonts(koma_desktop::theme::bundled_fonts())?;
+    Ok(text)
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn the_russian_menu_is_as_wide_as_its_letters_in_geist() -> anyhow::Result<()> {
+    use gpui::{Font, FontRun, font, px};
+    use koma_desktop::{
+        locale::Locale,
+        theme::{BODY, PIXEL, heading_font},
+    };
+    let text = text_system()?;
+    let width = |word: &str, face: &Font| -> anyhow::Result<f32> {
+        let run = FontRun {
+            len: word.len(),
+            font_id: text.font_id(face)?,
+        };
+        Ok(f32::from(text.layout_line(word, px(18.), &[run]).width))
+    };
+    for name in ["Home", "Library", "Downloads", "Settings"] {
+        let word = Locale::from_code("ru").text(name).unwrap();
+        let (menu, letters) = (width(word, &heading_font(word))?, width(word, &font(BODY))?);
+        assert!(
+            menu <= letters + 0.5,
+            "{word} takes {menu} px, its letters {letters} px"
+        );
+        for code in ["en", "zh-CN", "zh-TW", "ko", "pt-BR"] {
+            let word = Locale::from_code(code).text(name).unwrap();
+            assert_eq!(heading_font(word).family, PIXEL, "{word}");
+        }
+    }
+    Ok(())
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn embedded_reading_faces_shape_headings_digits_and_body_without_system_installs()
+-> anyhow::Result<()> {
+    use gpui::{FontRun, FontWeight, font, px};
+    use koma_desktop::theme::{BODY, PIXEL, reading_font};
+    let text = text_system()?;
     let names = text.all_font_names();
     for family in [BODY, PIXEL] {
         assert!(

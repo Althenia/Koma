@@ -13,6 +13,15 @@ pub trait Caption {
         }
     }
 }
+pub struct Message(pub String);
+impl Caption for Message {
+    fn caption(self) -> Cow<'static, str> {
+        Cow::Owned(self.0)
+    }
+    fn in_language(self, locale: Locale) -> Cow<'static, str> {
+        locale.say(&self.0)
+    }
+}
 impl Caption for &'static str {
     fn caption(self) -> Cow<'static, str> {
         Cow::Borrowed(self)

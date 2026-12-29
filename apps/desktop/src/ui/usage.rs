@@ -1,4 +1,6 @@
 use super::*;
+use crate::ui::settings::actions;
+use koma_desktop::{frame, options::neighbor};
 use net::usage::{INTERVALS, Report, Review, Section, next_notice};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -12,6 +14,7 @@ pub(super) struct Usage {
     review: Option<(Section, Review)>,
     sending: Option<Section>,
     avatars: HashMap<Section, Arc<Image>>,
+    collected: Option<u64>,
 }
 
 impl Usage {
@@ -22,6 +25,7 @@ impl Usage {
         self.review = None;
     }
 }
+
 fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -29,7 +33,15 @@ fn now() -> u64 {
         .as_secs()
 }
 
-const EVENT_NOTICE: &str = "Look in Settings → Sources for details.";
+fn identity(site: Site) -> Section {
+    if site == Site::Nh {
+        Section::Profile(Site::Nh)
+    } else {
+        Section::Identity
+    }
+}
+
+const EVENT_NOTICE: &str = "Look in Settings → Sites and accounts for details.";
 
 enum Operation {
     Read,
@@ -44,11 +56,13 @@ impl Desk {
         if !self.lib.show_dawn && !self.lib.show_encounters {
             return;
         }
-        let Some(first) = next_notice(now(), self.lib.last_notice_check, self.lib.reminder_minutes)
-        else {
+        let looking = next_notice(now(), self.lib.last_notice_check, self.lib.reminder_minutes);
+        let Some(first) = looking.or(self.lib.show_dawn.then_some(0)) else {
             return;
         };
-        let interval = u64::from(self.lib.reminder_minutes.unwrap_or_default()) * 60;
+        let interval = looking.map_or(3600, |_| {
+            u64::from(self.lib.reminder_minutes.unwrap_or_default()) * 60
+        });
         let mut delay = Duration::from_secs(first);
         let executor = cx.background_executor().clone();
         self.usage.timer = Some(cx.spawn(async move |this, cx| {
@@ -57,7 +71,9 @@ impl Desk {
                 delay = Duration::from_secs(interval);
                 if this
                     .update(cx, |s, cx| {
-                        if !s.lock.locked() && !s.settings.changing_account() {
+                        let due = s.lib.reminder_minutes.is_some()
+                            || s.usage.collected != Some(now() / 86400);
+                        if due && !s.lock.locked() && !s.settings.changing_account() {
                             s.request_usage(Section::Events, Operation::Scheduled, cx);
                         }
                     })
@@ -69,6 +85,37 @@ impl Desk {
         }));
     }
 
+    pub(super) fn load_account(&mut self, cx: &mut Context<Self>) {
+        if self.settings.changing_account() {
+            return;
+        }
+        for (site, section) in [
+            (Site::Ex, Section::Identity),
+            (Site::Ex, Section::Quota),
+            (Site::Nh, Section::Profile(Site::Nh)),
+        ] {
+            if self.settings.signed_in(site)
+                && !self.usage.reports.contains_key(&section)
+                && !self.usage.errors.contains_key(&section)
+            {
+                self.request_usage(section, Operation::Read, cx);
+            }
+        }
+    }
+
+    pub(super) fn load_exhentai(&mut self, cx: &mut Context<Self>) {
+        if self.settings.changing_account() || !self.settings.signed_in(Site::Ex) {
+            return;
+        }
+        for section in [Section::Exchange, Section::Hath, Section::Profile(Site::Ex)] {
+            if !self.usage.reports.contains_key(&section)
+                && !self.usage.errors.contains_key(&section)
+            {
+                self.request_usage(section, Operation::Read, cx);
+            }
+        }
+    }
+
     fn request_usage(&mut self, section: Section, operation: Operation, cx: &mut Context<Self>) {
         let write = matches!(operation, Operation::Submit(_) | Operation::Select(_));
         let scheduled = matches!(operation, Operation::Scheduled);
@@ -78,7 +125,7 @@ impl Desk {
         {
             return;
         }
-        if !scheduled {
+        if !scheduled && write {
             self.usage.cancel_review();
         }
         if write {
@@ -143,9 +190,10 @@ impl Desk {
                         }
                         if let Report::Events(events) = &report
                             && !s.lock.locked()
-                            && (!scheduled || s.lib.reminder_minutes.is_some())
+                            && (!scheduled || s.lib.reminder_minutes.is_some() || s.lib.show_dawn)
                         {
                             let day = now() / 86400;
+                            s.usage.collected = Some(day);
                             let previous = (s.lib.last_dawn, s.lib.last_encounter);
                             let (message, next) = events.reminders(
                                 day,
@@ -168,14 +216,9 @@ impl Desk {
                             }
                             .into();
                         }
-                        if write && matches!(section, Section::Profile(_)) {
-                            s.catalog.reset();
-                            s.search_pool.clear();
-                            s.suggestion_tags.clear();
-                            s.shelves[1].reset();
-                            s.community = community::Community::new(cx);
+                        if write && let Section::Profile(site) = section {
                             s.clear_images(cx);
-                            s.invalidate();
+                            s.reload_site(site, cx);
                         }
                         s.usage.reports.insert(section, Arc::new(report));
                     }
@@ -190,174 +233,278 @@ impl Desk {
         .detach();
     }
 
-    fn usage_row(&self, section: Section, name: &str, cx: &Context<Self>) -> Div {
-        let t = self.theme();
-        let mut line = row().flex_wrap();
-        if self.usage.pending.contains_key(&section) {
-            return line.child(meta(format!("Loading {name}…"), t).text_color(rgb(t.attention)));
+    pub(super) fn usage_name(&self, site: Site) -> Option<String> {
+        match self.usage.reports.get(&identity(site)).map(Arc::as_ref) {
+            Some(Report::Identity { name, .. }) => Some(name.clone()),
+            _ => None,
         }
-        if self.usage.submitting() {
-            return line.child(meta(format!("{name} · Waiting for the provider"), t));
+    }
+
+    pub(super) fn usage_avatar(&self, site: Site) -> Option<AnyElement> {
+        let avatar = self.usage.avatars.get(&identity(site))?;
+        (!self.lib.no_images).then(|| {
+            img(avatar.clone())
+                .size(px(32.))
+                .object_fit(ObjectFit::Contain)
+                .into_any_element()
+        })
+    }
+
+    pub(super) fn usage_pictures(&self) -> Option<String> {
+        match self.usage.reports.get(&Section::Quota).map(Arc::as_ref) {
+            Some(Report::Quota(quota)) => Some(format!(
+                "{} / {} {}",
+                frame::grouped(quota.used as usize),
+                frame::grouped(quota.limit as usize),
+                self.tr("pictures used today")
+            )),
+            _ => None,
         }
-        let error = self.usage.errors.get(&section);
-        let report = self.usage.reports.get(&section).map(Arc::as_ref);
-        let label = if error.is_some() {
+    }
+
+    fn look(&self, section: Section, cx: &Context<Self>) -> AnyElement {
+        if self.usage.pending.contains_key(&section) || self.usage.submitting() {
+            return meta("Loading…", self.theme()).into_any_element();
+        }
+        let label = if self.usage.errors.contains_key(&section) {
             "Retry"
-        } else if report.is_some() {
+        } else if self.usage.reports.contains_key(&section) {
             "Refresh"
         } else {
             "Check"
         };
-        line = line.child(self.button(
+        self.button(
             cx,
             format!("usage-{section:?}"),
             ButtonKind::Secondary,
-            format!("{label} {name}"),
+            label,
             move |s, _, c| s.request_usage(section, Operation::Read, c),
-        ));
-        if let Some(error) = error {
-            return line.child(meta(error.clone(), t).text_color(rgb(t.danger)));
-        }
-        let Some(report) = report else { return line };
-        match report {
-            Report::Profiles(profiles) => {
-                let mut profile_row = row().flex_wrap();
-                for (id, name) in &profiles.names {
-                    let id = *id;
-                    let selected = id == profiles.active;
-                    if selected {
-                        profile_row = profile_row
-                            .child(meta(format!("Current: {name}"), t).text_color(rgb(t.info)));
-                    } else {
-                        profile_row = profile_row.child(self.button(
-                            cx,
-                            format!("usage-profile-{section:?}-{id}"),
-                            ButtonKind::Secondary,
-                            format!("Use {name}"),
-                            move |s, _, c| s.request_usage(section, Operation::Select(id), c),
-                        ));
-                    }
-                }
-                let mut details = vec![];
-                if let Some(layout) = &profiles.layout {
-                    details.push(format!("Display: {layout}"));
-                }
-                if let Some(prefer) = profiles.japanese {
-                    details.push(
-                        if prefer {
-                            "Japanese titles preferred"
-                        } else {
-                            "Default titles"
-                        }
-                        .to_string(),
-                    );
-                }
-                if let Some(size) = &profiles.thumbnail {
-                    details.push(format!("Thumbnails: {size}"));
-                }
-                if let Some(n) = profiles.rows {
-                    details.push(format!("Rows: {n}"));
-                }
-                let site = profiles.site;
-                profile_row = profile_row.child(self.button(
-                    cx,
-                    format!("profile-settings-{section:?}"),
-                    ButtonKind::Quiet,
-                    format!("Create or edit on {}", site.name()),
-                    move |s, _, c| {
-                        s.provider_page(&format!("https://{}/uconfig.php", site.host()), c)
-                    },
+        )
+    }
+
+    fn report(&self, section: Section) -> Option<&Report> {
+        self.usage.reports.get(&section).map(Arc::as_ref)
+    }
+
+    fn problem(&self, section: Section, otherwise: &'static str) -> String {
+        self.usage
+            .errors
+            .get(&section)
+            .cloned()
+            .unwrap_or_else(|| self.tr(otherwise).to_owned())
+    }
+
+    fn page_link(
+        &self,
+        cx: &Context<Self>,
+        id: &'static str,
+        label: &'static str,
+        address: String,
+    ) -> AnyElement {
+        self.button(cx, id, ButtonKind::Secondary, label, move |s, _, c| {
+            s.provider_page(&address, c)
+        })
+    }
+
+    fn quota_row(&self, cx: &Context<Self>) -> Div {
+        let t = self.theme();
+        let section = Section::Quota;
+        let mut control = actions();
+        let mut hint = self.problem(section, "");
+        if let Some(Report::Quota(quota)) = self.report(section) {
+            if let Some(price) = quota.reset_gp {
+                hint = format!(
+                    "{} {} GP",
+                    self.tr("Going back to zero costs"),
+                    frame::grouped(price as usize)
+                );
+            }
+            control = control
+                .child(
+                    div()
+                        .w(px(220.))
+                        .child(meter(quota.used as usize, quota.limit as usize, t)),
+                )
+                .child(meta(
+                    format!(
+                        "{} / {}",
+                        frame::grouped(quota.used as usize),
+                        frame::grouped(quota.limit as usize)
+                    ),
+                    t,
                 ));
-                let mut group = column()
-                    .gap(px(8.))
-                    .child(line)
-                    .child(profile_row)
-                    .children(self.review_control(section, report, cx));
-                if !details.is_empty() {
-                    group = group.child(meta(details.join(" · "), t));
+        }
+        column()
+            .child(setting_row(
+                "Pictures loaded today",
+                hint,
+                control.child(self.look(section, cx)).into_any_element(),
+                t,
+            ))
+            .children(
+                self.report(section)
+                    .and_then(|report| self.review_control(section, report, cx)),
+            )
+    }
+
+    fn balance_row(&self, cx: &Context<Self>) -> AnyElement {
+        let t = self.theme();
+        let mut control = actions();
+        if let Some(Report::Exchange(amounts)) = self.report(Section::Exchange) {
+            for (amount, unit) in [(&amounts.gp, "GP"), (&amounts.credits, "Credits")] {
+                if let Some(amount) = amount {
+                    control = control.child(meta(format!("{amount} {unit}"), t));
                 }
-                group
-            }
-            Report::Identity { name, .. } => {
-                if !self.lib.no_images
-                    && let Some(avatar) = self.usage.avatars.get(&section)
-                {
-                    line = line.child(
-                        img(avatar.clone())
-                            .size(px(32.))
-                            .object_fit(ObjectFit::Contain),
-                    );
-                }
-                line.child(name.clone())
-            }
-            Report::Quota(quota) => {
-                let left = quota.remaining();
-                line = line.child(format!("{} of {} used", quota.used, quota.limit));
-                if left == 0 {
-                    line = line.child(meta("Quota exhausted", t).text_color(rgb(t.attention)));
-                } else {
-                    line = line.child(meta(format!("{left} remaining"), t));
-                }
-                if let Some(price) = quota.reset_gp {
-                    column()
-                        .gap(px(8.))
-                        .child(line)
-                        .child(
-                            row()
-                                .flex_wrap()
-                                .child(meta(format!("Reset quote: {price} GP"), t))
-                                .child(self.button(
-                                    cx,
-                                    "review-image-limit",
-                                    ButtonKind::Secondary,
-                                    "Review reset on E-Hentai",
-                                    |s, _, c| s.provider_page("https://e-hentai.org/home.php", c),
-                                )),
-                        )
-                        .children(self.review_control(section, report, cx))
-                } else {
-                    line.child(meta("No reset quote or permission available.", t))
-                }
-            }
-            Report::Exchange(amounts) => line.child(format!(
-                "GP: {} · Credits: {}",
-                amounts.gp.as_deref().unwrap_or("unavailable"),
-                amounts.credits.as_deref().unwrap_or("unavailable")
-            )),
-            Report::Hath(hath) => line.child(format!("{hath} Hath")),
-            Report::Events(news) => {
-                let mut summary = column().gap(px(8.)).child(line);
-                if self.lib.show_dawn {
-                    summary = summary.child(meta(
-                        news.dawn.as_ref().map_or_else(
-                            || "No Dawn announcement.".to_owned(),
-                            |notice| format!("Dawn: {notice}"),
-                        ),
-                        t,
-                    ));
-                }
-                if self.lib.show_encounters {
-                    if let Some(url) = &news.encounter {
-                        let url = url.clone();
-                        summary = summary.child(
-                            row()
-                                .flex_wrap()
-                                .child(meta("Encounter available", t))
-                                .child(self.button(
-                                    cx,
-                                    "open-encounter",
-                                    ButtonKind::Secondary,
-                                    "Open HentaiVerse",
-                                    move |s, _, c| s.provider_page(&url, c),
-                                )),
-                        );
-                    } else {
-                        summary = summary.child(meta("No HentaiVerse encounter.", t));
-                    }
-                }
-                summary
             }
         }
+        if let Some(Report::Hath(hath)) = self.report(Section::Hath) {
+            control = control.child(meta(format!("{hath} Hath"), t));
+        }
+        let hint = self
+            .usage
+            .errors
+            .get(&Section::Exchange)
+            .or_else(|| self.usage.errors.get(&Section::Hath))
+            .cloned()
+            .unwrap_or_default();
+        let both = self.button(
+            cx,
+            "usage-balance",
+            ButtonKind::Secondary,
+            "Check",
+            |s, _, c| {
+                s.request_usage(Section::Exchange, Operation::Read, c);
+                s.request_usage(Section::Hath, Operation::Read, c);
+            },
+        );
+        setting_row("Balance", hint, control.child(both).into_any_element(), t)
+    }
+
+    fn profile_row(&self, cx: &Context<Self>) -> Div {
+        let t = self.theme();
+        let section = Section::Profile(Site::Ex);
+        let mut control = actions();
+        if let Some(Report::Profiles(profiles)) = self.report(section) {
+            let ids: Vec<u32> = profiles.names.iter().map(|(id, _)| *id).collect();
+            let active = profiles.active;
+            control = control.child(
+                self.pick(
+                    cx,
+                    "usage-profile",
+                    "Profile on the site",
+                    profiles
+                        .names
+                        .iter()
+                        .map(|(id, name)| (format!("usage-profile-{id}"), name.clone()))
+                        .collect(),
+                    ids.iter().position(|id| *id == active).unwrap_or_default(),
+                    move |s, i, _, c| {
+                        if ids[i] != active {
+                            s.request_usage(section, Operation::Select(ids[i]), c);
+                        }
+                    },
+                ),
+            );
+        }
+        let hint = self.problem(
+            section,
+            "Koma has its own, so your website settings stay as they are",
+        );
+        column()
+            .child(setting_row(
+                "Profile on the site",
+                hint,
+                control.child(self.look(section, cx)).into_any_element(),
+                t,
+            ))
+            .children(
+                self.report(section)
+                    .and_then(|report| self.review_control(section, report, cx)),
+            )
+    }
+
+    fn reminders(&self, cx: &Context<Self>) -> Div {
+        let t = self.theme();
+        let dawn_on = self.lib.show_dawn;
+        let encounters_on = self.lib.show_encounters;
+        let mut dawn_hint = self.tr("Collected when Koma is open").to_owned();
+        let mut encounter = actions();
+        if let Some(Report::Events(news)) = self.report(Section::Events) {
+            if dawn_on && let Some(notice) = &news.dawn {
+                dawn_hint = notice.to_string();
+            }
+            if encounters_on && let Some(url) = &news.encounter {
+                encounter = encounter.child(self.page_link(
+                    cx,
+                    "open-encounter",
+                    "Open HentaiVerse",
+                    url.to_string(),
+                ));
+            }
+        }
+        let flip = |dawn: bool| {
+            move |s: &mut Desk, _: &mut Window, cx: &mut Context<Desk>| {
+                if dawn {
+                    s.lib.show_dawn = !s.lib.show_dawn;
+                } else {
+                    s.lib.show_encounters = !s.lib.show_encounters;
+                }
+                s.usage.pending.remove(&Section::Events);
+                s.usage.reports.remove(&Section::Events);
+                s.usage.errors.remove(&Section::Events);
+                if s.status.ends_with(EVENT_NOTICE) {
+                    s.status.clear();
+                }
+                s.schedule_usage(cx);
+                s.save();
+            }
+        };
+        let dawn = self.switch(cx, "notice-dawn", "Daily reward", dawn_on, flip(true));
+        let found = self.switch(
+            cx,
+            "notice-encounters",
+            "HentaiVerse encounters",
+            encounters_on,
+            flip(false),
+        );
+        let mut group = column()
+            .child(setting_row("Daily reward", dawn_hint, dawn, t))
+            .child(setting_row(
+                "HentaiVerse encounters",
+                self.problem(Section::Events, "Tell me when one is there"),
+                encounter.child(found).into_any_element(),
+                t,
+            ));
+        if dawn_on || encounters_on {
+            let current = self
+                .lib
+                .reminder_minutes
+                .filter(|n| INTERVALS.contains(n))
+                .unwrap_or_default();
+            let value = if current == 0 {
+                self.tr("Manually").to_owned()
+            } else {
+                format!("{current} min")
+            };
+            let every = self.stepper(cx, "usage-interval", value, move |s, delta, _, cx| {
+                let values: Vec<u16> = std::iter::once(0).chain(INTERVALS).collect();
+                let next = neighbor(&values, current, delta);
+                s.usage.pending.remove(&Section::Events);
+                s.lib.reminder_minutes = (next > 0).then_some(next);
+                s.schedule_usage(cx);
+                s.save();
+            });
+            group = group.child(setting_row(
+                "Look every",
+                "Missed checks run once when Koma starts or unlocks",
+                actions()
+                    .child(every)
+                    .child(self.look(Section::Events, cx))
+                    .into_any_element(),
+                t,
+            ));
+        }
+        group
     }
 
     fn review_control(
@@ -373,21 +520,14 @@ impl Desk {
         {
             return Some(
                 column()
-                    .gap_1()
+                    .gap(px(8.))
+                    .py(px(8.))
                     .child(
-                        meta(armed.description(), self.theme())
-                            .text_color(rgb(self.theme().attention)),
+                        meta(armed.description(), self.theme()).text_color(rgb(self.theme().amber)),
                     )
                     .child(
-                        row()
-                            .flex_wrap()
-                            .child(self.button(
-                                cx,
-                                format!("cancel-{section:?}"),
-                                ButtonKind::Quiet,
-                                "Cancel",
-                                |s, _, _| s.usage.cancel_review(),
-                            ))
+                        actions()
+                            .justify_start()
                             .child(self.button(
                                 cx,
                                 format!("confirm-{section:?}"),
@@ -408,115 +548,60 @@ impl Desk {
                                         s.request_usage(section, Operation::Submit(review), c);
                                     }
                                 },
+                            ))
+                            .child(self.button(
+                                cx,
+                                format!("cancel-{section:?}"),
+                                ButtonKind::Secondary,
+                                "Cancel",
+                                |s, _, _| s.usage.cancel_review(),
                             )),
                     )
                     .into_any_element(),
             );
         }
-        Some(self.button(
-            cx,
-            format!("review-{section:?}"),
-            ButtonKind::Secondary,
-            if reset {
-                "Review reset in Koma"
-            } else {
-                "Create Koma profile"
-            },
-            move |s, _, _| {
-                if !s.usage.submitting()
-                    && let Some(current) = s.usage.reports.get(&section).and_then(|r| r.review())
-                {
-                    s.usage.review = Some((section, current));
-                }
-            },
-        ))
-    }
-    pub(super) fn usage_settings(&self, cx: &Context<Self>) -> AnyElement {
-        let t = self.theme();
-        let mut panel=column().gap(px(12.)).w_full().flex_shrink_0()
-            .child(heading("Provider profiles",18.))
-            .child(meta("Profile choices apply to this session, separately for E-Hentai and ExHentai. Switching sites keeps each site's choice. Provider pages may require a separate sign-in.",t));
-        panel = panel
-            .children(self.close_provider_control(cx))
-            .child(self.usage_row(Section::Identity, "forum identity", cx));
-        for site in Site::ALL {
-            panel = panel.child(self.usage_row(
-                Section::Profile(site),
-                &format!("{} profile", site.name()),
-                cx,
-            ));
-        }
-        panel = panel
-            .child(heading("E-Hentai usage and balances", 18.))
-            .child(self.usage_row(Section::Quota, "image quota", cx))
-            .child(self.usage_row(Section::Exchange, "GP and credits", cx))
-            .child(self.usage_row(Section::Hath, "Hath balance", cx))
-            .child(heading("E-Hentai reminders", 18.));
-        let mut switches = row().flex_wrap();
-        for (dawn, on, label) in [
-            (true, self.lib.show_dawn, "Dawn"),
-            (false, self.lib.show_encounters, "HentaiVerse encounters"),
-        ] {
-            switches = switches.child(self.button(
-                cx,
-                format!("notice-type-{dawn}"),
-                if on {
-                    ButtonKind::Selected
-                } else {
-                    ButtonKind::Secondary
-                },
-                format!("{} {label}", if on { "Hide" } else { "Show" }),
-                move |s, _, cx| {
-                    if dawn {
-                        s.lib.show_dawn = !s.lib.show_dawn;
-                    } else {
-                        s.lib.show_encounters = !s.lib.show_encounters;
-                    }
-                    s.usage.pending.remove(&Section::Events);
-                    s.usage.reports.remove(&Section::Events);
-                    s.usage.errors.remove(&Section::Events);
-                    if s.status.ends_with(EVENT_NOTICE) {
-                        s.status.clear();
-                    }
-                    s.schedule_usage(cx);
-                    s.save();
-                },
-            ));
-        }
-        panel = panel.child(switches);
-        if self.lib.show_dawn || self.lib.show_encounters {
-            let current = self.lib.reminder_minutes.filter(|n| INTERVALS.contains(n));
-            let mut times = row().flex_wrap().child(meta(
-                "Check while open. Missed checks run once on launch or unlock.",
-                t,
-            ));
-            for interval in std::iter::once(None).chain(INTERVALS.map(Some)) {
-                let label =
-                    interval.map_or_else(|| "Manually".to_owned(), |n| format!("Every {n} min"));
-                times = times.child(self.button(
+        Some(
+            actions()
+                .justify_start()
+                .child(self.button(
                     cx,
-                    format!("usage-interval-{interval:?}"),
-                    if interval == current {
-                        ButtonKind::Selected
+                    format!("review-{section:?}"),
+                    ButtonKind::Secondary,
+                    if reset {
+                        "Reset"
                     } else {
-                        ButtonKind::Secondary
+                        "Create Koma profile"
                     },
-                    label,
-                    move |s, _, cx| {
-                        if interval == s.lib.reminder_minutes {
-                            return;
+                    move |s, _, _| {
+                        if !s.usage.submitting()
+                            && let Some(current) =
+                                s.usage.reports.get(&section).and_then(|r| r.review())
+                        {
+                            s.usage.review = Some((section, current));
                         }
-                        s.usage.pending.remove(&Section::Events);
-                        s.lib.reminder_minutes = interval;
-                        s.schedule_usage(cx);
-                        s.save();
                     },
-                ));
-            }
-            panel = panel
-                .child(times)
-                .child(self.usage_row(Section::Events, "events", cx));
-        }
-        panel.into_any_element()
+                ))
+                .into_any_element(),
+        )
+    }
+
+    pub(super) fn exhentai_page(&self, cx: &Context<Self>) -> Div {
+        let t = self.theme();
+        let settings = format!("https://{}/uconfig.php", Site::Ex.host());
+        column()
+            .children(self.close_provider_control(cx))
+            .child(self.quota_row(cx))
+            .child(self.balance_row(cx))
+            .child(self.profile_row(cx))
+            .child(self.favorite_list_rows(cx))
+            .child(section_title("Watched tags", t))
+            .child(self.watched_sets(cx))
+            .child(self.reminders(cx))
+            .child(setting_row(
+                "Website settings",
+                "",
+                self.page_link(cx, "site-settings", "Open", settings),
+                t,
+            ))
     }
 }

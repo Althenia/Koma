@@ -7,6 +7,8 @@ use std::{
 #[derive(Clone, Copy, Debug)]
 pub enum Progress {
     Waiting,
+    Total(u64),
+    Paid,
     Bytes(u64),
     Verifying,
     Extracting,
@@ -31,6 +33,7 @@ pub struct ArchiveJob {
     pub(super) listing: Listing,
     pub(super) index: usize,
     target: PathBuf,
+    tags_in_zip: bool,
     stage: Stage,
     partial: Option<Partial>,
     pub(super) pages: Option<Gallery>,
@@ -38,7 +41,7 @@ pub struct ArchiveJob {
 }
 
 impl Listing {
-    pub fn job(self, index: usize, folder: &Path) -> Result<ArchiveJob> {
+    pub fn job(self, index: usize, folder: &Path, tags_in_zip: bool) -> Result<ArchiveJob> {
         let item = self.offers.get(index).context("No such choice")?;
         let (id, _) = identity(&self.book)?;
         let extension = match &item.action {
@@ -54,6 +57,7 @@ impl Listing {
             listing: self,
             index,
             target,
+            tags_in_zip,
             stage: Stage::New,
             partial: None,
             pages: None,
@@ -207,6 +211,13 @@ impl ArchiveJob {
         Ok(None)
     }
 
+    fn close_if_expired<T>(&mut self, result: Result<T>) -> Result<T> {
+        if result.as_ref().is_err_and(|error| error.is::<Expired>()) {
+            self.stage = Stage::Closed;
+        }
+        result
+    }
+
     pub fn run(
         &mut self,
         stop: &AtomicBool,
@@ -233,27 +244,44 @@ impl ArchiveJob {
         }
         progress(Progress::Waiting);
         check(stop)?;
-        if matches!(self.stage, Stage::New)
-            && let Some(result) = self.start(stop)?
-        {
-            return Ok(result);
+        if matches!(self.stage, Stage::New) {
+            if let Some(result) = self.start(stop)? {
+                return Ok(result);
+            }
+            if matches!(
+                self.listing.offers[self.index].action,
+                Action::Unlock(_) | Action::Bot(_)
+            ) {
+                progress(Progress::Paid);
+            }
         }
         if let Stage::Page(page) = &self.stage {
-            self.stage = Stage::File(download_link(self.listing.book.site, page, stop)?);
+            let link = download_link(self.listing.book.site, page, stop);
+            self.stage = Stage::File(self.close_if_expired(link)?);
         }
         let torrent = self.target.extension().is_some_and(|s| s == "torrent");
         if let Stage::File(link) = &self.stage {
             check(stop)?;
+            let link = link.clone();
+            let body = match &self.partial {
+                Some(partial) if partial.stream.is_some() => None,
+                _ => {
+                    let body = exchange(&link, None, None);
+                    Some(self.close_if_expired(body)?)
+                }
+            };
             let partial = self.partial.as_mut().context("Missing temporary file")?;
-            if partial.stream.is_none() {
-                let body = exchange(link, None, None)?;
+            if let Some(body) = body {
+                if let Some(total) = body.content_length() {
+                    progress(Progress::Total(total));
+                }
                 partial.file.as_file_mut().set_len(0)?;
                 partial.file.seek(SeekFrom::Start(0))?;
                 partial.received = 0;
                 partial.stream = Some(body.into_reader());
             }
             partial.receive(stop, torrent, &mut progress)?;
-            self.stage = Stage::Verify(link.clone());
+            self.stage = Stage::Verify(link);
         }
         check(stop)?;
         progress(Progress::Verifying);
@@ -308,6 +336,12 @@ impl ArchiveJob {
                 self.partial.take();
                 return Ok(Outcome::Pages(pages));
             }
+            if self.tags_in_zip
+                && let Err(error) = describe_archive(partial.file.reopen()?, g, book.pages)
+            {
+                self.stage = Stage::File(link.clone());
+                return Err(error.context("Cannot write the tags into this archive"));
+            }
             book.url = saved.into();
             book.cover.clone_from(&book.url);
             Outcome::Book(book)
@@ -329,6 +363,23 @@ impl ArchiveJob {
         }
         Ok(result)
     }
+}
+
+fn describe_archive(file: fs::File, book: &Gallery, pages: usize) -> Result<()> {
+    let mut zip = zip::ZipWriter::new_append(file)?;
+    let options =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    match zip.start_file(crate::archive::COMIC_INFO, options) {
+        Err(zip::result::ZipError::InvalidArchive(_)) => {}
+        started => {
+            started?;
+            let mut book = book.clone();
+            book.pages = pages;
+            zip.write_all(crate::archive::comic_info(&book).as_bytes())?;
+        }
+    }
+    zip.finish()?.sync_all()?;
+    Ok(())
 }
 
 impl Partial {

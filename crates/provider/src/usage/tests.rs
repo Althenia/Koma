@@ -82,7 +82,7 @@ fn confirmed_reset_requires_fresh_quote_single_post_and_independent_readback() {
             || Ok(12),
             |site, path, body| {
                 calls += 1;
-                assert_eq!((site, path), (Site::Eh, "/home.php"));
+                assert_eq!((site, path), (Site::Ex, "/home.php"));
                 match calls {
                     1 => {
                         assert!(body.is_none());

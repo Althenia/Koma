@@ -1,25 +1,24 @@
-use koma_domain::Site;
 use koma_provider::gallery_link;
 
 #[test]
-fn a_link_preference_changes_only_the_selected_forum_hosts() {
-    let original = "https://e-hentai.org/g/123/abcd1234/?p=4#c7";
-    assert_eq!(
-        gallery_link(original, None).unwrap(),
-        "https://e-hentai.org/g/123/abcd1234/"
-    );
-    assert_eq!(
-        gallery_link(original, Some(Site::Ex)).unwrap(),
-        "https://exhentai.org/g/123/abcd1234/"
-    );
-    assert_eq!(
-        gallery_link("https://exhentai.org/s/abc/80-2", Some(Site::Eh)).unwrap(),
-        "https://e-hentai.org/s/abc/80-2"
-    );
-    assert_eq!(
-        gallery_link("https://nhentai.net/g/33/6/", Some(Site::Ex)).unwrap(),
-        "https://nhentai.net/g/33/6/"
-    );
+fn forum_links_open_on_exhentai_and_every_other_link_keeps_its_site() {
+    for (link, opened) in [
+        (
+            "https://e-hentai.org/g/123/abcd1234/?p=4#c7",
+            "https://exhentai.org/g/123/abcd1234/",
+        ),
+        (
+            "https://e-hentai.org/s/abc/80-2",
+            "https://exhentai.org/s/abc/80-2",
+        ),
+        (
+            "https://exhentai.org/g/123/abcd1234/",
+            "https://exhentai.org/g/123/abcd1234/",
+        ),
+        ("https://nhentai.net/g/33/6/", "https://nhentai.net/g/33/6/"),
+    ] {
+        assert_eq!(gallery_link(link).unwrap(), opened);
+    }
     for bad in [
         "https://exhentai.org.invalid/g/42/hidden/",
         "https://user@exhentai.org/g/42/test/",
@@ -27,7 +26,8 @@ fn a_link_preference_changes_only_the_selected_forum_hosts() {
         "https://nhentai.net:4430/g/31/",
         "file:///C:/shelf",
         "https://e-hentai.org/uconfig.php",
+        "https://forums.e-hentai.org/g/123/abcd1234/",
     ] {
-        assert!(gallery_link(bad, Some(Site::Eh)).is_err());
+        assert!(gallery_link(bad).is_err(), "{bad}");
     }
 }

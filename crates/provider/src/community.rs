@@ -38,10 +38,10 @@ fn field(v: &Value) -> Result<&str> {
 }
 fn safe_link(raw: &str) -> Option<String> {
     let url = transport::https(raw).ok()?;
-    (Site::ALL.iter().any(|s| Some(s.host()) == url.host_str())
-        && matches!(url.path_segments()?.next()?, "g" | "s")
-        && url.query().is_none())
-    .then(|| url.to_string())
+    url.query()
+        .is_none()
+        .then(|| super::gallery_link(url.as_str()).ok())
+        .flatten()
 }
 
 #[derive(Clone)]
@@ -424,6 +424,33 @@ fn nh_tags(v: &Value) -> Result<Tags> {
         })
         .collect()
 }
+pub fn blocked_tags() -> Result<Vec<(u64, String)>> {
+    parse_blacklist(&request(Site::Nh, "/api/v2/blacklist")?)
+}
+
+pub fn unblock_tag(tag: u64) -> Result<Vec<(u64, String)>> {
+    let scope = transport::scope(Site::Nh)?;
+    let session = account::session(Site::Nh)?;
+    let (header, value) = account::header(Site::Nh, &session).context("Sign in first.")?;
+    let response = super::connection::snapshot()?
+        .0
+        .post("https://nhentai.net/api/v2/blacklist")
+        .header(header, account::confidential(&value)?)
+        .header("Content-Type", "application/json")
+        .send(json!({"removed":[tag]}).to_string().as_bytes())
+        .map_err(|_| anyhow::anyhow!("Change not confirmed. Look again before retrying."))?;
+    ensure!(
+        response.status().is_success() && scope == transport::scope(Site::Nh)?,
+        "Change not confirmed. Look again before retrying."
+    );
+    let left = blocked_tags()?;
+    ensure!(
+        left.iter().all(|(id, _)| *id != tag),
+        "Change not confirmed. Look again before retrying."
+    );
+    Ok(left)
+}
+
 pub fn parse_blacklist(raw: &str) -> Result<Tags> {
     let v = decode(raw)?;
     let tags = nh_tags(&v)?;
@@ -614,7 +641,7 @@ impl TagSet {
 
 pub fn watch_colors() -> Result<std::collections::BTreeMap<u32, HashMap<Tag, u32>>> {
     let mut colors = std::collections::BTreeMap::new();
-    let site = Site::Eh;
+    let site = Site::Ex;
     if account::header(site, &account::session(site)?).is_none() {
         return Ok(colors);
     }
@@ -831,12 +858,12 @@ pub fn load(g: &Gallery, topic: Topic) -> Result<Snapshot> {
             View::Favorite(favorite)
         }
         Topic::Statistics if !nh => View::Statistics(statistics(&request(
-            Site::Eh,
+            Site::Ex,
             &format!("/stats.php?gid={id}&t={key}"),
         )?)?),
         Topic::Tags if !nh => forum_tags(&request(site, &detail)?)?,
         Topic::TagSet(n) if !nh && n > 0 => {
-            let set = TagSet::parse(&request(Site::Eh, &format!("/mytags?tagset={n}"))?)?;
+            let set = TagSet::parse(&request(Site::Ex, &format!("/mytags?tagset={n}"))?)?;
             ensure!(
                 set.sets.iter().any(|(i, _)| *i == n) && set.selected.is_none_or(|id| id == n),
                 "Tag set unavailable"
@@ -876,7 +903,7 @@ enum Payload {
     Sort,
 }
 fn api_credentials(raw: &str) -> Result<Value> {
-    let session = account::session(Site::Eh)?;
+    let session = account::session(Site::Ex)?;
     let uid = session["cookie"]
         .as_str()
         .and_then(|value| {
@@ -944,8 +971,8 @@ impl Snapshot {
                 && session == account::session(site)?,
             "Session changed. Reload before submitting."
         );
-        let host = if site == Site::Eh && path == "/api.php" {
-            "api.e-hentai.org"
+        let host = if matches!(self.topic, Topic::TagSet(_)) {
+            transport::host(site, path)
         } else {
             site.host()
         };
@@ -1236,7 +1263,7 @@ impl Snapshot {
                     }
                     Change::ActivateSet(name) => {
                         let name = set.activation_name(name)?;
-                        let current = TagSet::parse(&request(Site::Eh, &path)?)?;
+                        let current = TagSet::parse(&request(Site::Ex, &path)?)?;
                         ensure!(
                             current.can_activate()
                                 && current.selected == set.selected
@@ -1292,19 +1319,19 @@ impl Snapshot {
                                 set.tags.iter().any(|x| x.id == t.id && x.name == t.name),
                                 "Tag not in this set"
                             );
-                            let auth = api_credentials(&request(Site::Eh, &path)?)?;
+                            let auth = api_credentials(&request(Site::Ex, &path)?)?;
                             let data = json!({
                                 "method":"setusertag", "apiuid":auth["apiuid"], "apikey":auth["apikey"],
                                 "tagcolor":color, "taghide":u8::from(t.hidden), "tagwatch":u8::from(t.watch),
                                 "tagid":t.id,"tagweight":t.weight.to_string()
                             });
-                            decode(&self.send(Site::Eh, "/api.php", Payload::Json(data))?)?;
+                            decode(&self.send(Site::Ex, "/api.php", Payload::Json(data))?)?;
                         }
                     }
                     _ => bail!("Unsupported tag action"),
                 }
                 if !form.is_empty() {
-                    self.send(Site::Eh, &path, Payload::Form(form))?;
+                    self.send(Site::Ex, &path, Payload::Form(form))?;
                 }
                 readback = true;
             }

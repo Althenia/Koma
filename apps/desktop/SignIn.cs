@@ -100,14 +100,14 @@ sealed class SignIn : Form {
         destination = page;
         nh = useNh;
         lifetime = remember ? "Remember in Windows Credential Manager" : "This session only";
-        Text = "Koma  |  " + (nh ? "nhentai" : "E-Hentai and ExHentai") + " sign-in";
+        Text = "Koma  |  " + (nh ? "nhentai" : "ExHentai") + " sign-in";
         Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         Font = new Font("Segoe UI", 10);
-        BackColor = dark ? Color.FromArgb(24,32,43) : Color.FromArgb(239,244,255);
-        ForeColor = dark ? Color.FromArgb(220,230,248) : Color.FromArgb(11,28,48);
+        BackColor = dark ? Color.FromArgb(13,14,19) : Color.FromArgb(243,243,249);
+        ForeColor = dark ? Color.FromArgb(242,242,250) : Color.FromArgb(25,25,39);
         title.Font = Heading();
-        title.Text = nh ? "Sign in to nhentai" : "Sign in to the forums";
-        message.Text = nh ? "This account is separate from the two forum sites." : "One forum account works with E-Hentai and ExHentai. Each site checks access separately.";
+        title.Text = nh ? "Sign in to nhentai" : "Sign in to ExHentai";
+        message.Text = nh ? "This account is separate from your ExHentai account." : "ExHentai uses your E-Hentai forum account.";
         if (destination != null) {
             lifetime = "Private view";
             Text = "Koma  |  " + destination.Host;
@@ -150,13 +150,13 @@ sealed class SignIn : Form {
         foreach (Button button in bar.Controls) {
             button.FlatStyle = FlatStyle.Flat;
             button.FlatAppearance.BorderSize = 1;
-            button.FlatAppearance.BorderColor = dark ? Color.FromArgb(114,129,152) : Color.FromArgb(100,115,135);
+            button.FlatAppearance.BorderColor = dark ? Color.FromArgb(142,145,166) : Color.FromArgb(95,97,119);
             button.ForeColor = ForeColor;
             button.BackColor = BackColor;
             button.Padding = new Padding(6,2,6,2);
         }
-        finish.BackColor = dark ? Color.FromArgb(107,219,168) : Color.FromArgb(0,105,72);
-        finish.ForeColor = dark ? Color.FromArgb(11,14,19) : Color.White;
+        finish.BackColor = dark ? Color.FromArgb(115,227,189) : Color.FromArgb(6,97,74);
+        finish.ForeColor = dark ? Color.FromArgb(13,14,19) : Color.White;
         Controls.Add(heading);
         Controls.Add(bar);
         Load += (s,e) => {
@@ -216,7 +216,7 @@ sealed class SignIn : Form {
                 }
                 label.Text = lifetime + "  ·  https://" + new Uri(e.Uri).Host;
             };
-            core.NavigationCompleted += (s,e) => {
+            core.NavigationCompleted += async (s,e) => {
                 if (closing) return;
                 if (destination != null) {
                     back.Enabled = core.CanGoBack;
@@ -226,9 +226,17 @@ sealed class SignIn : Form {
                     return;
                 }
                 if (forum != null) {
-                    visitingEx = false;
-                    finish.Enabled = true;
-                    label.Text = "You can use E-Hentai even if ExHentai denies access. Koma checks each site separately.";
+                    if (!e.IsSuccess) {
+                        visitingEx = false;
+                        finish.Enabled = true;
+                        label.Text = "Could not reach ExHentai. Koma checks it again after you finish.";
+                    } else if (new Uri(core.Source).Host == "exhentai.org") {
+                        var found = await core.ExecuteScriptAsync("!!document.querySelector('input[name=f_search], .glink')");
+                        if (closing) return;
+                        visitingEx = false;
+                        finish.Enabled = true;
+                        label.Text = found == "true" ? "ExHentai opens for this account." : "ExHentai does not open for this account.";
+                    }
                 }
                 else if (!e.IsSuccess && e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled)
                     label.Text = "Could not open the provider. Reload the page or cancel and try again.";

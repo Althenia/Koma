@@ -87,15 +87,24 @@ impl DownloadCopy {
             if let Some(n) = lib.progress.remove(from) {
                 lib.progress.insert(to.clone(), n);
             }
+            if let Some(cover) = lib.covers.remove(from) {
+                lib.covers.insert(to.clone(), cover);
+            }
+            if let Some(local) = lib.local_books.remove(from) {
+                lib.local_books.insert(to.clone(), local);
+            }
             if options.hidden_local.remove(from) {
                 options.hidden_local.insert(to.clone());
             }
+        }
+        for (from, to) in &self.paths {
+            lib.move_opened(from, to);
         }
         Ok(())
     }
 }
 
-fn managed_file(name: &str) -> bool {
+pub(super) fn managed_file(name: &str) -> bool {
     let base = name
         .strip_suffix(".koma.json")
         .or_else(|| name.strip_suffix(".ComicInfo.xml"))
@@ -109,17 +118,16 @@ fn managed_file(name: &str) -> bool {
     if let Some(id) = stem.strip_prefix("Koma-") {
         return id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit());
     }
-    Site::ALL.iter().any(|site| {
-        let Some(key) = stem
-            .strip_prefix(site.host())
-            .and_then(|s| s.strip_prefix('-'))
-        else {
-            return false;
-        };
-        key.split(['-', '.'])
-            .next()
-            .is_some_and(|id| id.parse::<u64>().is_ok())
-    })
+    ["e-hentai.org", "exhentai.org", "nhentai.net"]
+        .iter()
+        .any(|host| {
+            let Some(key) = stem.strip_prefix(host).and_then(|s| s.strip_prefix('-')) else {
+                return false;
+            };
+            key.split(['-', '.'])
+                .next()
+                .is_some_and(|id| id.parse::<u64>().is_ok())
+        })
 }
 
 fn compare(source: &Path, target: &Path, cancel: &AtomicBool) -> Result<()> {
@@ -210,7 +218,13 @@ pub fn copy_downloads(
     let known = lib
         .entries
         .iter()
-        .filter(|g| g.site == Site::Local)
+        .filter(|g| {
+            g.site == Site::Local
+                && lib
+                    .local_books
+                    .get(&g.url)
+                    .is_none_or(|local| local.folders.is_empty())
+        })
         .map(|g| Path::new(&g.cover))
         .collect::<HashSet<_>>();
     for (i, entry) in fs::read_dir(&source)?.enumerate() {

@@ -1,8 +1,5 @@
-use koma_desktop::{
-    catalog::{Catalog, SourceState},
-    profile::Profile,
-};
-use koma_domain::{Gallery, Layout, Query, Site, Tag};
+use koma_desktop::profile::Profile;
+use koma_domain::{Gallery, Layout, Site, Tag};
 use std::fs;
 
 fn book(n: usize, site: Site) -> Gallery {
@@ -17,68 +14,6 @@ fn book(n: usize, site: Site) -> Gallery {
 }
 
 #[test]
-fn partial_fulfillment_retry_and_late_pages_keep_source_identity() {
-    let mut catalog = Catalog::default();
-    let requests = catalog.begin(&Query {
-        text: "train".into(),
-        ..Default::default()
-    });
-    assert_eq!(requests.len(), 3);
-    let [eh, ex, nh] = requests.try_into().unwrap();
-    assert!(catalog.finish(nh, Ok((vec![book(4, Site::Nh)], None))));
-    assert!(catalog.finish(ex.clone(), Err("Sign-in required".to_owned())));
-    assert_eq!(catalog.state(Site::Ex), Some(&SourceState::SignIn));
-    assert!(catalog.finish(eh, Ok((vec![book(1, Site::Eh)], Some("next".into())))));
-    assert_eq!(
-        catalog.items().iter().map(|g| g.site).collect::<Vec<_>>(),
-        [Site::Eh, Site::Nh]
-    );
-    let retry = catalog.retry(Site::Ex).unwrap();
-    assert!(!catalog.finish(ex, Ok((vec![book(999, Site::Ex)], None))));
-    assert_eq!(catalog.items().len(), 2);
-    catalog.finish(retry, Ok((Vec::new(), None)));
-    let more = catalog.more(Site::Eh).unwrap();
-    assert_eq!(more.cursor.as_deref(), Some("next"));
-    assert!(catalog.more(Site::Eh).is_none());
-    catalog.finish(more, Err("Request timed out".into()));
-    assert_eq!(catalog.items().len(), 2);
-    let next = catalog.retry(Site::Eh).unwrap();
-    assert_eq!(next.cursor.as_deref(), Some("next"));
-    catalog.finish(next, Ok((vec![book(1, Site::Eh), book(2, Site::Eh)], None)));
-    assert_eq!(catalog.items().len(), 3);
-    assert!(!catalog.no_hits());
-}
-
-#[test]
-fn edits_and_reset_retire_requests_and_only_an_answer_can_be_empty() {
-    let mut c = Catalog::default();
-    let mut query = Query {
-        source: Some(Site::Nh),
-        text: "ink".into(),
-        ..Query::default()
-    };
-    for mutation in 0..4 {
-        let old = c.begin(&query).pop().unwrap();
-        match mutation {
-            0 => query.text.push('s'),
-            1 => query.add(Tag::new("language", "Japanese"), true),
-            2 => query.source = Some(Site::Eh),
-            _ => query = Query::default(),
-        }
-        c.edit(&query);
-        assert!(!c.finish(old, Ok((vec![book(7, Site::Nh)], None))));
-        assert!(c.items().is_empty());
-        assert!(!c.no_hits());
-    }
-    query.source = Some(Site::Eh);
-    query.text = "missing".into();
-    let request = c.begin(&query).pop().unwrap();
-    assert!(!c.no_hits());
-    c.finish(request, Ok((vec![], None)));
-    assert!(c.no_hits());
-}
-
-#[test]
 fn legacy_list_setting_migrates_once_and_all_layouts_survive_reopening() {
     let d = tempfile::tempdir().unwrap();
     let path = d.path().join("library.json");
@@ -88,16 +23,16 @@ fn legacy_list_setting_migrates_once_and_all_layouts_survive_reopening() {
     )
     .unwrap();
     let mut lib = Profile::load(&path).unwrap();
-    assert_eq!(lib.layout, Layout::List);
+    assert_eq!(lib.layout, Layout::Detailed);
     assert!(lib.dark && lib.rtl);
     lib.keep(&book(1, Site::Nh));
     lib.read(&book(1, Site::Nh), 7);
     for layout in [
         Layout::Gallery,
-        Layout::Grid,
+        Layout::Covers,
         Layout::Waterfall,
         Layout::List,
-        Layout::Flat,
+        Layout::Detailed,
     ] {
         lib.layout = layout;
         Profile::save(&path, &lib).unwrap();
@@ -137,7 +72,7 @@ fn explicit_recovery_retains_the_original_and_never_resets_a_newer_library() {
     let empty = Profile::load(&path).unwrap();
     Profile::save(&path, &empty).unwrap();
     assert!(Profile::recover(&path).is_err());
-    let newer = br#"{"schema":2}"#;
+    let newer = br#"{"schema":3}"#;
     fs::write(&path, newer).unwrap();
     assert!(Profile::recover(&path).is_err());
     assert_eq!(fs::read(path).unwrap(), newer);

@@ -1,48 +1,56 @@
-# Koma 0.2.0 for Windows x64
+# Koma 0.4.0-alpha.1 installation
 
-On Windows 10 or 11, only sign-in and private provider windows need .NET Framework 4.8 and Microsoft Edge WebView2 Runtime.
+This is a pre-release. Download it from the project's Releases page. An installed 0.3.0 is not offered it, so install it by hand once. After that, Koma looks for new versions on GitHub and installs one after you press **Update**.
 
-## Check the candidate
+Koma keeps one profile per user: `%LOCALAPPDATA%\Koma` on Windows and `~/Library/Application Support/Koma` on macOS. The installer and portable copies share it. Close one copy before starting another.
 
-This build is unsigned. Obtain `SHA256SUMS.txt` through a trusted channel. In PowerShell, hash your download:
+## Check the download
 
-```powershell
-Get-FileHash .\Koma-Setup-0.2.0-x64.exe -Algorithm SHA256
-Get-FileHash .\Koma-x64.zip -Algorithm SHA256
-```
-
-Compare the full hash with the matching filename. Stop on a mismatch. A checksum does not establish who built the file. Do not install a certificate or bypass Windows security policy.
-
-## Install or unpack
-
-Run `Koma-Setup-0.2.0-x64.exe` and choose the installation scope. The default is per user under `%LOCALAPPDATA%\Programs\Koma`. Launch Koma from Start. For unattended per-user setup:
+This build is unsigned. Get the checksums through a trusted channel, hash your file and compare the full value. Stop on a mismatch.
 
 ```powershell
-.\Koma-Setup-0.2.0-x64.exe /CURRENTUSER /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+Get-FileHash .\Koma-Setup-0.4.0-alpha.1-x64.exe -Algorithm SHA256
 ```
 
-Alternatively, extract all of `Koma-x64.zip` into a fresh folder and open `Koma.exe`. Keep `login` and `docs` beside it. Both versions use the same Windows user’s `%LOCALAPPDATA%\Koma` profile. Opening it again brings its window forward. Close it before starting a different copy.
+On macOS, use `shasum -a 256 Koma-0.4.0-alpha.1-arm64.dmg`. A checksum does not show who built the file. Do not install a certificate or bypass system security policy.
 
-The installer registers `koma-gallery:` links if the name is free. Choose **Copy Koma link** in a gallery. To open it with the portable app, use Ctrl+L or paste the link into Commands.
+## Install
+
+**Windows 10 or 11 x64:** run `Koma-Setup-0.4.0-alpha.1-x64.exe`. The default is per user under `%LOCALAPPDATA%\Programs\Koma`. For unattended setup, add `/CURRENTUSER /VERYSILENT /SUPPRESSMSGBOXES /NORESTART`. To run without installing, extract all of `Koma-x64.zip` and keep `login` and `docs` beside `Koma.exe`. Sign-in needs .NET Framework 4.8 and Microsoft Edge WebView2 Runtime.
+
+**macOS 13 or later, Apple silicon:** open the DMG and copy Koma to Applications.
+
+## Upgrade from 0.3.0
+
+1. Close Koma and copy the profile, your download folder and your book folders to safe storage.
+2. Install 0.4.0-alpha.1 over the old version.
+3. Open Koma. Saved E-Hentai books, reading places, favorites, history, downloads, searches and rules move to ExHentai once. Where both sites had the same book, they merge and the further reading place wins.
+
+Books on ExHentai need an E-Hentai account that may open it. Sign in under Settings → Sites and accounts.
+
+## Add your books
+
+Choose **Import folders** in Library, or drop folders, ZIP or CBZ files on the window. Koma changes nothing in them unless you choose **Copy to the Koma folder**.
 
 ## Change the download folder
 
-Finish or cancel queued and paused jobs first. Under Settings → Storage, choose a downloads folder. **Copy and switch** checks the copies and keeps the originals. **Switch only** leaves files behind. Ctrl+Shift+R here restores the default path without deleting files.
+Finish or cancel queued and paused downloads. Open Settings → Downloads and change **Folder**. **Copy the books too** checks each copy and keeps the old files. **Only new books** leaves the old ones where they are.
 
-## Upgrade and recover
+## Back up and recover
 
-1. In Settings → Backups, choose **Back up all**. Snapshots in `Backups` are readable JSON records, not copies of local books, credentials or device settings.
-2. Close Koma. Copy the entire profile and any external book and download folders to safe storage. The default download folder is `%LOCALAPPDATA%\Koma\Downloads`.
-3. Run setup in the existing scope and directory. If interrupted, rerun the same installer. Setup blocks downgrades in that scope.
-4. To recover records, choose Settings → Backups → Local backups and review the snapshot before applying changes.
+Open Settings → Storage and backup and choose **Back up**. A backup holds the library, places, searches and rules, not books or passwords. To restore one, look inside it first and choose what comes back.
 
-If the library cannot load, close Koma and preserve `library.json` before restoring a known good copy. For a newer library format, use a compatible newer Koma. For a damaged file, Settings → Storage → **Start a new library…** → **Keep damaged file and start fresh** saves the original as `library-damaged-*.json`. Downloads stay in place.
+If the library cannot load, close Koma and copy `library.json`. Then open Settings → Storage and backup → **Start a new library…** → **Keep damaged file and start fresh**. Downloads stay in place.
 
 ## Uninstall
 
-To remove saved access, sign out under Settings → Sources, forget saved proxy credentials under Connection and turn off app lock under Privacy before uninstalling. Uninstall Koma in Windows Settings → Apps or delete the extracted program folder. Neither action clears the profile or Windows Credential Manager. Deleting the profile permanently removes its records, backups and default downloads. Check external folders separately.
+Sign out under Settings → Sites and accounts and turn off the app lock under Privacy and lock. Then uninstall Koma in Windows Settings → Apps, or delete the app. The profile and saved passwords stay. Deleting the profile permanently removes its records, backups and default downloads. On macOS it also removes the saved sign-ins and the app lock, which are `sign-ins.json` and `app-lock.json` in that folder.
 
 | Problem | What to check |
 | --- | --- |
-| Sign-in won’t open | Check `login\SignIn.exe` and install or update WebView2 Runtime. |
-| Offline book missing | Restore the original path or choose Scan again in Storage. |
+| Sign-in won't open (Windows) | Check `login\SignIn.exe` and install or update WebView2 Runtime. |
+| ExHentai stays closed after sign-in | The E-Hentai account may not have access yet. |
+| "Cannot read the app lock" (macOS) | Delete `app-lock.json` in `~/Library/Application Support/Koma`, choose **Try again** and set the lock again. |
+| An imported book is missing | Restore its folder or choose **Look again** in Import. |
+| A page shows as broken | Import checks each JPEG's header and end. Replace the damaged file. |
+| "A newer Koma version saved this library" | Use that newer version or restore your copy of `library.json`. |

@@ -1,5 +1,5 @@
 use super::*;
-use crate::sources::tests::{DETAILS, QUOTE, archive, book, reply, sent};
+use crate::sources::tests::{DETAILS, GONE, QUOTE, archive, book, reply, sent};
 use serde_json::json;
 
 const START: &str =
@@ -17,7 +17,7 @@ fn pause_resume_keeps_progress_and_never_unlocks_twice() -> Result<()> {
     }
     let bytes = archive()?;
     reply(bytes.clone());
-    let mut job = preview(&book(Site::Eh), Source::Archives)?.job(0, dir.path())?;
+    let mut job = preview(&book(Site::Ex), Source::Archives)?.job(0, dir.path(), false)?;
     assert!(
         job.run(&stop, 2, false, |p| if matches!(p, Progress::Bytes(_)) {
             stop.store(true, Ordering::Release)
@@ -53,7 +53,7 @@ fn waiting_retries_only_the_existing_link_and_removal_needs_success() -> Result<
     for page in [DETAILS, QUOTE, QUOTE, START, "Preparing"] {
         reply(page);
     }
-    let mut job = preview(&book(Site::Eh), Source::Archives)?.job(1, dir.path())?;
+    let mut job = preview(&book(Site::Ex), Source::Archives)?.job(1, dir.path(), false)?;
     assert!(job.run(&stop, 2, true, |_| {}).is_err());
     assert!(job.can_resume());
     sent();
@@ -86,7 +86,7 @@ fn unconfirmed_unlock_and_rejected_cancellation_are_not_success_or_retryable_pos
         ] {
             reply(page);
         }
-        let mut job = preview(&book(Site::Eh), Source::Archives)?.job(index, dir.path())?;
+        let mut job = preview(&book(Site::Ex), Source::Archives)?.job(index, dir.path(), false)?;
         let error = job
             .run(&AtomicBool::new(false), 1, false, |_| {})
             .err()
@@ -183,7 +183,7 @@ fn bot_quote_is_metadata_only_until_confirmed_and_resolution_never_forwards_secr
         )?;
         reply(META);
         reply(funds);
-        let list = api.preview(&book(Site::Eh))?;
+        let list = api.preview(&book(Site::Ex))?;
         assert!(list.balance().contains("70 GP"));
         assert!(list.offers()[0].detail.contains("63 GP"));
         let initial = sent();
@@ -241,7 +241,7 @@ fn bot_rejections_do_not_fallback_or_repeat_and_changed_cost_stops_before_resolv
         let dir = tempfile::tempdir()?;
         reply(META);
         reply(FUNDS);
-        let list = api.preview(&book(Site::Eh))?;
+        let list = api.preview(&book(Site::Ex))?;
         sent();
         reply(if changed {
             META.replace("1000000", "900000")
@@ -252,7 +252,7 @@ fn bot_rejections_do_not_fallback_or_repeat_and_changed_cost_stops_before_resolv
         if !changed {
             reply(r#"{"code":3}"#);
         }
-        let mut job = list.job(0, dir.path())?;
+        let mut job = list.job(0, dir.path(), false)?;
         assert!(job.run(&AtomicBool::new(false), 1, false, |_| {}).is_err());
         assert!(!job.can_resume());
         assert_eq!(sent().len(), if changed { 2 } else { 3 });
@@ -267,10 +267,16 @@ fn archive_queue_pauses_one_or_all_and_only_resumes_eligible_work() -> Result<()
     for id in 1..=3 {
         let mut g = book(Site::Nh);
         g.url = format!("https://nhentai.net/g/{id}/");
-        queue.add(preview(&g, Source::Archives)?.job(0, dir.path())?, false)?;
+        queue.add(
+            preview(&g, Source::Archives)?.job(0, dir.path(), false)?,
+            false,
+        )?;
         assert!(
             queue
-                .add(preview(&g, Source::Archives)?.job(0, dir.path())?, false)
+                .add(
+                    preview(&g, Source::Archives)?.job(0, dir.path(), false)?,
+                    false
+                )
                 .is_err()
         );
     }
@@ -301,8 +307,17 @@ fn interrupted_jobs_restore_for_review_without_replaying_a_provider_action() -> 
     let dir = tempfile::tempdir()?;
     let mut queue = ArchiveQueue::default();
     let g = book(Site::Nh);
-    queue.restore(g.clone(), "ZIP".into());
-    queue.restore(g, "ZIP".into());
+    for book in [g.clone(), g] {
+        queue.restore(KeptArchive {
+            book,
+            offer: "ZIP".into(),
+            link: None,
+            opened: false,
+            paid: false,
+            saved: None,
+            pages: None,
+        });
+    }
     assert_eq!(queue.entries().len(), 1);
     queue.resume(None);
     assert!(queue.next_job(1).is_none());
@@ -318,7 +333,7 @@ fn interrupted_jobs_restore_for_review_without_replaying_a_provider_action() -> 
 fn malformed_or_unsafe_pages_never_publish_and_retry_does_not_issue_another_link() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let stop = AtomicBool::new(false);
-    let mut job = preview(&book(Site::Nh), Source::Archives)?.job(0, dir.path())?;
+    let mut job = preview(&book(Site::Nh), Source::Archives)?.job(0, dir.path(), false)?;
     reply(r#"{"url":"https://files.nhentai.net/a.zip","expires_at":9999999999}"#);
     for name in ["../outside.png", "1.png"] {
         let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
@@ -347,7 +362,7 @@ fn malformed_or_unsafe_pages_never_publish_and_retry_does_not_issue_another_link
 fn extraction_stop_keeps_staged_bytes_without_publishing_incomplete_pages() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let stop = AtomicBool::new(false);
-    let mut job = preview(&book(Site::Nh), Source::Archives)?.job(0, dir.path())?;
+    let mut job = preview(&book(Site::Nh), Source::Archives)?.job(0, dir.path(), false)?;
     reply(r#"{"url":"https://files.nhentai.net/a.zip","expires_at":9999999999}"#);
     let bytes = archive()?;
     reply(bytes.clone());
@@ -381,7 +396,10 @@ fn account_change_retains_every_job_but_never_replays_authorization() -> Result<
     for id in 1..=3 {
         let mut g = book(Site::Nh);
         g.url = format!("https://nhentai.net/g/{id}/");
-        queue.add(preview(&g, Source::Archives)?.job(0, dir.path())?, false)?;
+        queue.add(
+            preview(&g, Source::Archives)?.job(0, dir.path(), false)?,
+            false,
+        )?;
     }
     let mut running = queue.next_job(1).unwrap();
     queue.pause(Some(queue.entries()[1].id));
@@ -405,7 +423,7 @@ fn paid_session_cannot_resume_under_a_different_login() -> Result<()> {
     for page in [DETAILS, QUOTE, QUOTE, START, "Preparing"] {
         reply(page);
     }
-    let mut job = preview(&book(Site::Eh), Source::Archives)?.job(0, dir.path())?;
+    let mut job = preview(&book(Site::Ex), Source::Archives)?.job(0, dir.path(), false)?;
     let stop = AtomicBool::new(false);
     assert!(job.run(&stop, 2, false, |_| {}).is_err());
     assert_eq!(sent().iter().filter(|r| r.method() == "POST").count(), 1);
@@ -414,4 +432,255 @@ fn paid_session_cannot_resume_under_a_different_login() -> Result<()> {
     assert!(!job.can_resume());
     assert!(sent().is_empty());
     Ok(())
+}
+
+#[test]
+fn a_site_archive_carries_the_tags_when_asked_and_keeps_its_pages() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut book = book(Site::Nh);
+    book.tags = vec![koma_domain::Tag::new("artist", "Mio Arai")];
+    reply(r#"{"url":"https://files.nhentai.net/a.zip","expires_at":9999999999}"#);
+    reply(archive()?);
+    let mut job = preview(&book, Source::Archives)?.job(0, dir.path(), true)?;
+    let Outcome::Book(saved) = job.run(&AtomicBool::new(false), 0, false, |_| {})? else {
+        panic!()
+    };
+    let mut zip = zip::ZipArchive::new(fs::File::open(&saved.url)?)?;
+    let mut info = String::new();
+    zip.by_name("ComicInfo.xml")?.read_to_string(&mut info)?;
+    assert!(info.contains("<Title>Rain</Title>") && info.contains("<Writer>mio arai</Writer>"));
+    assert_eq!(local::import(Path::new(&saved.url))?.pages, 1);
+    assert!(!local::read_page(&saved, 1)?.is_empty());
+    sent();
+    Ok(())
+}
+
+#[test]
+fn the_preferred_archive_size_picks_the_matching_offer() -> Result<()> {
+    reply(DETAILS);
+    reply(QUOTE);
+    let list = preview(&book(Site::Ex), Source::Archives)?;
+    assert_eq!(list.preferred(true), Some(0));
+    assert_eq!(list.preferred(false), Some(1));
+    sent();
+    Ok(())
+}
+
+fn interrupted(queue: &mut ArchiveQueue) {
+    queue.restore(KeptArchive {
+        book: book(Site::Ex),
+        offer: "Original archive".into(),
+        link: None,
+        opened: false,
+        paid: false,
+        saved: None,
+        pages: None,
+    });
+}
+
+fn quote_of(queue: &mut ArchiveQueue, page: &str) -> Result<u64> {
+    let (id, g) = queue.next_quote().context("nothing to quote")?;
+    reply(DETAILS);
+    reply(page);
+    queue.quoted(id, preview(&g, Source::Archives), false);
+    sent();
+    Ok(id)
+}
+
+fn posts(requests: &[Request<Vec<u8>>]) -> usize {
+    requests.iter().filter(|r| r.method() == "POST").count()
+}
+
+#[test]
+fn one_yes_pays_once_and_a_restart_never_pays_again() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut queue = ArchiveQueue::default();
+    interrupted(&mut queue);
+    let id = quote_of(&mut queue, QUOTE)?;
+    let ask = Ask::Pay("12 GP".into());
+    assert_eq!(queue.entries()[0].ask(), Some(&ask));
+    assert!(queue.pay(id, &ask, dir.path(), false, |_| Ok(()))?);
+    assert!(!queue.pay(id, &ask, dir.path(), false, |_| Ok(()))?);
+    let mut task = queue.next_job(2).context("paid job")?;
+    assert!(queue.next_job(2).is_none());
+    for page in [QUOTE, START, "Preparing"] {
+        reply(page);
+    }
+    let result = task.run(1, |_| {});
+    assert_eq!(posts(&sent()), 1);
+
+    let mut restarted = ArchiveQueue::default();
+    for kept in queue.kept() {
+        restarted.restore(kept);
+    }
+    let id = restarted.entries()[0].id;
+    assert_eq!(restarted.entries()[0].state, JobState::Review);
+    assert!(!restarted.pay(id, &ask, dir.path(), false, |_| Ok(()))?);
+    assert!(restarted.next_job(2).is_none());
+    let open = format!("{START}{QUOTE}");
+    let id = quote_of(&mut restarted, &open)?;
+    assert_eq!(restarted.entries()[0].ask(), Some(&Ask::GoOn));
+    assert!(!restarted.pay(id, &ask, dir.path(), false, |_| Ok(()))?);
+    queue.finish(task, result);
+    Ok(())
+}
+
+#[test]
+fn a_changed_price_is_shown_before_anything_is_paid() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut queue = ArchiveQueue::default();
+    interrupted(&mut queue);
+    let id = quote_of(&mut queue, QUOTE)?;
+    let seen = Ask::Pay("12 GP".into());
+    assert!(queue.pay(id, &seen, dir.path(), false, |_| Ok(()))?);
+    let dearer = QUOTE.replace("12 GP", "380 GP");
+    let mut task = queue.next_job(1).context("paid job")?;
+    reply(dearer.clone());
+    let result = task.run(1, |_| {});
+    queue.finish(task, result);
+    assert_eq!(posts(&sent()), 0);
+    assert_eq!(queue.entries()[0].state, JobState::Review);
+    let id = quote_of(&mut queue, &dearer)?;
+    assert_eq!(queue.entries()[0].ask(), Some(&Ask::Pay("380 GP".into())));
+    assert!(!queue.pay(id, &seen, dir.path(), false, |_| Ok(()))?);
+    assert!(queue.next_job(1).is_none());
+    Ok(())
+}
+
+#[test]
+fn an_expired_link_asks_for_a_yes_instead_of_retrying() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut queue = ArchiveQueue::default();
+    for page in [DETAILS, QUOTE] {
+        reply(page);
+    }
+    let job = preview(&book(Site::Ex), Source::Archives)?.job(0, dir.path(), false)?;
+    queue.add(job, false)?;
+    let mut task = queue.next_job(1).context("job")?;
+    for page in [QUOTE, START, GONE] {
+        reply(page);
+    }
+    let result = task.run(1, |_| {});
+    queue.finish(task, result);
+    assert_eq!(posts(&sent()), 1);
+    assert_eq!(queue.entries()[0].state, JobState::Review);
+    queue.resume(Some(queue.entries()[0].id));
+    assert!(queue.next_job(1).is_none());
+    quote_of(&mut queue, QUOTE)?;
+    assert_eq!(queue.entries()[0].ask(), Some(&Ask::Pay("12 GP".into())));
+    Ok(())
+}
+
+#[test]
+fn a_copied_torrent_survives_a_restart_beside_the_archive_task() {
+    let mut queue = ArchiveQueue::default();
+    interrupted(&mut queue);
+    queue.keep_torrent(book(Site::Ex), "magnet:?xt=urn:btih:one".into());
+    queue.keep_torrent(book(Site::Ex), "magnet:?xt=urn:btih:two".into());
+    let mut restarted = ArchiveQueue::default();
+    for kept in queue.kept() {
+        restarted.restore(kept);
+    }
+    assert_eq!(restarted.entries().len(), 2);
+    let torrent = restarted.entries().iter().find(|e| e.link.is_some());
+    assert_eq!(
+        torrent.and_then(|e| e.link.as_deref()),
+        Some("magnet:?xt=urn:btih:two")
+    );
+    assert!(restarted.next_job(1).is_none());
+}
+
+#[test]
+fn a_crash_between_paying_and_the_answer_asks_the_site_and_pays_nothing() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut queue = ArchiveQueue::default();
+    interrupted(&mut queue);
+    let id = quote_of(&mut queue, QUOTE)?;
+    let ask = Ask::Pay("12 GP".into());
+    let mut disk = vec![];
+    assert!(queue.pay(id, &ask, dir.path(), false, |kept| {
+        assert!(sent().is_empty());
+        disk = serde_json::to_vec(kept)?;
+        Ok(())
+    })?);
+    let mut task = queue.next_job(1).context("paid job")?;
+    for page in [QUOTE, START, "Preparing"] {
+        reply(page);
+    }
+    let mut steps = vec![];
+    assert!(task.run(1, |step| steps.push(step)).is_err());
+    assert_eq!(posts(&sent()), 1);
+    for step in steps {
+        queue.progress(id, step);
+    }
+    assert!(queue.kept()[0].paid);
+    for record in [disk, serde_json::to_vec(&queue.kept())?] {
+        let mut after = ArchiveQueue::default();
+        for kept in serde_json::from_slice::<Vec<KeptArchive>>(&record)? {
+            after.restore(kept);
+        }
+        assert_eq!(after.entries()[0].state, JobState::Review);
+        after.resume(None);
+        assert!(after.next_job(1).is_none());
+        assert!(sent().is_empty());
+        quote_of(&mut after, &format!("{START}{QUOTE}"))?;
+        assert_eq!(after.entries()[0].ask(), Some(&Ask::GoOn));
+    }
+    Ok(())
+}
+
+#[test]
+fn nothing_is_paid_when_the_record_cannot_be_written() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut queue = ArchiveQueue::default();
+    interrupted(&mut queue);
+    let id = quote_of(&mut queue, QUOTE)?;
+    let ask = Ask::Pay("12 GP".into());
+    let refused = queue.pay(id, &ask, dir.path(), false, |_| bail!("disk full"));
+    assert!(refused.is_err());
+    assert!(queue.next_job(1).is_none());
+    assert_eq!(queue.entries()[0].state, JobState::Review);
+    assert!(sent().is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_torrent_row_says_opened_only_when_the_system_took_the_link() {
+    let link = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567";
+    for (accepted, now, after_restart) in [
+        (
+            true,
+            "Opened in your torrent app",
+            "Opened in your torrent app",
+        ),
+        (
+            false,
+            "No torrent app found. The link is copied.",
+            "Torrent link kept",
+        ),
+    ] {
+        let mut queue = ArchiveQueue::default();
+        queue.keep_torrent(book(Site::Ex), link.into());
+        let mut handed = vec![];
+        let answer = open_torrent(link, |given| {
+            handed.push(given.to_owned());
+            accepted
+        });
+        queue.torrent_opened(link, answer);
+        assert_eq!(handed, [link]);
+        assert_eq!(queue.entries()[0].message, now);
+        let mut restarted = ArchiveQueue::default();
+        for kept in queue.kept() {
+            restarted.restore(kept);
+        }
+        assert_eq!(restarted.entries()[0].message, after_restart);
+        assert!(restarted.next_job(1).is_none());
+    }
+    for other in [
+        "https://exhentai.org/a.torrent",
+        "magnet:?xt=urn:btih:short",
+        "-a Calculator",
+    ] {
+        assert!(!open_torrent(other, |_| panic!("handed over {other}")));
+    }
 }

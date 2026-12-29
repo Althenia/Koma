@@ -10,8 +10,8 @@ use std::{fs, io::Cursor};
 
 fn book(n: usize) -> Gallery {
     Gallery {
-        site: Site::Eh,
-        url: format!("https://e-hentai.org/g/{n}/abc/"),
+        site: Site::Ex,
+        url: format!("https://exhentai.org/g/{n}/abc/"),
         title: format!("雲と汽車 {n}"),
         cover: String::new(),
         pages: 2,
@@ -26,19 +26,17 @@ fn page() -> Result<Vec<u8>> {
 }
 
 #[test]
-fn one_forum_login_serves_both_gallery_hosts_and_never_nh() {
+fn a_forum_login_serves_exhentai_and_never_nhentai() {
     let forum = json!({"cookie":"ipb_member_id=42; ipb_pass_hash=example; igneous=sample"});
     let nh = json!({"access_token":"example"});
-    for host in [Site::Eh, Site::Ex] {
-        assert_eq!(
-            account::header(host, &forum),
-            Some((
-                "Cookie",
-                "ipb_member_id=42; ipb_pass_hash=example; igneous=sample".into()
-            ))
-        );
-        assert!(account::header(host, &nh).is_none());
-    }
+    assert_eq!(
+        account::header(Site::Ex, &forum),
+        Some((
+            "Cookie",
+            "ipb_member_id=42; ipb_pass_hash=example; igneous=sample".into()
+        ))
+    );
+    assert!(account::header(Site::Ex, &nh).is_none());
     assert!(account::header(Site::Nh, &forum).is_none());
     assert_eq!(
         account::header(Site::Nh, &nh),
@@ -53,9 +51,7 @@ fn malformed_credentials_are_not_request_headers() {
         "other=1",
         "ipb_member_id=1; ipb_pass_hash=a\r\nX-Test: no",
     ] {
-        for host in [Site::Eh, Site::Ex] {
-            assert!(account::header(host, &json!({"cookie":bad})).is_none());
-        }
+        assert!(account::header(Site::Ex, &json!({"cookie":bad})).is_none());
     }
     for bad in ["", "\n", "bad\r\nX-Test: no"] {
         assert!(account::header(Site::Nh, &json!({"access_token":bad})).is_none());
@@ -114,7 +110,7 @@ fn suggestions_deduplicate_by_namespace_and_query_can_span_title_and_artist() {
 
 #[test]
 fn overlapping_pages_do_not_repeat_a_gallery() {
-    let found = interleave_results(&[(Site::Eh, vec![book(1), book(2), book(2), book(3)])]);
+    let found = interleave_results(&[(Site::Ex, vec![book(1), book(2), book(2), book(3)])]);
     assert_eq!(
         found.iter().map(|g| g.url.clone()).collect::<Vec<_>>(),
         [book(1).url, book(2).url, book(3).url]

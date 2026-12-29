@@ -1,133 +1,197 @@
+use super::canvas::{FOOTER, HEADER, PANEL};
 use super::*;
+use koma_desktop::options::neighbor;
 use std::{cell::Cell, rc::Rc};
 
-type Switch = (
-    &'static str,
-    &'static str,
-    fn(&mut ReaderOptions) -> &mut bool,
-);
-type Cycle = (
-    &'static str,
-    &'static str,
-    &'static [u8],
-    fn(&mut ReaderOptions) -> &mut u8,
-);
+pub(super) fn arrows(rtl: bool) -> (&'static str, &'static str) {
+    if rtl { ("←", "→") } else { ("→", "←") }
+}
 
-fn bar(t: Theme) -> Div {
-    row()
-        .w_full()
-        .flex_none()
+pub(super) fn chip(t: Theme) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .h(px(34.))
+        .min_w(px(34.))
         .px(px(12.))
-        .h(px(48.))
-        .bg(rgb(t.surface))
-        .border_1()
-        .border_color(rgb(t.rule))
-        .rounded(px(8.))
-        .text_color(rgb(t.ink))
+        .rounded(px(4.))
+        .bg(rgb(t.hover))
 }
 
-pub(super) fn chosen(selected: bool) -> ButtonKind {
-    if selected {
-        ButtonKind::Selected
-    } else {
-        ButtonKind::Quiet
-    }
+fn at(page: usize, total: usize) -> f32 {
+    page.saturating_sub(1) as f32 / total.saturating_sub(1).max(1) as f32
 }
+
+fn shade(t: Theme) -> Div {
+    div()
+        .w_full()
+        .bg(rgba(t.ground << 8 | 0xf0))
+        .text_color(rgb(t.ink))
+        .occlude()
+}
+
+const FLOWS: [PageFlow; 3] = [PageFlow::One, PageFlow::Two, PageFlow::Scroll];
+pub(super) const DIRECTIONS: [(Direction, &str, &str); 3] = [
+    (Direction::RightToLeft, "reader-rtl", "Right to left"),
+    (Direction::LeftToRight, "reader-ltr", "Left to right"),
+    (Direction::Down, "reader-down", "Down"),
+];
+const FITS: [ReaderFit; 2] = [ReaderFit::Contain, ReaderFit::Width];
+pub(super) const INTERVALS: [u32; 9] = [1, 2, 3, 5, 8, 10, 15, 30, 60];
+
+pub(super) type Field = fn(&mut ReaderOptions) -> &mut u8;
+pub(super) type Flag = fn(&mut ReaderOptions) -> &mut bool;
 
 impl Desk {
+    pub(super) fn folio(&self, g: &Gallery, page: usize) -> String {
+        let mut pages = self
+            .mode()
+            .pages(page, g.pages, self.lib.reader.first_alone);
+        pages.sort_unstable();
+        pages
+            .iter()
+            .map(usize::to_string)
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+    pub(super) fn reader_choice(
+        &self,
+        cx: &Context<Self>,
+        id: &'static str,
+        label: &'static str,
+        items: Vec<MenuItem>,
+    ) -> AnyElement {
+        let open = self.layer_open(id);
+        let trigger = self.drop_word(cx, id, label, open, move |s, w, cx| {
+            s.toggle_layer(id, w, cx)
+        });
+        let list = open.then(|| {
+            let menu = self.menu(cx, format!("{id}-menu"), items);
+            deferred(
+                anchored()
+                    .snap_to_window_with_margin(px(8.))
+                    .child(self.popover(Some(220.), menu)),
+            )
+        });
+        column().child(trigger).children(list).into_any_element()
+    }
+    fn set_flow(&mut self, flow: PageFlow) {
+        let fit = self.mode().fit(self.lib.fit);
+        self.set_mode(self.mode().with_flow(flow, self.lib.rtl, fit));
+    }
+    pub(super) fn set_direction(&mut self, direction: Direction) {
+        let fit = self.mode().fit(self.lib.fit);
+        self.set_mode(self.mode().with_direction(direction, fit));
+    }
+    fn set_fit(&mut self, fit: ReaderFit) {
+        let m = self.mode();
+        self.lib.fit = fit;
+        self.set_mode(ReadingMode::paged(m.spread(), m.rtl(), fit));
+    }
     pub(super) fn reader_header(&self, g: &Gallery, cx: &Context<Self>) -> AnyElement {
         let t = self.theme();
-        let playing = self.reader.automatic;
-        let p = self.reader.seek.unwrap_or(self.page);
-        let folio = if self
-            .mode()
-            .pages(p, g.pages, self.lib.reader.first_alone)
-            .len()
-            == 2
-        {
-            format!("Page {p}–{} / {}", p + 1, g.pages)
+        let m = self.mode();
+        let narrow = self.narrow();
+        let mut words = row().flex_shrink_0().gap(px(26.)).text_color(rgb(t.second));
+        let flow = if narrow {
+            "Options"
         } else {
-            format!("Page {p} / {}", g.pages)
+            match m.flow() {
+                PageFlow::One => "One page",
+                PageFlow::Two => "Two pages",
+                PageFlow::Scroll => "Scroll",
+            }
         };
-        bar(t)
-            .child(self.icon_button(cx, "reader-back", Icon::Back, "Back · Esc", Self::back))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(g.title.clone()),
-            )
-            .when(self.viewport.0 >= 900., |el| {
-                let mut badge = g.site.name().to_string();
-                if g.effective_language().is_some() {
-                    badge.push_str(&format!(" · {}", g.language_code()));
-                }
-                el.child(
-                    div()
-                        .px(px(8.))
-                        .py(px(2.))
-                        .rounded(px(4.))
-                        .bg(rgb(t.surface_1))
-                        .border_1()
-                        .border_color(rgb(t.rule))
-                        .text_size(px(12.))
-                        .text_color(rgb(t.muted))
-                        .child(badge),
-                )
-            })
-            .when(self.viewport.0 >= 720., |el| {
-                el.child(
-                    div()
-                        .font_family(theme::PIXEL)
-                        .px(px(8.))
-                        .py(px(2.))
-                        .rounded(px(4.))
-                        .bg(rgb(t.surface_1))
-                        .border_1()
-                        .border_color(rgb(t.rule))
-                        .text_size(px(12.))
-                        .text_color(rgb(t.ink))
-                        .child(folio),
-                )
-            })
-            .child(self.icon_button(
+        words = words.child(
+            self.drop_word(cx, "reader-options", flow, false, |s, w, cx| {
+                s.open_panel(Panel::Options, w, cx)
+            }),
+        );
+        if !narrow {
+            let direction = DIRECTIONS
+                .iter()
+                .find(|d| d.0 == m.direction())
+                .map_or("Down", |d| d.2);
+            words = words.child(
+                self.reader_choice(
+                    cx,
+                    "reader-direction",
+                    direction,
+                    DIRECTIONS
+                        .iter()
+                        .map(|&(value, id, label)| {
+                            MenuItem::new(id, label, move |s, _, _| s.set_direction(value))
+                                .on(value == m.direction())
+                        })
+                        .collect(),
+                ),
+            );
+            if !m.continuous() {
+                let fit = m.fit(self.lib.fit);
+                let label = |fit| {
+                    if fit == ReaderFit::Width {
+                        "Fit width"
+                    } else {
+                        "Fit height"
+                    }
+                };
+                words = words.child(
+                    self.reader_choice(
+                        cx,
+                        "reader-fit",
+                        label(fit),
+                        FITS.map(|value| {
+                            MenuItem::new(label(value), label(value), move |s, _, _| {
+                                s.set_fit(value)
+                            })
+                            .on(value == fit)
+                        })
+                        .into(),
+                    ),
+                );
+            }
+            words = words.child(self.button(
                 cx,
                 "reader-auto",
-                if playing { Icon::Pause } else { Icon::Play },
-                if playing {
-                    "Stop automatic reading"
+                ButtonKind::Quiet,
+                if self.reader.automatic {
+                    "Stop turning"
                 } else {
-                    "Start automatic reading"
+                    "Turn by itself"
                 },
                 |s, _, _| s.reader.play(!s.reader.automatic),
-            ))
-            .child(
-                self.icon_button(cx, "reader-strip", Icon::Grid, "Thumbnails", |s, w, cx| {
-                    s.open_panel(Panel::Strip, w, cx)
-                }),
-            )
-            .child(self.icon_button(
+            ));
+        }
+        words = words.child(self.drop_word(
+            cx,
+            "reader-tools",
+            "This page",
+            self.reader.panel == Panel::Tools,
+            |s, w, cx| {
+                if !s.close_reader_panel(w, cx) {
+                    s.open_page_menu(None, w, cx);
+                }
+            },
+        ));
+        shade(t)
+            .id("reader-header")
+            .on_mouse_move(cx.listener(|s, _, _, _| s.reader.moved = Some(Instant::now())))
+            .flex()
+            .items_center()
+            .h(px(HEADER))
+            .px(px(self.pad()))
+            .gap(px(24.))
+            .child(self.action(
                 cx,
-                "reader-options",
-                Icon::Settings,
-                "Reading options",
-                |s, w, cx| s.open_panel(Panel::Options, w, cx),
+                "reader-back",
+                ButtonKind::Quiet,
+                Icon::Back,
+                "Back",
+                Self::back,
             ))
-            .child(self.icon_button(
-                cx,
-                "reader-tools",
-                Icon::More,
-                "Page actions · Shift+F10",
-                |s, w, cx| s.open_panel(Panel::Tools, w, cx),
-            ))
-            .child(
-                self.icon_button(cx, "reader-hide", Icon::Eye, "Hide controls", |s, w, cx| {
-                    w.focus(&s.focus, cx);
-                    s.reader.toggle_controls(false);
-                }),
-            )
+            .child(heading(g.title.clone(), 18.).flex_1().min_w_0().truncate())
+            .child(words)
             .into_any_element()
     }
     fn seek_bar(&self, g: &Gallery, cx: &Context<Self>) -> AnyElement {
@@ -135,7 +199,7 @@ impl Desk {
         let total = g.pages;
         let page = self.reader.seek.unwrap_or(self.page);
         let rtl = self.mode().rtl();
-        let fraction = page.saturating_sub(1) as f32 / total.saturating_sub(1).max(1) as f32;
+        let fraction = at(page, total);
         let bounds = Rc::new(Cell::new((0f32, 1f32)));
         let painted = bounds.clone();
         let seek = move |x: Pixels| {
@@ -145,14 +209,18 @@ impl Desk {
         let down = seek.clone();
         let drag = seek.clone();
         let release = seek.clone();
+        let hover = seek.clone();
+        let preview = self
+            .reader
+            .seek
+            .or(self.reader.hover)
+            .map(|p| p.clamp(1, total.max(1)));
         div()
             .relative()
-            .flex_1()
-            .min_w(px(64.))
-            .h(px(32.))
+            .w_full()
+            .h(px(14.))
             .flex()
             .items_center()
-            .px(px(8.))
             .on_children_prepainted(move |rects, _, _| {
                 if let Some(rect) = rects.first() {
                     painted.set((f32::from(rect.origin.x), f32::from(rect.size.width).max(1.)));
@@ -162,34 +230,19 @@ impl Desk {
                 div()
                     .relative()
                     .w_full()
-                    .h(px(5.))
-                    .rounded(px(3.))
-                    .bg(rgb(t.surface_2))
-                    .border_1()
-                    .border_color(rgb(t.rule))
+                    .h(px(3.))
+                    .bg(rgb(t.selected))
                     .child(
                         div()
                             .absolute()
                             .h_full()
-                            .rounded(px(3.))
                             .w(relative(fraction))
-                            .bg(rgb(t.primary))
+                            .bg(rgb(t.accent))
                             .when(rtl, |el| el.right_0()),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .top(px(-5.))
-                            .left(relative(if rtl { 1. - fraction } else { fraction }))
-                            .ml(px(-7.))
-                            .size(px(14.))
-                            .rounded_full()
-                            .bg(rgb(t.primary))
-                            .border_2()
-                            .border_color(rgb(t.surface)),
                     ),
             )
             .id("reader-seek")
+            .accessibility_id("reader-seek")
             .role(Role::Slider)
             .aria_label("Page")
             .aria_min_numeric_value(1.)
@@ -199,9 +252,9 @@ impl Desk {
             .aria_orientation(Orientation::Horizontal)
             .track_focus(&self.reader.seek_focus)
             .tab_stop(true)
-            .border_2()
-            .border_color(rgb(t.surface_1))
-            .focus_visible(move |el| el.border_color(rgb(t.focus)))
+            .border_1()
+            .border_color(transparent_black())
+            .focus_visible(move |el| el.border_color(rgb(t.accent)))
             .cursor_pointer()
             .on_mouse_down(
                 MouseButton::Left,
@@ -214,8 +267,18 @@ impl Desk {
                 }),
             )
             .on_mouse_move(cx.listener(move |s, e: &MouseMoveEvent, _, cx| {
+                s.reader.moved = Some(Instant::now());
                 if e.dragging() && s.reader.seek.is_some() {
                     s.reader.seek = Some(drag(e.position.x));
+                    cx.notify();
+                } else if s.reader.hover != Some(hover(e.position.x)) {
+                    s.reader.hover = Some(hover(e.position.x));
+                    cx.notify();
+                }
+            }))
+            .on_hover(cx.listener(|s, over: &bool, _, cx| {
+                if !over {
+                    s.reader.hover = None;
                     cx.notify();
                 }
             }))
@@ -250,553 +313,405 @@ impl Desk {
                 cx.notify();
                 cx.stop_propagation();
             }))
+            .when_some(preview, |el, p| {
+                el.child(self.seek_preview(
+                    g,
+                    p,
+                    if rtl { 1. - at(p, total) } else { at(p, total) },
+                ))
+            })
             .into_any_element()
     }
-    pub(super) fn reader_footer(&self, g: &Gallery, cx: &Context<Self>) -> AnyElement {
-        let m = self.mode();
+    fn seek_preview(&self, g: &Gallery, page: usize, at: f32) -> Div {
         let t = self.theme();
+        let mut picture = div().w(px(96.)).h(px(136.)).bg(rgb(t.selected));
+        if let Some(image) = self.page_picture(g, page, 96.) {
+            picture = picture.child(img(image).size_full().object_fit(ObjectFit::Contain));
+        }
+        div()
+            .absolute()
+            .bottom(px(96.))
+            .left(relative(at))
+            .ml(px(-104. * at))
+            .w(px(104.))
+            .flex()
+            .flex_col()
+            .items_center()
+            .p(px(4.))
+            .bg(rgb(t.raised))
+            .child(picture)
+            .child(folio_num(page.to_string(), 12.))
+    }
+    pub(super) fn reader_footer(&self, g: &Gallery, cx: &Context<Self>) -> AnyElement {
+        let t = self.theme();
+        let rtl = self.mode().rtl();
         let p = self.reader.seek.unwrap_or(self.page);
-        let label = if m.pages(p, g.pages, self.lib.reader.first_alone).len() == 2 {
-            format!("{p}–{} / {}", p + 1, g.pages)
-        } else {
-            format!("{p} / {}", g.pages)
-        };
-        let fit = m.fit(self.lib.fit);
-        let mut footer = bar(t)
+        let visible = self.mode().pages(p, g.pages, self.lib.reader.first_alone);
+        let number = if self.narrow() { 90. } else { 150. };
+        let room = self.viewport.0 - 2. * self.pad() - number - 72. - 20.;
+        let count = (((room + 2.) / 52.).floor() as usize).clamp(1, 21);
+        let mut strip = div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .justify_center()
+            .gap(px(2.))
+            .when(rtl, |el| el.flex_row_reverse());
+        for n in strip_pages(p, g.pages, count) {
+            let current = visible.contains(&n);
+            let mut thumb = self
+                .labeled_trigger(
+                    format!("strip-{n}"),
+                    format!("{} {n}", self.tr("Open page")),
+                    false,
+                    cx,
+                    move |s, _, _| s.goto_page(n),
+                )
+                .aria_selected(current)
+                .w(px(50.))
+                .h(px(72.))
+                .flex_shrink_0()
+                .border_color(rgb(if current { t.accent } else { t.ground }))
+                .bg(rgb(t.raised))
+                .when(!current, |el| el.opacity(0.55).hover(|h| h.opacity(1.)));
+            thumb = match self.page_picture(g, n, 50.) {
+                Some(image) => thumb.child(img(image).size_full().object_fit(ObjectFit::Cover)),
+                None => thumb.child(folio_num(n.to_string(), 12.)),
+            };
+            strip = strip.child(thumb);
+        }
+        let position = self
+            .labeled_trigger("reader-position", "All pages", true, cx, |s, w, cx| {
+                s.open_panel(Panel::Pages, w, cx)
+            })
+            .w(px(number))
+            .flex_shrink_0()
+            .child(heading(self.folio(g, p), 22.).text_color(rgb(t.accent)))
+            .child(
+                folio_num(format!("{} {}", self.tr("of"), g.pages), 14.).text_color(rgb(t.third)),
+            );
+        let turns = row()
+            .flex_shrink_0()
+            .gap(px(4.))
             .child(self.icon_button(
                 cx,
                 "reader-left",
                 Icon::Left,
-                if m.rtl() {
+                if rtl {
                     "Next · Left"
                 } else {
                     "Previous · Left"
                 },
                 |s, _, _| s.turn(-1),
             ))
+            .child(position)
             .child(self.icon_button(
                 cx,
                 "reader-right",
                 Icon::Right,
-                if m.rtl() {
+                if rtl {
                     "Previous · Right"
                 } else {
                     "Next · Right"
                 },
                 |s, _, _| s.turn(1),
-            ))
+            ));
+        shade(t)
+            .id("reader-footer")
+            .on_mouse_move(cx.listener(|s, _, _, _| s.reader.moved = Some(Instant::now())))
+            .flex()
+            .flex_col()
+            .h(px(FOOTER))
+            .px(px(self.pad()))
+            .py(px(14.))
+            .gap(px(8.))
+            .child(row().gap(px(20.)).child(turns).child(strip))
+            .child(self.seek_bar(g, cx))
+            .into_any_element()
+    }
+    pub(super) fn side_panel(
+        &self,
+        cx: &Context<Self>,
+        title: &'static str,
+        body: Div,
+    ) -> AnyElement {
+        let t = self.theme();
+        column()
+            .absolute()
+            .top_0()
+            .right_0()
+            .bottom_0()
+            .w(px(PANEL.min(self.viewport.0)))
+            .occlude()
+            .bg(rgba(t.raised << 8 | 0xfa))
+            .text_color(rgb(t.ink))
+            .child(
+                row()
+                    .flex_none()
+                    .justify_between()
+                    .pt(px(20.))
+                    .px(px(28.))
+                    .pb(px(8.))
+                    .child(heading(title, 24.))
+                    .child(self.icon_button(
+                        cx,
+                        "reader-close",
+                        Icon::Close,
+                        "Close",
+                        |s, w, cx| {
+                            s.reader.capture = None;
+                            s.close_reader_panel(w, cx);
+                        },
+                    )),
+            )
             .child(
                 div()
-                    .font_family(theme::PIXEL)
-                    .flex_none()
-                    .child(
-                        self.button(cx, "reader-jump", ButtonKind::Quiet, label, |s, w, cx| {
-                            s.open_panel(Panel::Jump, w, cx)
-                        }),
-                    ),
-            )
-            .child(self.seek_bar(g, cx));
-        if self.viewport.0 >= 1000. {
-            footer = footer
-                .child(
-                    self.icon_button(cx, "reader-less", Icon::Minus, "Zoom out", |s, _, _| {
-                        s.zoom(s.reader.zoom / 1.2)
-                    }),
-                )
-                .child(self.button(
-                    cx,
-                    "reader-zoom",
-                    ButtonKind::Quiet,
-                    format!("{:.0}%", self.reader.zoom * 100.),
-                    |s, _, _| s.zoom(1.),
-                ))
-                .child(
-                    self.icon_button(cx, "reader-more", Icon::Plus, "Zoom in", |s, _, _| {
-                        s.zoom(s.reader.zoom * 1.2)
-                    }),
-                );
-        }
-        footer
-            .child(self.button(
-                cx,
-                "reader-spread",
-                chosen(m.spread()),
-                if m.spread() {
-                    "Spread"
-                } else if m.continuous() {
-                    "Scroll"
-                } else {
-                    "Single"
-                },
-                |s, _, _| s.toggle_spread(),
-            ))
-            .child(self.button(
-                cx,
-                "reader-rtl",
-                chosen(m.rtl()),
-                if m.rtl() {
-                    "RTL"
-                } else if m == ReadingMode::Vertical {
-                    "Down"
-                } else {
-                    "LTR"
-                },
-                |s, _, _| s.set_mode(s.mode().reverse()),
-            ))
-            .child(self.button(
-                cx,
-                "reader-fit",
-                ButtonKind::Secondary,
-                if fit == ReaderFit::Width {
-                    "Fit width"
-                } else {
-                    "Fit page"
-                },
-                |s, _, _| s.toggle_fit(),
-            ))
-            .into_any_element()
-    }
-    fn jump_controls(&self, g: &Gallery, cx: &Context<Self>) -> Div {
-        let t = self.theme();
-        let total = g.pages.max(1);
-        let current = self.page.clamp(1, total);
-        let mut steppers = row().flex_wrap().items_center().gap(px(6.));
-        for (id, label, n) in [
-            ("first", "First", 1),
-            ("minus-ten", "−10", current.saturating_sub(10).max(1)),
-            ("minus-one", "−1", current.saturating_sub(1).max(1)),
-        ] {
-            steppers = steppers.child(self.button(
-                cx,
-                format!("reader-{id}"),
-                ButtonKind::Secondary,
-                label,
-                move |s, w, cx| {
-                    s.close_reader_panel(w, cx);
-                    s.goto_page(n);
-                },
-            ));
-        }
-        steppers = steppers.child(
-            div()
-                .font_family(theme::PIXEL)
-                .text_size(px(13.))
-                .px(px(10.))
-                .py(px(5.))
-                .rounded(px(6.))
-                .bg(rgb(t.surface_2))
-                .border_1()
-                .border_color(rgb(t.primary))
-                .text_color(rgb(t.ink))
-                .child(format!("Page {current} / {total}")),
-        );
-        for (id, label, n) in [
-            ("plus-one", "+1", current.saturating_add(1).min(total)),
-            ("plus-ten", "+10", current.saturating_add(10).min(total)),
-            ("last", "Last", total),
-        ] {
-            steppers = steppers.child(self.button(
-                cx,
-                format!("reader-{id}"),
-                ButtonKind::Secondary,
-                label,
-                move |s, w, cx| {
-                    s.close_reader_panel(w, cx);
-                    s.goto_page(n);
-                },
-            ));
-        }
-        let mut percents = row().flex_wrap().gap(px(6.)).child(meta("Chapters", t));
-        for pct in [25usize, 50, 75] {
-            let n = ((total * pct) / 100).clamp(1, total);
-            percents = percents.child(self.button(
-                cx,
-                format!("jump-pct-{pct}"),
-                chosen(n == current),
-                format!("{pct}% · p.{n}"),
-                move |s, w, cx| {
-                    s.close_reader_panel(w, cx);
-                    s.goto_page(n);
-                },
-            ));
-        }
-        let mut stops = page_stops(current, total);
-        if self.mode().rtl() {
-            stops.reverse();
-        }
-        let mut numbered = row().flex_wrap().gap(px(6.));
-        for n in stops {
-            numbered = numbered.child(self.button(
-                cx,
-                format!("jump-stop-{n}"),
-                chosen(n == current),
-                n.to_string(),
-                move |s, w, cx| {
-                    s.close_reader_panel(w, cx);
-                    s.goto_page(n);
-                },
-            ));
-        }
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .child(steppers)
-            .child(percents)
-            .child(numbered)
-    }
-    pub(super) fn reader_panel(&self, g: &Gallery, cx: &Context<Self>) -> AnyElement {
-        let t = self.theme();
-        let panel = self.reader.panel;
-        let (title, content) = match panel {
-            Panel::Jump => (
-                format!("Go to page · 1–{}", g.pages),
-                self.jump_controls(g, cx).into_any_element(),
-            ),
-            Panel::Strip => ("Pages".into(), self.filmstrip(g, cx)),
-            Panel::Guide => return self.guide(cx),
-            Panel::Bindings => ("Reader shortcuts".into(), self.binding_controls(cx)),
-            Panel::Inspect => return self.inspect_page(g, cx),
-            Panel::Tools => (
-                format!("Page {}", self.reader.selected),
-                self.page_tools(g, cx),
-            ),
-            Panel::Options => ("Reading options".into(), self.reader_defaults(cx)),
-            Panel::Closed => return div().into_any_element(),
-        };
-        let mut overlay = div()
-            .absolute()
-            .inset_0()
-            .occlude()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(div().absolute().inset_0().on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|s, _, w, cx| {
-                    s.close_reader_panel(w, cx);
-                }),
-            ));
-        if self.reader.capture.is_some() {
-            overlay = self.side_input(overlay, cx);
-        }
-        let menu = if self.reader.capture.is_some() {
-            self.side_input(div(), cx)
-        } else {
-            div()
-        };
-        overlay
-            .child(
-                menu.id(format!(
-                    "reader-menu-{}-{}",
-                    panel as u8,
-                    self.reader.capture.is_some()
-                ))
-                .occlude()
-                .w(px((self.viewport.0 - 32.).clamp(240., 584.)))
-                .max_h(px((self.viewport.1 - 32.).max(160.)))
-                .overflow_y_scroll()
-                .bg(rgb(t.surface_1))
-                .text_color(rgb(t.ink))
-                .border_1()
-                .border_color(rgb(t.rule))
-                .rounded(px(8.))
-                .p(px(16.))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(12.))
-                        .child(row().justify_between().child(heading(title, 18.)).child(
-                            self.icon_button(
-                                cx,
-                                "reader-close",
-                                Icon::Close,
-                                "Close · Esc",
-                                |s, w, cx| {
-                                    s.close_reader_panel(w, cx);
-                                },
-                            ),
-                        ))
-                        .when(!self.reader.notice.is_empty(), |el| {
-                            el.child(meta(self.reader.notice.clone(), t))
-                        })
-                        .child(content),
-                ),
+                    .id(title)
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px(px(28.))
+                    .pb(px(20.))
+                    .child(body),
             )
             .into_any_element()
     }
-    pub(in crate::ui) fn reader_defaults(&self, cx: &Context<Self>) -> AnyElement {
-        let t = self.theme();
-        let o = &self.lib.reader;
+    pub(super) fn number(
+        &self,
+        cx: &Context<Self>,
+        id: &'static str,
+        unit: &'static str,
+        values: &'static [u32],
+        field: Field,
+    ) -> AnyElement {
+        let value = u32::from(*field(&mut self.lib.reader.clone()));
+        self.stepper(cx, id, format!("{value}{unit}"), move |s, delta, _, _| {
+            *field(&mut s.lib.reader) = neighbor(values, value, delta) as u8;
+            s.reader.reset_position();
+            s.save();
+        })
+    }
+    pub(super) fn count_row(
+        &self,
+        cx: &Context<Self>,
+        id: &'static str,
+        label: &'static str,
+        unit: &'static str,
+        values: &'static [u32],
+        field: Field,
+    ) -> AnyElement {
+        setting_row(
+            label,
+            "",
+            self.number(cx, id, unit, values, field),
+            self.theme(),
+        )
+    }
+    pub(super) fn flag_row(
+        &self,
+        cx: &Context<Self>,
+        id: &'static str,
+        label: &'static str,
+        field: Flag,
+    ) -> AnyElement {
+        let on = *field(&mut self.lib.reader.clone());
+        setting_row(
+            label,
+            "",
+            self.switch(cx, id, label, on, move |s, _, _| {
+                if id == "reader-letters"
+                    && !on
+                    && ["a", "d"]
+                        .iter()
+                        .any(|key| s.lib.reader.command(key).is_some())
+                {
+                    s.reader.notice = "Clear A and D in reader shortcuts first.".into();
+                    s.status.clone_from(&s.reader.notice);
+                    return;
+                }
+                *field(&mut s.lib.reader) = !on;
+                if id == "reader-auto-webtoon" {
+                    s.reader.webtoon = s.active.as_ref().is_some_and(|g| s.lib.reader.webtoon(g));
+                }
+                s.reader.reset_position();
+                s.save();
+            }),
+            self.theme(),
+        )
+    }
+    pub(super) fn flow_row(&self, cx: &Context<Self>) -> AnyElement {
+        let flow = self.mode().flow();
+        setting_row(
+            "Pages",
+            "",
+            self.choices(
+                cx,
+                "reader-flow",
+                &["One", "Two", "Scroll"],
+                FLOWS.iter().position(|f| *f == flow).unwrap_or(0),
+                |s, i, _, _| s.set_flow(FLOWS[i]),
+            ),
+            self.theme(),
+        )
+    }
+    pub(super) fn fit_row(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let m = self.mode();
-        let mut modes = row().flex_wrap();
-        for mode in ReadingMode::ALL {
-            modes = modes.child(self.button(
-                cx,
-                format!("read-mode-{mode:?}"),
-                chosen(m == mode),
-                mode.label(),
-                move |s, _, _| s.set_mode(mode),
-            ));
-        }
-        let mut group = div()
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .child(meta(
-                if self.portrait() {
-                    "Page layout · Portrait"
-                } else {
-                    "Page layout · Landscape"
-                },
+        (!m.continuous()).then(|| {
+            setting_row(
+                "Fit",
+                "",
+                self.pick(
+                    cx,
+                    "reader-fit-choice",
+                    "Fit",
+                    vec![
+                        ("fit-page".into(), self.tr("Whole page").to_string()),
+                        ("fit-width".into(), self.tr("Fit width").to_string()),
+                    ],
+                    FITS.iter()
+                        .position(|f| *f == m.fit(self.lib.fit))
+                        .unwrap_or(0),
+                    |s, i, _, _| s.set_fit(FITS[i]),
+                ),
+                self.theme(),
+            )
+        })
+    }
+    pub(super) fn options_panel(&self, cx: &Context<Self>) -> AnyElement {
+        let t = self.theme();
+        let direction = self.mode().direction();
+        let automatic = self.reader.automatic;
+        let seconds = u32::from(self.lib.reader.seconds);
+        let body = column()
+            .child(self.flow_row(cx))
+            .child(setting_row(
+                "Direction",
+                "",
+                self.pick(
+                    cx,
+                    "reader-direction-choice",
+                    "Direction",
+                    DIRECTIONS
+                        .map(|(_, id, label)| (id.to_string(), self.tr(label).to_string()))
+                        .to_vec(),
+                    DIRECTIONS
+                        .iter()
+                        .position(|d| d.0 == direction)
+                        .unwrap_or(0),
+                    |s, i, _, _| s.set_direction(DIRECTIONS[i].0),
+                ),
                 t,
             ))
-            .child(modes);
-        let mut shape = row().flex_wrap().child(meta("Use layout for", t));
-        for (kind, label) in [
-            (ReaderShape::Window, "Window shape"),
-            (ReaderShape::Portrait, "Portrait"),
-            (ReaderShape::Landscape, "Landscape"),
-        ] {
-            shape = shape.child(self.button(
+            .children(self.fit_row(cx))
+            .child(self.flag_row(cx, "reader-solo", "Cover stands alone", |o| {
+                &mut o.first_alone
+            }))
+            .child(self.count_row(
                 cx,
-                format!("shape-{kind:?}"),
-                chosen(o.shape == kind),
-                label,
-                move |s, _, _| {
-                    s.lib.reader.shape = kind;
-                    s.reader.reset_position();
-                    s.save();
-                },
-            ));
-        }
-        group = group.child(shape);
-        if self.page > 0 {
-            group = group.child(self.button(
+                "reader-gap",
+                "Space between pages",
+                "",
+                &[0, 4, 8, 12, 16, 24, 32],
+                |o| &mut o.space,
+            ))
+            .child(self.count_row(
                 cx,
-                "reader-bindings",
-                ButtonKind::Secondary,
-                "Keyboard and mouse shortcuts",
-                |s, w, cx| s.open_panel(Panel::Bindings, w, cx),
-            ));
-        }
-        let mut toggles = row().flex_wrap();
-        let switches: [Switch; 18] = [
-            ("per-shape-width", "Separate widths", |o| {
-                &mut o.separate_widths
-            }),
-            ("turn-fade", "Animate turns", |o| &mut o.page_animation),
-            ("double-zoom", "Double-click zoom", |o| &mut o.double_zoom),
-            ("drag-zoom", "Double-tap and drag zoom", |o| {
-                &mut o.drag_zoom
-            }),
-            ("enlarge", "Enlarge small images", |o| &mut o.auto_enlarge),
-            ("suppress", "Ignore taps while scrolling", |o| {
-                &mut o.suppress_taps
-            }),
-            ("bottom-menu", "Both bars at bottom", |o| &mut o.bottom_menu),
-            ("invert-wheel", "Reverse wheel", |o| &mut o.invert_wheel),
-            ("mouse-side", "Mouse side buttons", |o| &mut o.side_buttons),
-            ("letters", "Turn with A and D", |o| &mut o.letter_turns),
-            ("auto-next", "Auto-read next book", |o| &mut o.auto_next),
-            ("solo", "First page alone", |o| &mut o.first_alone),
-            ("auto-webtoon", "Detect webtoons", |o| &mut o.auto_webtoon),
-            ("orientation", "Separate portrait layout", |o| {
-                &mut o.by_orientation
-            }),
-            ("immersion", "Hide controls", |o| &mut o.immersive),
-            ("position", "Show page number", |o| &mut o.show_position),
-            ("awake", "Keep screen awake", |o| &mut o.keep_awake),
-            ("auto-scroll", "Auto-scroll instead of turns", |o| {
-                &mut o.auto_scroll
-            }),
-        ];
-        let mut current_options = o.clone();
-        for (id, label, field) in switches {
-            let enabled = *field(&mut current_options);
-            toggles = toggles.child(self.button(
-                cx,
-                format!("reader-{id}"),
-                chosen(enabled),
-                label,
-                move |s, _, _| {
-                    if id == "letters"
-                        && !enabled
-                        && ["a", "d"]
-                            .iter()
-                            .any(|key| s.lib.reader.command(key).is_some())
-                    {
-                        s.reader.notice = "Clear A and D in reader shortcuts first.".into();
-                        s.status.clone_from(&s.reader.notice);
-                        return;
-                    }
-                    *field(&mut s.lib.reader) = !enabled;
-                    if id == "auto-webtoon" {
-                        s.reader.webtoon =
-                            s.active.as_ref().is_some_and(|g| s.lib.reader.webtoon(g));
-                    }
-                    s.reader.reset_position();
-                    s.save();
-                },
-            ));
-        }
-        group = group.child(toggles);
-        let mut turns = row().flex_wrap().child(meta("Turn by", t));
-        for (kind, label) in [
-            (TurnBy::Image, "Image"),
-            (TurnBy::Screen, "Screen"),
-            (TurnBy::Adaptive, "Adaptive"),
-        ] {
-            turns = turns.child(self.button(
-                cx,
-                format!("reader-turn-{kind:?}"),
-                chosen(kind == o.turn_by),
-                label,
-                move |s, _, _| {
-                    s.lib.reader.turn_by = kind;
-                    s.save();
-                },
-            ));
-        }
-        group = group.child(turns);
-        let mut settings = row().flex_wrap();
-        let cycles: [Cycle; 13] = [
-            (
-                "edge-width",
-                "Gesture edge (px)",
-                &[0, 8, 16, 24, 32, 48, 64],
-                |o| &mut o.edge_width,
-            ),
-            (
-                "global-width",
-                "Global width (%)",
-                &[100, 90, 80, 70, 60, 50, 40],
-                |o| &mut o.global_width,
-            ),
-            (
-                "online-distance",
-                "Online screens",
-                &[0, 1, 2, 3, 4, 6, 8, 12, 16],
-                |o| &mut o.online_screens,
-            ),
-            (
-                "local-distance",
-                "Local screens",
-                &[0, 1, 2, 3, 4, 6, 8, 12, 16],
-                |o| &mut o.local_screens,
-            ),
-            (
-                "delay",
-                "Interval (s)",
-                &[1, 2, 3, 5, 10, 15, 30, 60],
-                |o| &mut o.seconds,
-            ),
-            ("light", "Brightness (%)", &[100, 85, 70, 55, 40, 25], |o| {
-                &mut o.brightness
-            }),
-            ("gap", "Gap (px)", &[0, 4, 8, 12, 16, 24, 32], |o| {
-                &mut o.space
-            }),
-            ("tap", "Edge tap (%)", &[0, 20, 25, 33, 40, 45], |o| {
-                &mut o.tap_zone
-            }),
-            (
-                "speed",
-                "Wheel (%)",
-                &[25, 50, 75, 100, 125, 150, 200],
-                |o| &mut o.wheel,
-            ),
-            (
-                "portrait",
-                "Portrait width (%)",
-                &[100, 90, 80, 70, 60, 50, 40],
-                |o| &mut o.portrait_width,
-            ),
-            (
-                "landscape",
-                "Landscape width (%)",
-                &[100, 90, 80, 70, 60, 50, 40],
-                |o| &mut o.landscape_width,
-            ),
-            ("online", "Preload online", &[0, 1, 2, 3, 4], |o| {
-                &mut o.preload_online
-            }),
-            ("offline", "Preload offline", &[0, 1, 2, 3, 4, 6, 8], |o| {
-                &mut o.preload_local
-            }),
-        ];
-        for (id, label, values, field) in cycles {
-            let value = *field(&mut current_options);
-            let next = values
-                .iter()
-                .position(|v| *v == value)
-                .map_or(values[0], |i| values[(i + 1) % values.len()]);
-            let current = value.to_string();
-            settings = settings.child(self.button(
-                cx,
-                format!("reader-{id}"),
-                ButtonKind::Secondary,
-                format!("{label} · {current}"),
-                move |s, _, _| {
-                    *field(&mut s.lib.reader) = next;
-                    s.save();
-                },
-            ));
-        }
-        let limit = o.limit.max_kib;
-        settings = settings.child(self.button(
-            cx,
-            "reader-limit",
-            ButtonKind::Secondary,
-            if limit == 0 {
-                "Size limit · Off".to_string()
-            } else {
-                format!("Limit · {limit} KiB")
-            },
-            move |s, _, _| {
-                s.lib.reader.limit.max_kib = [
-                    128, 256, 512, 768, 1024, 1536, 2048, 3072, 5120, 10240, 20480, 30720,
-                ]
-                .into_iter()
-                .find(|n| *n > limit)
-                .unwrap_or_default();
-                s.save();
-            },
-        ));
-        let mut bars = column().gap(px(4.));
-        for (up, text, rule) in [
-            (true, "Scroll up · bottom bar", o.scroll_up),
-            (false, "Scroll down · bottom bar", o.scroll_down),
-        ] {
-            let mut line = row().flex_wrap().child(meta(text, t));
-            for (kind, label) in [
-                (BarRule::Keep, "Unchanged"),
-                (BarRule::Show, "Show"),
-                (BarRule::Hide, "Hide"),
-            ] {
-                line = line.child(self.button(
+                "reader-light",
+                "Brightness",
+                "%",
+                &[25, 40, 55, 70, 85, 100],
+                |o| &mut o.brightness,
+            ))
+            .child(setting_row(
+                "Turn by itself",
+                "",
+                self.stepper(
                     cx,
-                    format!("reader-scroll-{up}-{kind:?}"),
-                    chosen(rule == kind),
-                    label,
-                    move |s, _, _| {
-                        if up {
-                            s.lib.reader.scroll_up = kind;
-                        } else {
-                            s.lib.reader.scroll_down = kind;
-                        }
-                        s.save();
+                    "reader-delay",
+                    if automatic {
+                        format!("{seconds} s")
+                    } else {
+                        self.tr("Off").to_string()
                     },
-                ));
-            }
-            bars = bars.child(line);
-        }
-        group
-            .child(settings)
-            .child(bars)
-            .child(self.zone_editor(cx))
-            .child(self.enhancement_controls(cx))
-            .into_any_element()
+                    move |s, delta, _, _| {
+                        if !automatic {
+                            s.reader.play(delta > 0);
+                        } else if delta < 0 && seconds <= INTERVALS[0] {
+                            s.reader.play(false);
+                        } else {
+                            s.lib.reader.seconds = neighbor(&INTERVALS, seconds, delta) as u8;
+                            s.save();
+                        }
+                    },
+                ),
+                t,
+            ))
+            .child(self.flag_row(cx, "reader-turn-fade", "Animate turns", |o| {
+                &mut o.page_animation
+            }))
+            .child(
+                self.flag_row(cx, "reader-position-number", "Page number", |o| {
+                    &mut o.show_position
+                }),
+            )
+            .child(
+                self.flag_row(cx, "reader-awake", "Keep the screen on", |o| {
+                    &mut o.keep_awake
+                }),
+            )
+            .child(self.flag_row(
+                cx,
+                "reader-auto-webtoon",
+                "Long strips scroll by themselves",
+                |o| &mut o.auto_webtoon,
+            ))
+            .child(self.flag_row(
+                cx,
+                "reader-orientation",
+                "Another layout for tall windows",
+                |o| &mut o.by_orientation,
+            ))
+            .child(
+                row()
+                    .flex_wrap()
+                    .mt(px(20.))
+                    .gap(px(26.))
+                    .child(self.button(
+                        cx,
+                        "reader-all-settings",
+                        ButtonKind::Secondary,
+                        "All reading settings",
+                        |s, _, cx| s.open_reading_settings(cx),
+                    ))
+                    .child(self.button(
+                        cx,
+                        "reader-bindings",
+                        ButtonKind::Secondary,
+                        "Keys and tap areas",
+                        |s, w, cx| s.open_panel(Panel::Keys, w, cx),
+                    )),
+            );
+        self.side_panel(cx, "Reading options", body)
+    }
+    pub(super) fn open_reading_settings(&mut self, cx: &mut Context<Self>) {
+        self.navigate(7, cx);
+        self.settings.section = settings::Section::Reading;
+        cx.notify();
+    }
+    pub(super) fn keys_panel(&self, cx: &Context<Self>) -> AnyElement {
+        let body = column()
+            .child(self.zone_rows(cx))
+            .child(self.key_rows(cx))
+            .child(
+                self.flag_row(cx, "reader-mouse-side", "Mouse side buttons", |o| {
+                    &mut o.side_buttons
+                }),
+            )
+            .child(
+                self.flag_row(cx, "reader-letters", "Turn with A and D", |o| {
+                    &mut o.letter_turns
+                }),
+            );
+        self.side_panel(cx, "Keys and tap areas", body)
     }
 }

@@ -1,4 +1,6 @@
 use super::*;
+use koma_desktop::frame::grouped;
+use koma_desktop::viewport;
 use koma_domain::TransferAction::{Cancel, Dismiss, Pause, Resume, Retry, TogglePriority};
 use koma_domain::TransferState::{
     Active, Cancelled, Cancelling, Completed, Failed, Paused, Pausing, Queued,
@@ -7,8 +9,41 @@ use regex::RegexBuilder;
 
 mod actions;
 mod options;
+mod pool;
 mod views;
-const GROUP_PAGE: usize = 12;
+use pool::Pool;
+const REVIEW_PAGE: usize = 12;
+const OPTIONS: &str = "download-options";
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Phase {
+    Running,
+    Waiting,
+    Paused,
+    Failed,
+    Cancelled,
+    Finished,
+}
+impl Phase {
+    const ALL: [(Self, &'static str); 6] = [
+        (Self::Running, "Running"),
+        (Self::Waiting, "Waiting"),
+        (Self::Paused, "Paused"),
+        (Self::Failed, "Failed"),
+        (Self::Cancelled, "Cancelled"),
+        (Self::Finished, "Finished"),
+    ];
+    fn of(state: &TransferState) -> Self {
+        match state {
+            Active | Pausing | Cancelling => Self::Running,
+            Queued => Self::Waiting,
+            Paused => Self::Paused,
+            Failed(_) => Self::Failed,
+            Cancelled => Self::Cancelled,
+            Completed => Self::Finished,
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Operation {
@@ -38,32 +73,61 @@ enum Confirmation {
     Upgrade(String, Gallery),
 }
 
+#[derive(Clone, Copy)]
+enum Shown {
+    Job(usize),
+    Entry(usize),
+    Archive(usize),
+}
+#[derive(Clone)]
+enum Item {
+    Heading(String, usize, bool),
+    Row(Shown),
+    Cards(Vec<Shown>),
+}
+#[derive(Default, PartialEq)]
+struct ListingKey {
+    tab: DownloadTab,
+    group: Option<String>,
+    phase: Option<Phase>,
+    text: String,
+    regex: bool,
+    columns: usize,
+}
+#[derive(Default)]
+struct Listing {
+    key: ListingKey,
+    matching: usize,
+    items: Vec<Item>,
+    counts: [usize; 6],
+}
+
 pub(super) struct Transfers {
     queue: TransferQueue,
-    search: Entity<input::TextInput>,
     name: Entity<input::TextInput>,
     repair_page: usize,
-    filter: Option<(String, Option<regex::Regex>)>,
-    observed: bool,
+    pool: Pool,
+    background: Pool,
+    listing: Listing,
+    pub(super) stale: bool,
+    rows: ListState,
+    phase: Option<Phase>,
     reset_search: bool,
     regex: bool,
-    options: bool,
     help: bool,
     group: Option<String>,
-    menu: Option<String>,
-    pending: Option<Gallery>,
+    managing: Option<String>,
+    naming: Option<Option<String>>,
+    pub(super) pending: Option<Gallery>,
     pending_original: bool,
     pending_timeout: u64,
-    scroll: ScrollHandle,
-    confirming: bool,
     confirm: Option<Confirmation>,
     selected: [HashSet<String>; 3],
     tab: DownloadTab,
-    offsets: [usize; 3],
-    group_page: usize,
     review_page: usize,
     long_press: Option<Task<()>>,
     held: bool,
+    saved: HashMap<String, Option<(u64, i64)>>,
     operation: Option<Operation>,
     writing: bool,
     dirty: bool,
@@ -74,30 +138,30 @@ impl Transfers {
     pub(super) fn new(cx: &mut App) -> Self {
         Self {
             queue: TransferQueue::default(),
-            search: input::create(cx, "Search downloads"),
             name: input::create(cx, "Group name"),
             repair_page: 1,
-            filter: None,
-            observed: false,
+            pool: Pool::new("gallery download", 2),
+            background: Pool::new("download files", 1),
+            listing: Listing::default(),
+            stale: true,
+            rows: ListState::new(0, ListAlignment::Top, px(200.)),
+            phase: None,
             reset_search: false,
             regex: false,
-            options: false,
             help: false,
             group: None,
-            menu: None,
+            managing: None,
+            naming: None,
             pending: None,
             pending_original: false,
             pending_timeout: 30,
-            scroll: ScrollHandle::new(),
-            confirming: false,
             confirm: None,
             selected: Default::default(),
             tab: Default::default(),
-            offsets: [0; 3],
-            group_page: 0,
             review_page: 0,
             long_press: None,
             held: false,
+            saved: HashMap::new(),
             operation: None,
             writing: false,
             dirty: false,
@@ -110,26 +174,23 @@ impl Transfers {
     fn selection_mut(&mut self) -> &mut HashSet<String> {
         &mut self.selected[self.tab.index()]
     }
+    fn toggle_choice(&mut self, url: &str) {
+        let selected = self.selection_mut();
+        if !selected.remove(url) {
+            selected.insert(url.to_owned());
+        }
+    }
     fn change_tab(&mut self, tab: DownloadTab) {
         self.tab = tab;
+        self.phase = None;
         self.group = None;
-        self.menu = None;
-        self.repair_page = 1;
         self.confirm = None;
         self.pending = None;
-        self.scroll.scroll_to_item(0);
         self.held = false;
         self.long_press = None;
     }
     fn choose_group(&mut self, name: Option<String>) {
         self.group = name;
-        self.offsets[self.tab.index()] = 0;
-        self.menu = None;
-    }
-    fn groups<'a>(&self, options: &'a TransferOptions) -> &'a [String] {
-        let pages = options.groups.len().div_ceil(GROUP_PAGE);
-        let start = self.group_page.min(pages.saturating_sub(1)) * GROUP_PAGE;
-        &options.groups[start..(start + GROUP_PAGE).min(options.groups.len())]
     }
 }
 
@@ -140,12 +201,14 @@ pub(super) enum TransferEvent {
     Refresh(Vec<Gallery>, usize),
     Version(String, Result<Option<Gallery>, String>),
     Stored(usize),
+    Saved(String, Option<(u64, i64)>),
     Reviewed(Result<net::DeletionPreview, String>),
     Removed(Vec<(String, Result<(), String>)>, bool),
 }
 
 impl Desk {
     pub(super) fn restore_downloads(&mut self) {
+        self.restore_archives();
         self.transfers.tab = self.lib.transfer_options.initial;
         self.lib.restore_transfers();
         let jobs = self
@@ -183,7 +246,7 @@ impl Desk {
             ))
             + self.sources.busy() as usize
     }
-    fn can_modify_downloads(&mut self) -> bool {
+    pub(super) fn can_modify_downloads(&mut self) -> bool {
         if self.storage.moving() {
             self.status = "Wait for the download folder move to finish.".into();
             false
@@ -201,18 +264,22 @@ impl Desk {
         }
         true
     }
-    pub(super) fn download(&mut self, g: Gallery) {
+    fn can_queue(&mut self, g: &Gallery) -> bool {
         if !self.download_account_ready() || !self.can_modify_downloads() {
-            return;
+            return false;
         }
         if g.site == Site::Local || g.pages == 0 {
             self.status = "Only online galleries with pages can be downloaded.".into();
+            return false;
+        }
+        true
+    }
+    pub(super) fn download(&mut self, g: Gallery) {
+        if !self.can_queue(&g) {
             return;
         }
-        self.navigate(3);
-        self.transfers.change_tab(DownloadTab::Galleries);
-        self.transfers.reset_search = true;
-        self.transfers.selection_mut().clear();
+        self.transfers.confirm = None;
+        self.transfers.pending = None;
         if self.offline(&g) {
             self.status = "Already saved. The ZIP was not replaced.".into();
             return;
@@ -223,10 +290,26 @@ impl Desk {
             self.transfers.pending_timeout = self.lib.transfer_options.timeout;
             self.transfers.pending = Some(g);
         } else {
-            self.enqueue_download(g, None);
+            self.enqueue_download(g, None, None, None);
         }
     }
-    fn enqueue_download(&mut self, g: Gallery, group: Option<&str>) {
+    pub(in crate::ui) fn download_as(&mut self, g: Gallery, original: bool, group: String) {
+        if !self.can_queue(&g) {
+            return;
+        }
+        if self.offline(&g) {
+            self.status = "Already saved. The ZIP was not replaced.".into();
+            return;
+        }
+        self.enqueue_download(g, Some(original), Some(&group), None);
+    }
+    fn enqueue_download(
+        &mut self,
+        g: Gallery,
+        original: Option<bool>,
+        group: Option<&str>,
+        timeout: Option<u64>,
+    ) {
         if !self.download_account_ready() || !self.can_modify_downloads() {
             return;
         }
@@ -238,19 +321,18 @@ impl Desk {
         if let Some(name) = group {
             self.lib.move_transfer(&g.url, name);
         }
-        if self.transfers.pending.is_some() {
-            self.lib
-                .choose_quality(&g.url, self.transfers.pending_original);
-            if let Some(job) = self.lib.transfers.last_mut() {
-                job.plan.timeout = self.transfers.pending_timeout;
-            }
+        if let Some(original) = original {
+            self.lib.choose_quality(&g.url, original);
+        }
+        if let (Some(timeout), Some(job)) = (timeout, self.lib.transfers.last_mut()) {
+            job.plan.timeout = timeout;
         }
         self.transfers.pending = None;
         self.invalidate();
         self.pump_downloads();
     }
-    fn pump_downloads(&mut self) {
-        if self.storage.moving() {
+    pub(super) fn pump_downloads(&mut self) {
+        if self.adopting || self.storage.moving() {
             return;
         }
         if self.settings.changing_account() {
@@ -273,30 +355,28 @@ impl Desk {
                 );
                 continue;
             }
-            let worker = thread::Builder::new()
-                .name("gallery download".into())
-                .spawn(move || {
-                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        net::run_download(&job, &control, |done| {
-                            let _ = tx.send_blocking(Event::Transfer(TransferEvent::Progress(
-                                job.gallery.url.clone(),
-                                done,
-                            )));
-                        })
-                    }))
-                    .unwrap_or_else(|_| {
-                        Failed("The download stopped unexpectedly. Retry this book.".into())
-                    });
-                    let _ = tx.send_blocking(Event::Transfer(TransferEvent::Finished(
-                        job.gallery.url,
-                        result,
-                    )));
+            self.transfers.pool.run(move || {
+                let mut told = std::time::Instant::now();
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    net::run_download(&job, &control, |done| {
+                        if done < job.gallery.pages && told.elapsed() < Duration::from_millis(250) {
+                            return;
+                        }
+                        told = std::time::Instant::now();
+                        let _ = tx.send_blocking(Event::Transfer(TransferEvent::Progress(
+                            job.gallery.url.clone(),
+                            done,
+                        )));
+                    })
+                }))
+                .unwrap_or_else(|_| {
+                    Failed("The download stopped unexpectedly. Retry this book.".into())
                 });
-            if let Err(error) = worker {
-                self.transfers
-                    .queue
-                    .finish(&mut self.lib, &url, Failed(error.to_string()));
-            }
+                let _ = tx.send_blocking(Event::Transfer(TransferEvent::Finished(
+                    job.gallery.url,
+                    result,
+                )));
+            });
         }
         self.save();
     }
@@ -312,7 +392,9 @@ impl Desk {
             }
             TransferEvent::Progress(url, done) => {
                 self.transfers.queue.progress(&mut self.lib, &url, done);
-                self.save();
+            }
+            TransferEvent::Saved(url, found) => {
+                self.transfers.saved.insert(url, found);
             }
             TransferEvent::Finished(url, state) => {
                 let complete = state == Completed;
@@ -326,6 +408,7 @@ impl Desk {
                 {
                     self.transfers.selected[DownloadTab::Galleries.index()].remove(&old.url);
                 }
+                self.transfers.saved.remove(&url);
                 self.transfers.queue.finish(&mut self.lib, &url, state);
                 if complete {
                     self.status = "ZIP checked and saved for offline reading.".into();
@@ -349,6 +432,7 @@ impl Desk {
             }
             TransferEvent::Recovery(found) => {
                 self.transfers.operation = None;
+                self.transfers.saved.clear();
                 self.transfers.notice = match found {
                     Ok(rows) => {
                         let n = self.lib.recover_downloads(rows);
@@ -395,16 +479,23 @@ impl Desk {
                     removed_urls.insert(url);
                 }
                 let removed = removed_urls.len();
+                for url in &removed_urls {
+                    self.transfers.saved.remove(url);
+                }
                 self.forget_tasks(&removed_urls, files);
                 let kept = if files {
                     "Only confirmed files removed"
                 } else {
                     "Files kept"
                 };
-                self.transfers.notice = format!(
-                    "Removed {removed} tasks · {kept}. {}",
-                    failed.unwrap_or_default()
-                );
+                let done = self
+                    .tr("Removed {n} tasks · {kept}.")
+                    .replace("{n}", &removed.to_string())
+                    .replace("{kept}", self.tr(kept));
+                self.transfers.notice = match failed {
+                    Some(reason) => format!("{done} {}", self.translated(&reason)),
+                    None => done,
+                };
                 if files {
                     self.clear_images(cx);
                     self.refresh_offline();
@@ -423,7 +514,7 @@ impl Desk {
         self.save();
         self.persist_downloads();
     }
-    fn persist_downloads(&mut self) {
+    pub(super) fn persist_downloads(&mut self) {
         if self.storage.moving() || !self.lib.transfer_options.remember {
             return;
         }
@@ -453,7 +544,7 @@ impl Desk {
         }
         self.transfers.writing = true;
         let tx = self.tx.clone();
-        thread::spawn(move || {
+        self.transfers.background.run(move || {
             let failed = records
                 .iter()
                 .filter(|r| net::save_download_metadata(r, &folder).is_err())
@@ -461,7 +552,7 @@ impl Desk {
             let _ = tx.send_blocking(Event::Transfer(TransferEvent::Stored(failed)));
         });
     }
-    fn request_transfer(&mut self, urls: &[String], action: TransferAction) {
+    pub(super) fn request_transfer(&mut self, urls: &[String], action: TransferAction) {
         if action == Cancel {
             self.transfers.confirm = Some(Confirmation::Cancel(urls.to_vec()));
         } else {
@@ -487,151 +578,104 @@ impl Desk {
             .act_many(&mut self.lib, urls.iter().map(String::as_str), action);
         self.pump_downloads();
     }
-    pub(super) fn render_downloads(
-        &mut self,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        if std::mem::take(&mut self.transfers.reset_search)
-            && !self.transfers.search.read(cx).content.is_empty()
-        {
-            self.transfers
-                .search
-                .update(cx, |input, cx| input.set("", w, cx));
-        }
-        if !self.transfers.observed {
-            cx.observe(&self.transfers.search, |_, _, cx| cx.notify())
-                .detach();
-            self.transfers.observed = true;
-        }
-        let query = self.transfers.search.read(cx).content.trim();
-        let pattern = if self.transfers.regex {
-            query.to_owned()
-        } else {
-            regex::escape(query)
-        };
-        if self
-            .transfers
-            .filter
-            .as_ref()
-            .is_none_or(|(old, _)| *old != pattern)
-        {
-            self.transfers.offsets = [0; 3];
-            let re = RegexBuilder::new(&pattern)
-                .case_insensitive(true)
-                .size_limit(1_000_000)
-                .build()
-                .ok();
-            self.transfers.filter = Some((pattern, re));
-        }
-        if self.transfers.confirm.is_some() && !self.transfers.confirming {
-            self.transfers.review_page = 0;
-            self.transfers.scroll.scroll_to_top_of_item(0);
-        }
-        self.transfers.confirming = self.transfers.confirm.is_some();
-        let state = &self.transfers;
-        let mut body = div()
-            .id("downloads")
-            .track_scroll(&state.scroll)
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .gap_3();
-        if let Some(confirm) = &state.confirm {
-            return body
-                .child(self.confirm_download(confirm, cx).flex_none())
-                .into_any_element();
-        }
-        if let Some(op @ (Operation::CheckFiles | Operation::Remove)) = state.operation {
-            return body
-                .child(meta(op.label(), self.theme()))
-                .into_any_element();
-        }
-        if let Some(pending) = &state.pending {
-            body = body.child(self.download_picker(pending, cx).flex_none());
-        }
-        let t = self.theme();
-        let active_count = self.active_downloads();
-        let queued_count = self
+    pub(super) fn apply_to_all(&mut self, action: TransferAction) {
+        let urls: Vec<String> = self
             .lib
             .transfers
             .iter()
-            .filter(|j| j.state == Queued)
-            .count();
-        let completed_count = self
-            .lib
-            .transfers
-            .iter()
-            .filter(|j| j.state == Completed)
-            .count();
-        let failed_count = self
-            .lib
-            .transfers
-            .iter()
-            .filter(|j| matches!(j.state, Failed(_)))
-            .count();
-        let summary_strip = row()
-            .flex_wrap()
-            .flex_none()
-            .justify_between()
-            .px(px(14.))
-            .py(px(10.))
-            .rounded(px(8.))
-            .bg(rgb(t.surface_1))
-            .border_1()
-            .border_color(rgb(t.rule))
-            .child(
-                row()
-                    .gap(px(12.))
-                    .child(
-                        div()
-                            .text_size(px(11.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(t.muted))
-                            .child("TRANSFERS"),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(rgb(if active_count > 0 { t.primary } else { t.muted }))
-                            .child(format!("{active_count} active")),
-                    )
-                    .child(meta(format!("{queued_count} queued"), t))
-                    .child(meta(format!("{completed_count} completed"), t))
-                    .when(failed_count > 0, |el| {
-                        el.child(
-                            div()
-                                .text_size(px(12.))
-                                .text_color(rgb(t.danger))
-                                .child(format!("{failed_count} failed")),
-                        )
-                    }),
-            )
-            .child(meta(format!("{} total", self.lib.transfers.len()), t));
-        body = body
-            .child(summary_strip)
-            .child(self.download_header(cx).flex_none());
-        if let Some(op) = state.operation {
-            body = body.child(meta(op.label(), self.theme()));
-        }
-        if !state.notice.is_empty() {
-            body = body.child(meta(state.notice.clone(), self.theme()));
-        }
-        if state.tab == DownloadTab::Archives {
-            body = body.child(self.archive_queue(cx));
-        }
-        let Some((_, Some(filter))) = &state.filter else {
-            return body
-                .child(
-                    div()
-                        .text_color(rgb(self.theme().danger))
-                        .child("Invalid or overly complex expression. Edit it or turn off Regex."),
+            .filter(|j| {
+                matches!(
+                    (&j.state, action),
+                    (Queued | Active, Pause) | (Paused, Resume) | (Failed(_) | Cancelled, Retry)
                 )
-                .into_any_element();
-        };
-        body.child(self.download_rows(filter, cx).flex_none())
-            .into_any_element()
+            })
+            .map(|j| j.gallery.url.clone())
+            .collect();
+        if !urls.is_empty() {
+            self.apply_transfer(&urls, action);
+        }
+    }
+    fn clear_finished(&mut self) {
+        if !self.can_modify_downloads() {
+            return;
+        }
+        let done: HashSet<String> = self
+            .lib
+            .transfers
+            .iter()
+            .filter(|j| j.state == Completed && !self.lib.version_in_use(&j.gallery.url))
+            .map(|j| j.gallery.url.clone())
+            .collect();
+        self.forget_tasks(&done, false);
+        self.save();
+    }
+    pub(super) fn file_size(&mut self, path: &str) -> Option<u64> {
+        if let Some(found) = self.transfers.saved.get(path) {
+            return found.map(|(bytes, _)| bytes);
+        }
+        self.transfers.saved.insert(path.to_owned(), None);
+        let (tx, path) = (self.tx.clone(), path.to_owned());
+        self.transfers.background.run(move || {
+            if let Ok(meta) = std::fs::metadata(&path) {
+                let found = Some((meta.len(), 0));
+                let _ = tx.send_blocking(Event::Transfer(TransferEvent::Saved(path, found)));
+            }
+        });
+        None
+    }
+    pub(super) fn show_download_tab(&mut self, tab: DownloadTab) {
+        self.transfers.change_tab(tab);
+    }
+    pub(super) fn select_shown_downloads(&mut self) -> bool {
+        if self.tab != 3 || self.transfers.tab == DownloadTab::Archives || self.layer.is_some() {
+            return false;
+        }
+        let shown = self.shown_ids();
+        self.transfers.selection_mut().extend(shown);
+        true
+    }
+    fn shown_ids(&self) -> Vec<String> {
+        let rows = &self.transfers.rows;
+        let view = rows.viewport_bounds();
+        let items = &self.transfers.listing.items;
+        let drawn = (rows.logical_scroll_top().item_ix..items.len()).map_while(|index| {
+            rows.bounds_for_item(index)
+                .map(|line| (index, f32::from(line.top()), f32::from(line.bottom())))
+        });
+        viewport::in_view(drawn, f32::from(view.top()), f32::from(view.bottom()))
+            .flat_map(|index| match &items[index] {
+                Item::Row(shown) => std::slice::from_ref(shown),
+                Item::Cards(line) => line.as_slice(),
+                Item::Heading(..) => &[],
+            })
+            .filter_map(|shown| self.shown_download(*shown))
+            .map(|(book, _)| book.url.clone())
+            .collect()
+    }
+    fn select_all_matches(&mut self) {
+        let matches = self.lib.matching_downloads(
+            self.transfers.tab,
+            self.transfers.group.as_deref(),
+            self.download_matches(),
+            |g| self.offline(g),
+        );
+        self.transfers.selection_mut().extend(matches);
+    }
+    pub(super) fn close_download_selection(&mut self) -> bool {
+        if self.tab != 3 || self.transfers.selection().is_empty() {
+            return false;
+        }
+        self.transfers.selection_mut().clear();
+        true
+    }
+    fn confirm_includes(&self, url: &str) -> bool {
+        match &self.transfers.confirm {
+            Some(
+                Confirmation::Redo(ids, _) | Confirmation::Remove(ids) | Confirmation::Cancel(ids),
+            ) => ids.iter().any(|id| id == url),
+            Some(Confirmation::Delete(preview)) => preview.urls().any(|id| id == url),
+            Some(Confirmation::Upgrade(id, _)) => id == url,
+            _ => false,
+        }
     }
 }

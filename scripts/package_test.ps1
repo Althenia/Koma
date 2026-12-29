@@ -1,6 +1,7 @@
 param([string]$Artifacts, [string]$Version, [string]$Commit, [switch]$SkipInstaller)
 
 $ErrorActionPreference = 'Stop'
+$numbers = ($Version -split '-')[0]
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $windowsHost = $env:OS -eq 'Windows_NT'
 if ($windowsHost) {
@@ -14,7 +15,7 @@ $expected = @(
     'Koma.exe', 'login/SignIn.exe', 'login/Microsoft.Web.WebView2.Core.dll',
     'login/Microsoft.Web.WebView2.WinForms.dll', 'login/WebView2Loader.dll',
     'login/LICENSE.txt', 'login/NOTICE.txt', 'docs/GPUI-LICENSE', 'docs/OFL.txt', 'docs/OFL-NotoSansCJK.txt',
-    'docs/INSTALL-GUIDE.md', 'docs/LICENSES.md'
+    'docs/INSTALL-GUIDE.md', 'docs/LICENSES.md', 'docs/LICENSE', 'docs/NOTICE'
 )
 $sbom = "Koma-$Version-sbom.cdx.json"
 $setup = "Koma-Setup-$Version-x64.exe"
@@ -82,7 +83,7 @@ function Assert-PeResources($Path, $Title) {
     $pe = [System.Reflection.PortableExecutable.PEReader]::new([IO.File]::OpenRead($Path))
     try {
         $info = [Text.Encoding]::Unicode.GetString((Read-Resource $pe 16 $null))
-        $fields = @{ ProductName = 'Koma'; FileVersion = "$Version.0" }
+        $fields = @{ ProductName = 'Koma'; FileVersion = "$numbers.0" }
         if ($Title) {
             $fields.CompanyName = 'Althenia'
             $fields.FileDescription = $Title
@@ -135,7 +136,7 @@ function Assert-Executable($Path, $Title) {
     }
     $file = [Diagnostics.FileVersionInfo]::GetVersionInfo($Path)
     if ($file.ProductName -cne 'Koma' -or $file.FileDescription -cne $Title -or $file.CompanyName -cne 'Althenia' -or
-        $file.FileVersion -ne "$Version.0" -or $file.ProductVersion -ne $Version) { throw "Wrong metadata: $Path" }
+        $file.FileVersion -ne "$numbers.0" -or $file.ProductVersion -ne $Version) { throw "Wrong metadata: $Path" }
 }
 
 function Get-IconImage($Path) {
@@ -167,7 +168,7 @@ try {
     Assert-Executable $helper 'Koma Sign-in'
     $shared = @('brand/lockup-light.png','brand/lockup-dark.png','fonts/GeistPixelSquare.ttf')
     Assert-Embedded $helper $shared
-    Assert-Embedded $desktop ($shared + @('brand/symbol-light.png', 'brand/symbol-dark.png', 'fonts/Geist-Regular.ttf', 'fonts/Geist-SemiBold.ttf', 'fonts/NotoSansCJKsc-Regular.otf', 'desk.png', 'desk-dark.png'))
+    Assert-Embedded $desktop @('fonts/GeistPixelSquare.ttf', 'fonts/Geist-Regular.ttf', 'fonts/Geist-SemiBold.ttf', 'fonts/NotoSansCJKsc-Regular.otf')
     if ($windowsHost) {
         $brand = Get-IconImage $iconPath
         foreach ($binary in $desktop,$helper) {
@@ -179,7 +180,8 @@ try {
         if ($windowsHost) {
             if ((Get-IconImage $path) -cne $brand) { throw 'Wrong setup icon' }
             $installer = [Diagnostics.FileVersionInfo]::GetVersionInfo($path)
-            if ($installer.ProductName.TrimEnd(' ') -cne 'Koma' -or $installer.FileVersion.TrimEnd(' ') -ne "$Version.0" -or
+            if ($installer.ProductName.TrimEnd(' ') -cne 'Koma' -or $installer.FileVersion.TrimEnd(' ') -ne "$numbers.0" -or
+                $installer.ProductVersion.TrimEnd(' ') -cne $Version -or
                 $installer.FileDescription.TrimEnd(' ') -cne "Koma Windows x64 Installer ($Commit)") { throw 'Wrong setup metadata' }
         } else {
             Assert-PeResources $path $null

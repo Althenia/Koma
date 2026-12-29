@@ -1,8 +1,29 @@
 use super::*;
+use koma_desktop::pictures::size_text;
 use net::local;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::{
+    cell::RefCell,
+    path::Path,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
-const SOURCES_PER_PAGE: usize = 4;
+const PICTURE_LIMIT: &str = "picture-limit";
+const LIMITS: [u64; 6] = [
+    0,
+    500_000_000,
+    1_000_000_000,
+    2_000_000_000,
+    5_000_000_000,
+    10_000_000_000,
+];
+
+#[derive(Default)]
+struct Room {
+    folder: PathBuf,
+    asked: Option<Instant>,
+    free: Option<u64>,
+    pictures: Option<u64>,
+}
 
 #[derive(Default)]
 pub(super) struct Storage {
@@ -12,7 +33,7 @@ pub(super) struct Storage {
     job: Option<Arc<AtomicBool>>,
     notice: String,
     failed: bool,
-    offset: usize,
+    room: RefCell<Room>,
 }
 
 impl Storage {
@@ -37,11 +58,53 @@ impl Drop for Storage {
 enum Location {
     Downloads,
     Images,
-    Folders,
-    Archives,
 }
 
-fn display_path(path: &str) -> String {
+#[cfg(target_os = "macos")]
+fn free_space(folder: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(folder.as_os_str().as_bytes()).ok()?;
+    let mut room = std::mem::MaybeUninit::<libc::statvfs>::zeroed();
+    let room = unsafe {
+        if libc::statvfs(path.as_ptr(), room.as_mut_ptr()) != 0 {
+            return None;
+        }
+        room.assume_init()
+    };
+    Some(u64::from(room.f_bavail) * room.f_frsize)
+}
+
+#[cfg(windows)]
+fn free_space(folder: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let path: Vec<u16> = folder.as_os_str().encode_wide().chain([0]).collect();
+    let mut free = 0;
+    let read = unsafe {
+        GetDiskFreeSpaceExW(
+            path.as_ptr(),
+            &mut free,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    (read != 0).then_some(free)
+}
+
+fn existing(folder: &Path) -> &Path {
+    folder
+        .ancestors()
+        .find(|path| path.is_dir())
+        .unwrap_or(folder)
+}
+
+pub(super) fn display_path(path: &str) -> String {
+    #[cfg(target_os = "macos")]
+    if let Some(home) = std::env::var_os("HOME")
+        && let Ok(rest) = Path::new(path).strip_prefix(home)
+    {
+        return Path::new("~").join(rest).to_string_lossy().into_owned();
+    }
     if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
         format!(r"\\{unc}")
     } else {
@@ -80,6 +143,7 @@ impl Desk {
                     .take()
                     .is_some_and(|job| job.load(Ordering::Relaxed));
                 let moving = std::mem::take(&mut desk.storage.moving);
+                desk.storage.room.get_mut().asked = None;
                 match result {
                     _ if moving && canceled => desk.storage_notice(
                         "Canceled. Folder unchanged. Retry to reuse completed copies.",
@@ -89,6 +153,7 @@ impl Desk {
                     Err(_) if canceled => desk.storage_notice("Canceled. No books changed.", false),
                     Err(e) => desk.storage_notice(format!("{e:#}"), true),
                 }
+                desk.run_imports(cx);
                 cx.notify();
             });
         })
@@ -121,49 +186,10 @@ impl Desk {
         );
     }
 
-    fn scan_books(&mut self, paths: Vec<PathBuf>, remember: bool, cx: &mut Context<Self>) {
-        self.storage_job(
-            "Scanning for books…",
-            cx,
-            move |cancel| local::scan(&paths, cancel),
-            move |s, mut scan, cx| {
-                let count = scan.books.len();
-                let skipped = scan.skipped;
-                let error = scan.first_error.take();
-                if remember {
-                    let known: HashSet<_> = s.lib.scan_roots.iter().collect();
-                    scan.roots.retain(|path| !known.contains(path));
-                    s.lib.scan_roots.append(&mut scan.roots);
-                }
-                let added = scan.apply(&mut s.lib);
-                if let Some(active) = &mut s.active
-                    && active.site == Site::Local
-                    && let Some(book) = s.lib.entries.iter().find(|b| b.url == active.url)
-                {
-                    active.pages = book.pages;
-                    s.page = s.page.min(book.pages);
-                }
-                s.invalidate();
-                s.refresh_offline();
-                s.clear_images(cx);
-                s.save();
-                let mut text = format!("{count} found · {added} added to Library");
-                if let Some(reason) = error {
-                    text.push_str(&format!(
-                        " · {skipped} skipped. {reason}. Check the source and scan again."
-                    ));
-                } else if count == 0 {
-                    text.push_str(". Choose a folder with images or a ZIP or CBZ file.");
-                }
-                s.storage_notice(text, skipped > 0);
-            },
-        );
-    }
-
     fn saving_path_allowed(&mut self, location: Location) -> bool {
-        if self.protected || self.storage.busy() {
+        if self.protected || self.storage.busy() || self.import_running().is_some() {
             self.storage_notice(
-                "Recover the library or finish the current storage operation first.",
+                "Wait until Koma has finished with your files, then try again.",
                 true,
             );
             return false;
@@ -213,23 +239,21 @@ impl Desk {
         let Some(target) = self.storage.destination.clone() else {
             return;
         };
-        let lib = self.lib.clone();
+        let copy = self.writer.copy();
         self.storage.moving = true;
         self.storage_job(
             "Copying and checking downloads…",
             cx,
             move |cancel| {
-                local::copy_downloads(
-                    &lib,
-                    &root().join("Downloads"),
-                    std::path::Path::new(&target),
-                    cancel,
-                )
-                .map_err(|e| {
-                    anyhow::anyhow!(
-                        "Folder unchanged. {e} Originals kept. Retry to reuse complete copies."
-                    )
-                })
+                let lib = copy.recv_blocking().map_err(|_| {
+                    anyhow::anyhow!("Folder unchanged. Could not read the library. Try again.")
+                })?;
+                local::copy_downloads(&lib, &root().join("Downloads"), Path::new(&target), cancel)
+                    .map_err(|e| {
+                        anyhow::anyhow!(
+                            "Folder unchanged. {e} Originals kept. Retry to reuse complete copies."
+                        )
+                    })
             },
             |s, copy, cx| {
                 if !s.saving_path_allowed(Location::Downloads) {
@@ -239,6 +263,7 @@ impl Desk {
                     s.storage_notice(e.to_string(), true);
                     return;
                 }
+                s.writer.start_over();
                 if let Some(active) = &mut s.active {
                     copy.update_book(active);
                 }
@@ -259,20 +284,18 @@ impl Desk {
     }
 
     fn choose_location(&mut self, location: Location, cx: &mut Context<Self>) {
-        if self.storage.busy() || !self.saving_path_allowed(location) {
+        if !self.saving_path_allowed(location) {
             return;
         }
         self.storage.picking = true;
         let selection = cx.prompt_for_paths(PathPromptOptions {
-            files: location == Location::Archives,
-            directories: location != Location::Archives,
-            multiple: matches!(location, Location::Folders | Location::Archives),
+            files: false,
+            directories: true,
+            multiple: false,
             prompt: Some(
                 match location {
                     Location::Downloads => "Choose downloads folder",
                     Location::Images => "Choose image folder",
-                    Location::Folders => "Scan folders",
-                    Location::Archives => "Import ZIP or CBZ",
                 }
                 .into(),
             ),
@@ -283,9 +306,7 @@ impl Desk {
                 s.storage.picking = false;
                 match picked {
                     Ok(Ok(Some(mut paths))) if !paths.is_empty() => {
-                        if matches!(location, Location::Folders | Location::Archives) {
-                            s.scan_books(paths, true, cx);
-                        } else if let Some(path) = paths.pop() {
+                        if let Some(path) = paths.pop() {
                             s.storage_job(
                                 "Checking folder…",
                                 cx,
@@ -318,192 +339,265 @@ impl Desk {
         .detach();
     }
 
-    pub(super) fn storage_settings(&self, cx: &Context<Self>) -> AnyElement {
+    fn measure_room(&self, cx: &Context<Self>) {
+        let folder = self.downloads_dir();
+        let mut room = self.storage.room.borrow_mut();
+        if room.folder == folder
+            && room
+                .asked
+                .is_some_and(|asked| asked.elapsed() < Duration::from_secs(10))
+        {
+            return;
+        }
+        if room.folder != folder {
+            room.free = None;
+        }
+        room.folder.clone_from(&folder);
+        room.asked = Some(Instant::now());
+        let pictures = self.media.pictures.clone();
+        let work =
+            cx.background_spawn(async move { (free_space(existing(&folder)), pictures.size()) });
+        cx.spawn(async move |this, cx| {
+            let (free, pictures) = work.await;
+            let _ = this.update(cx, |s, cx| {
+                let room = s.storage.room.get_mut();
+                if room.free != free || room.pictures != Some(pictures) {
+                    room.free = free;
+                    room.pictures = Some(pictures);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn apply_picture_limit(&mut self, cx: &mut Context<Self>) {
+        let limit = self.lib.picture_limit;
+        self.change_pictures(cx, move |pictures| pictures.set_limit(limit));
+    }
+
+    fn change_pictures(
+        &mut self,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&koma_desktop::pictures::Pictures) + Send + 'static,
+    ) {
+        let pictures = self.media.pictures.clone();
+        let work = cx.background_spawn(async move {
+            change(&pictures);
+            pictures.size()
+        });
+        cx.spawn(async move |this, cx| {
+            let size = work.await;
+            let _ = this.update(cx, |s, cx| {
+                s.storage.room.get_mut().pictures = Some(size);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn limit_name(&self, limit: u64) -> String {
+        if limit == 0 {
+            self.tr("Keep none").to_owned()
+        } else {
+            size_text(limit)
+        }
+    }
+
+    pub(super) fn image_cache_rows(&self, cx: &Context<Self>) -> AnyElement {
+        self.measure_room(cx);
         let t = self.theme();
-        let busy = self.storage.busy();
-        let roots = &self.lib.scan_roots;
-        let mut panel = div()
-            .flex()
-            .flex_col()
-            .gap_2()
+        let size = self.storage.room.borrow().pictures;
+        let hint = self
+            .tr("{size}. Books and downloads are not part of this.")
+            .replace("{size}", &size.map_or_else(|| "…".to_owned(), size_text));
+        let open = self.layer_open(PICTURE_LIMIT);
+        let items = LIMITS
+            .into_iter()
+            .map(|limit| {
+                MenuItem::new(
+                    format!("picture-limit-{limit}"),
+                    self.limit_name(limit),
+                    move |s, _, cx| {
+                        s.lib.picture_limit = limit;
+                        s.save();
+                        s.apply_picture_limit(cx);
+                    },
+                )
+                .on(limit == self.lib.picture_limit)
+            })
+            .collect();
+        let limit = div()
+            .relative()
+            .child(self.dropdown(
+                cx,
+                PICTURE_LIMIT,
+                self.limit_name(self.lib.picture_limit),
+                open,
+                |s, w, cx| s.toggle_layer(PICTURE_LIMIT, w, cx),
+            ))
+            .when(open, |d| {
+                d.child(deferred(
+                    self.popover(Some(180.), self.menu(cx, "picture-limits", items))
+                        .absolute()
+                        .top(px(40.))
+                        .right_0(),
+                ))
+            });
+        column()
             .w_full()
-            .min_w_0()
-            .child(heading("Storage", 18.))
-            .child(meta(
-                "Choose a folder for new downloads or copy your existing downloads too. Ctrl+Shift+R resets Downloads without deleting files.",
+            .child(setting_row(
+                "Saved pictures",
+                hint,
+                self.button(
+                    cx,
+                    "empty-pictures",
+                    ButtonKind::Secondary,
+                    "Empty",
+                    |s, _, cx| s.change_pictures(cx, |pictures| pictures.empty()),
+                ),
                 t,
-            ));
-        for (location, id, label, path, custom) in [
-            (
-                Location::Downloads,
-                "downloads",
-                "Downloads",
-                display_path(&self.downloads_dir().to_string_lossy()),
-                !self.lib.directory.is_empty(),
-            ),
-            (
-                Location::Images,
-                "images",
-                "Saved images",
-                if self.lib.image_directory.is_empty() {
-                    "Default".into()
-                } else {
-                    display_path(&self.lib.image_directory)
-                },
-                !self.lib.image_directory.is_empty(),
-            ),
-        ] {
-            let mut controls = row().flex_wrap().child(label);
-            if !busy && self.storage.destination.is_none() {
-                controls = controls.child(self.button(
+            ))
+            .child(setting_row("Largest size", "", limit.into_any_element(), t))
+            .into_any_element()
+    }
+
+    fn location_row(
+        &self,
+        cx: &Context<Self>,
+        location: Location,
+        label: &'static str,
+        hint: String,
+        custom: bool,
+    ) -> AnyElement {
+        let id = match location {
+            Location::Downloads => "downloads",
+            Location::Images => "images",
+        };
+        let mut control = row().gap(px(18.));
+        if !self.storage.busy() && self.storage.destination.is_none() {
+            control = control
+                .when(custom, |d| {
+                    d.child(self.button(
+                        cx,
+                        format!("storage-reset-{id}"),
+                        ButtonKind::Secondary,
+                        "Use default",
+                        move |s, _, cx| s.save_location(location, String::new(), cx),
+                    ))
+                })
+                .child(self.button(
                     cx,
                     format!("storage-{id}"),
                     ButtonKind::Secondary,
-                    format!("Choose {} folder", label.to_lowercase()),
+                    "Change",
                     move |s, _, cx| s.choose_location(location, cx),
                 ));
-                if custom {
-                    controls = controls.child(self.button(
-                        cx,
-                        format!("storage-reset-{id}"),
-                        ButtonKind::Quiet,
-                        "Use default",
-                        move |s, _, cx| s.save_location(location, String::new(), cx),
-                    ));
-                }
-            }
-            panel = panel
-                .child(controls)
-                .child(meta(path, t).w_full().truncate());
+        } else if location == Location::Downloads
+            && let Some(job) = &self.storage.job
+            && !job.load(Ordering::Relaxed)
+        {
+            control = control.child(self.button(
+                cx,
+                "storage-cancel",
+                ButtonKind::Secondary,
+                "Stop",
+                |s, _, _| {
+                    if let Some(job) = &s.storage.job {
+                        job.store(true, Ordering::Relaxed);
+                    }
+                },
+            ));
         }
-        if !busy && let Some(destination) = &self.storage.destination {
-            panel=panel.child(title("New downloads folder")).child(meta(display_path(destination),t))
-                .child(meta("Copy and switch keeps the originals and checks every copy before switching. Switch only leaves files here and may make offline books unavailable.",t))
-                .child(row().flex_wrap().child(self.button(cx,"storage-move",ButtonKind::Primary,"Copy and switch",|s,_,c|s.relocate_downloads(c)))
-                    .child(self.button(cx,"storage-switch",ButtonKind::Secondary,"Switch only",|s,_,c|{
-                        if let Some(path)=s.storage.destination.clone(){s.save_location(Location::Downloads,path,c);}
-                    }))
-                    .child(self.button(cx,"storage-stay",ButtonKind::Quiet,"Cancel",|s,_,_|{
-                        s.storage.destination=None;
-                        s.storage_notice("Folder unchanged.",false);
-                    })));
-        }
-        panel = panel.child(heading("Local books", 18.).mt_2()).child(meta(
-            "Each folder of images becomes a book. ZIP and CBZ files open in place. Scan again to pick up changes.",
-            t,
+        setting_row(label, hint, control.into_any_element(), self.theme())
+    }
+
+    pub(super) fn download_folder_rows(&self, cx: &Context<Self>) -> AnyElement {
+        self.measure_room(cx);
+        let t = self.theme();
+        let folder = display_path(&self.downloads_dir().to_string_lossy());
+        let hint = match self.storage.room.borrow().free {
+            Some(free) => self
+                .tr("{folder}, {size} free")
+                .replace("{size}", &size_text(free))
+                .replace("{folder}", &folder),
+            None => folder,
+        };
+        let images = if self.lib.image_directory.is_empty() {
+            root().join("Images")
+        } else {
+            PathBuf::from(&self.lib.image_directory)
+        };
+        let mut rows = column().w_full().child(self.location_row(
+            cx,
+            Location::Downloads,
+            "Folder",
+            hint,
+            !self.lib.directory.is_empty(),
         ));
-        if let Some(job) = &self.storage.job {
-            if job.load(Ordering::Relaxed) {
-                panel = panel.child(meta("Canceling…", t));
-            } else {
-                panel = panel.child(row().child(self.button(
-                    cx,
-                    "storage-cancel",
-                    ButtonKind::Secondary,
-                    "Cancel",
-                    |s, _, _| {
-                        if let Some(job) = &s.storage.job {
-                            job.store(true, Ordering::Relaxed);
-                        }
-                    },
-                )));
-            }
-        } else if !busy {
-            let mut actions = row()
-                .flex_wrap()
-                .child(self.button(
-                    cx,
-                    "storage-folders",
-                    ButtonKind::Primary,
-                    "Add folders",
-                    |s, _, cx| s.choose_location(Location::Folders, cx),
-                ))
-                .child(self.button(
-                    cx,
-                    "storage-files",
-                    ButtonKind::Secondary,
-                    "Add ZIP or CBZ",
-                    |s, _, cx| s.choose_location(Location::Archives, cx),
-                ));
-            if !roots.is_empty() {
-                actions = actions.child(self.button(
-                    cx,
-                    "storage-rescan",
-                    ButtonKind::Secondary,
-                    "Scan again",
-                    |s, _, cx| {
-                        let paths = s.lib.scan_roots.iter().map(PathBuf::from).collect();
-                        s.scan_books(paths, false, cx);
-                    },
-                ));
-            }
-            panel = panel.child(actions);
-        }
-        if !self.storage.notice.is_empty() {
-            let tone = if self.storage.failed {
-                t.danger
-            } else if busy {
-                t.attention
-            } else {
-                t.ink
-            };
-            panel = panel.child(meta(self.storage.notice.clone(), t).text_color(rgb(tone)));
-        }
-        if !roots.is_empty() {
-            let start = self
-                .storage
-                .offset
-                .min((roots.len() - 1) / SOURCES_PER_PAGE * SOURCES_PER_PAGE);
-            let end = (start + SOURCES_PER_PAGE).min(roots.len());
-            let mut pages = row().flex_wrap().child(meta(
-                format!("Scan sources {}–{} of {}", start + 1, end, roots.len()),
+        if !self.storage.busy()
+            && let Some(destination) = &self.storage.destination
+        {
+            rows = rows.child(setting_row(
+                "New folder",
+                self.tr("{folder}. Moving copies your books, checks every copy and keeps the old files.")
+                    .replace("{folder}", &display_path(destination)),
+                row()
+                    .flex_wrap()
+                    .gap(px(18.))
+                    .child(self.button(
+                        cx,
+                        "storage-move",
+                        ButtonKind::Primary,
+                        "Copy the books too",
+                        |s, _, c| s.relocate_downloads(c),
+                    ))
+                    .child(self.button(
+                        cx,
+                        "storage-switch",
+                        ButtonKind::Secondary,
+                        "Only new books",
+                        |s, _, c| {
+                            if let Some(path) = s.storage.destination.clone() {
+                                s.save_location(Location::Downloads, path, c);
+                            }
+                        },
+                    ))
+                    .child(self.button(
+                        cx,
+                        "storage-stay",
+                        ButtonKind::Secondary,
+                        "Cancel",
+                        |s, _, _| {
+                            s.storage.destination = None;
+                            s.storage_notice("Folder unchanged.", false);
+                        },
+                    ))
+                    .into_any_element(),
                 t,
             ));
-            if start > 0 {
-                pages = pages.child(self.button(
-                    cx,
-                    "storage-prev",
-                    ButtonKind::Quiet,
-                    "Previous",
-                    move |s, _, _| s.storage.offset = start - SOURCES_PER_PAGE,
-                ));
-            }
-            if end < roots.len() {
-                pages = pages.child(self.button(
-                    cx,
-                    "storage-next",
-                    ButtonKind::Quiet,
-                    "Next",
-                    move |s, _, _| s.storage.offset = end,
-                ));
-            }
-            panel = panel.child(pages);
-            for root in &roots[start..end] {
-                let mut source = row().w_full().min_w_0().child(
-                    meta(display_path(root), t)
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .id(format!("scan-root-{root}"))
-                        .aria_label(display_path(root)),
-                );
-                if !busy {
-                    let path = root.clone();
-                    source = source.child(self.button(
-                        cx,
-                        format!("storage-forget-{root}"),
-                        ButtonKind::Quiet,
-                        "Forget source",
-                        move |s, _, _| {
-                            s.lib.scan_roots.retain(|r| *r != path);
-                            s.save();
-                            s.storage_notice("Source forgotten. Books and files kept.", false);
-                        },
-                    ));
-                }
-                panel = panel.child(source);
-            }
         }
-        panel.into_any_element()
+        rows.child(self.location_row(
+            cx,
+            Location::Images,
+            "Pictures you save",
+            display_path(&images.to_string_lossy()),
+            !self.lib.image_directory.is_empty(),
+        ))
+        .when(!self.storage.notice.is_empty(), |d| {
+            let ink = if self.storage.failed {
+                t.coral
+            } else {
+                t.second
+            };
+            d.child(
+                told(self.storage.notice.clone(), t)
+                    .id("storage-notice")
+                    .role(Role::Status)
+                    .py(px(10.))
+                    .text_color(rgb(ink)),
+            )
+        })
+        .into_any_element()
     }
 }

@@ -6,8 +6,8 @@ use std::{fs, io::Cursor, time::Duration};
 
 fn book(id: usize) -> Gallery {
     Gallery {
-        site: Site::Eh,
-        url: format!("https://e-hentai.org/g/{id}/abc123def0/"),
+        site: Site::Ex,
+        url: format!("https://exhentai.org/g/{id}/abc123def0/"),
         title: format!("Rain & Sky {id}"),
         pages: 3,
         tags: vec![Tag::new("artist", "Tester")],
@@ -27,7 +27,6 @@ fn source_quality_is_chosen_independently_of_group_and_never_substitutes_a_thumb
     let mut lib = Library::default();
     lib.transfer_options.ask_quality = true;
     assert!(!lib.transfer_options.choose_group);
-    assert!(lib.transfer_options.needs_picker(Site::Eh));
     assert!(lib.transfer_options.needs_picker(Site::Ex));
     assert!(!lib.transfer_options.needs_picker(Site::Nh));
     let g = book(4);
@@ -107,6 +106,7 @@ fn source_refusals_stop_at_the_failed_image_and_name_the_reason() -> Result<()> 
 fn paged_rows_follow_group_order_and_reorder_only_group_peers() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut lib = Library::default();
+    lib.transfer_options.newest_group_first = false;
     for group in ["A", "B"] {
         assert!(lib.add_transfer_group(group));
     }
@@ -119,18 +119,16 @@ fn paged_rows_follow_group_order_and_reorder_only_group_peers() -> Result<()> {
     assert!(!lib.order_download(&book(3).url, -1));
     assert!(lib.reorder_transfer_group("B", -1));
     let lib: Library = serde_json::from_slice(&serde_json::to_vec(&lib)?)?;
-    let mut seen = vec![];
-    for n in 0..5 {
-        let page = lib.download_page(DownloadTab::Galleries, None, |_| true, n, |_| false);
-        assert_eq!(page.total, 105);
-        assert!(page.rows.len() <= 24);
-        seen.extend(page.rows.iter().map(|r| r.book.url.clone()));
-    }
+    let seen: Vec<String> = lib
+        .download_list(DownloadTab::Galleries, None, |_| true, |_| false)
+        .iter()
+        .map(|r| r.book.url.clone())
+        .collect();
     assert_eq!(seen.len(), 105);
     assert_eq!(seen[0], book(2).url);
     assert_eq!(seen[52], book(3).url);
     assert_eq!(seen[53], book(1).url);
-    let ids = lib.matching_downloads(DownloadTab::Galleries, Some("B"), |_| true);
+    let ids = lib.matching_downloads(DownloadTab::Galleries, Some("B"), |_| true, |_| false);
     assert_eq!(ids.len(), 52);
     let mut lib = lib;
     let queue = TransferQueue::default();
@@ -147,15 +145,14 @@ fn paged_rows_follow_group_order_and_reorder_only_group_peers() -> Result<()> {
             .iter()
             .all(|j| (j.group == "B") == (j.state == TransferState::Paused))
     );
-    let page = lib.download_page(
+    let rows = lib.download_list(
         DownloadTab::Galleries,
         Some("A"),
         |g| g.title.ends_with("Sky 105"),
-        900,
         |_| false,
     );
-    assert_eq!(page.rows.len(), 1);
-    assert_eq!(page.rows[0].book.url, book(105).url);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].book.url, book(105).url);
     Ok(())
 }
 
@@ -258,7 +255,7 @@ fn independent_view_settings_group_choices_and_batch_moves_survive_restart() -> 
     archive.site = Site::Local;
     archive.url = dir
         .path()
-        .join("e-hentai.org-1-site.original.zip")
+        .join("exhentai.org-1-site.original.zip")
         .to_string_lossy()
         .into_owned();
     archive.cover.clone_from(&archive.url);
@@ -428,6 +425,7 @@ fn upgrade_reuses_reordered_pages_and_migrates_the_reading_record_once() -> Resu
     let new = book(2);
     let mut lib = Library::default();
     lib.read(&old, 2);
+    lib.opened.insert(old.url.clone(), 1_700_000_000);
     lib.favorites.push(old.url.clone());
     lib.later.push(old.url.clone());
     let mut queue = TransferQueue::default();
@@ -461,6 +459,8 @@ fn upgrade_reuses_reordered_pages_and_migrates_the_reading_record_once() -> Resu
     assert_eq!(lib.favorites, lib.history);
     assert_eq!(lib.later, lib.history);
     assert_eq!(lib.progress[&new.url], 2);
+    assert_eq!(lib.opened[&new.url], 1_700_000_000);
+    assert!(!lib.opened.contains_key(&old.url));
     assert!(lib.entries[0].tags.contains(&Tag::new("local", "notes")));
     for (n, expected) in [(1, 2), (2, 9), (3, 1)] {
         assert_eq!(net::read_page(&new, n, dir.path())?, page(expected)?);
@@ -515,7 +515,7 @@ fn metadata_recovery_is_idempotent_and_refresh_skips_bad_tokens_across_pages() -
         dir.path(),
     )?;
     let mut archive = book(2);
-    let path = dir.path().join("e-hentai.org-2-site.original.zip");
+    let path = dir.path().join("exhentai.org-2-site.original.zip");
     fs::copy(net::archive_path(&g, dir.path())?, &path)?;
     archive.site = Site::Local;
     archive.url = fs::canonicalize(&path)?.to_string_lossy().into_owned();
@@ -540,7 +540,7 @@ fn metadata_recovery_is_idempotent_and_refresh_skips_bad_tokens_across_pages() -
         books.push(book(id));
     }
     let mut invalid = book(90);
-    invalid.url = "https://e-hentai.org/g/90//".into();
+    invalid.url = "https://exhentai.org/g/90//".into();
     books.insert(25, invalid);
     books.push(book(2));
     let mut called = vec![];

@@ -16,8 +16,8 @@ koma-domain.workspace = true
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 koma-provider.workspace = true
 gpui = "=0.3.0"
-image = { version = "0.25", default-features = false, features = ["png", "webp", "jpeg", "gif"] }
-ureq = { version = "3", default-features = false, features = ["native-tls", "json", "socks-proxy"] }
+image = { version = "0.25", default-features = false, features = ["png", "webp", "jpeg", "gif", "bmp", "tiff"] }
+ureq = { version = "3", default-features = false, features = ["json", "socks-proxy"] }
 unicode-segmentation = "1"
 async-channel = "2"
 argon2 = { version = "0.6", features = ["zeroize"] }
@@ -34,8 +34,10 @@ raw-window-handle = "0.6"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 gpui_platform = { version = "=0.3.0", features = ["font-kit", "runtime_shaders"] }
-keyring = { version = "3.6", features = ["apple-native"] }
 libc = "0.2"
+block2 = "0.6"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSString"] }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 gpui_platform_apple = { version = "=0.3.0", features = ["font-kit", "runtime_shaders"] }

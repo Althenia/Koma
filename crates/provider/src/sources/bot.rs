@@ -83,7 +83,11 @@ impl Bot {
         format!("{} · {}", self.protocol.name(), self.endpoint)
     }
 
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(target_os = "macos")]
+    fn name(&self) -> String {
+        format!("bot {}", self.label())
+    }
+    #[cfg(windows)]
     fn store(&self) -> Result<keyring::Entry> {
         let label = self.label();
         use std::fmt::Write;
@@ -91,28 +95,21 @@ impl Bot {
         for byte in label.bytes() {
             write!(&mut target, "{byte:02x}")?;
         }
-        #[cfg(windows)]
-        {
-            keyring::Entry::new_with_target(&target, "Koma.ArchiveBot", self.protocol.name())
-                .map_err(|_| anyhow::anyhow!("Windows Credential Manager is unavailable."))
-        }
-        #[cfg(target_os = "macos")]
-        {
-            keyring::Entry::new("Koma.ArchiveBot", &target)
-                .map_err(|_| anyhow::anyhow!("macOS Keychain is unavailable."))
-        }
+        keyring::Entry::new_with_target(&target, "Koma.ArchiveBot", self.protocol.name())
+            .map_err(|_| anyhow::anyhow!("Windows Credential Manager is unavailable."))
     }
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(windows)]
     pub fn forget(&self) -> Result<()> {
         match self.store()?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(_) => {
-                #[cfg(windows)]
-                bail!("Could not remove this bot key from Windows Credential Manager.");
-                #[cfg(target_os = "macos")]
-                bail!("Could not remove this bot key from macOS Keychain.");
-            }
+            Err(_) => bail!("Could not remove this bot key from Windows Credential Manager."),
         }
+    }
+    #[cfg(target_os = "macos")]
+    pub fn forget(&self) -> Result<()> {
+        crate::vault::SignIns::default()
+            .set(&self.name(), None)
+            .map_err(|_| anyhow::anyhow!("Could not remove this bot key from this Mac."))
     }
     #[cfg(target_os = "macos")]
     pub fn prompt(&self) -> Result<()> {
@@ -120,7 +117,7 @@ impl Bot {
         use zeroize::Zeroizing;
         let label = self.label();
         let message = format!(
-            "{label}\nEnter your authorized API key. macOS Keychain saves it for this endpoint only. Do not enter a gallery password."
+            "{label}\nEnter your authorized API key. Koma keeps it on this Mac for this endpoint only. Do not enter a gallery password."
         );
         let script = "on run argv\n\
             text returned of (display dialog (item 1 of argv) default answer \"\" with title \"Koma archive bot key\" with hidden answer)\n\
@@ -137,8 +134,8 @@ impl Bot {
             !value.is_empty() && value.bytes().all(|b| b.is_ascii_graphic()),
             "Enter a bot key without spaces."
         );
-        self.store()?
-            .set_password(&value)
+        crate::vault::SignIns::default()
+            .set(&self.name(), Some(&value))
             .map_err(|_| anyhow::anyhow!("macOS could not save the bot key."))
     }
     #[cfg(windows)]
@@ -197,25 +194,24 @@ impl Bot {
             .set_password(&value)
             .map_err(|_| anyhow::anyhow!("Windows could not save the bot key."))
     }
-    #[cfg(all(any(windows, target_os = "macos"), not(test)))]
+    #[cfg(all(windows, not(test)))]
     fn key(&self) -> Result<zeroize::Zeroizing<String>> {
         self.store()?
             .get_password()
             .map(zeroize::Zeroizing::new)
-            .map_err(|_| {
-                #[cfg(windows)]
-                {
-                    anyhow::anyhow!("Save the bot key in Windows Credential Manager first.")
-                }
-                #[cfg(target_os = "macos")]
-                {
-                    anyhow::anyhow!("Save the bot key in macOS Keychain first.")
-                }
-            })
+            .map_err(|_| anyhow::anyhow!("Save the bot key in Windows Credential Manager first."))
+    }
+    #[cfg(all(target_os = "macos", not(test)))]
+    fn key(&self) -> Result<zeroize::Zeroizing<String>> {
+        crate::vault::SignIns::default()
+            .get(&self.name())
+            .ok()
+            .flatten()
+            .context("Save the bot key on this Mac first.")
     }
     #[cfg(all(not(any(windows, target_os = "macos")), not(test)))]
     fn key(&self) -> Result<String> {
-        bail!("Bot credentials require Windows Credential Manager or macOS Keychain.")
+        bail!("Bot credentials require Windows or macOS.")
     }
     #[cfg(test)]
     fn key(&self) -> Result<String> {
@@ -341,10 +337,7 @@ impl Bot {
         })
     }
     pub fn preview(&self, book: &Gallery) -> Result<Listing> {
-        ensure!(
-            matches!(book.site, Site::Eh | Site::Ex),
-            "Bots only support E-Hentai and ExHentai."
-        );
+        ensure!(book.site == Site::Ex, "Bots only support ExHentai.");
         let key = self.key()?;
         let (scope, cost) = quote(book, &key)?;
         let funds = self.funds(&key)?;
@@ -406,11 +399,7 @@ impl Bot {
 fn quote(book: &Gallery, key: &str) -> Result<(u64, u64)> {
     let (id, token) = identity(book)?;
     let (account, header) = auth(book.site)?;
-    let host = if book.site == Site::Eh {
-        "api.e-hentai.org"
-    } else {
-        book.site.host()
-    };
+    let host = super::super::transport::host(book.site, "/api.php");
     let mut req =
         Request::post(format!("https://{host}/api.php")).header("Content-Type", "application/json");
     if let Some((name, value)) = header {

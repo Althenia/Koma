@@ -1,5 +1,5 @@
 use super::*;
-use crate::network_contract::{respond, sent};
+use crate::network_contract::{respond, sent, sign_in_to_exhentai};
 
 #[test]
 fn private_terms_and_local_aliases_never_reach_suggestions_or_feeds() {
@@ -87,6 +87,7 @@ fn browsing_and_resolving_tags_preserves_type_id_slug_and_aliases() -> Result<()
 
 #[test]
 fn invalid_token_in_first_batch_does_not_hide_later_valid_results() -> Result<()> {
+    sign_in_to_exhentai();
     let rows = (1..=26)
         .map(|n| {
             format!(r#"<tr><td><a href="/g/{n}/abc/"><div class="glink">Coast</div></a></td></tr>"#)
@@ -104,22 +105,23 @@ fn invalid_token_in_first_batch_does_not_hide_later_valid_results() -> Result<()
         r#"{"gmetadata":[{"gid":26,"token":"abc","filecount":"3","title":"Coast","tags":[]}]}"#,
     );
     let page = crate::advanced::search_counted(
-        Site::Eh,
+        Site::Ex,
         Feed::Newest,
         &Query::default(),
         None,
         &Advanced::default(),
     )?;
     assert_eq!(page.count, Some(ResultCount::Approximate(1250)));
-    assert_eq!(page.range, Some((1, 26)));
+    assert_eq!(page.paging.position, Some((1, 26)));
     assert_eq!(page.rows.len(), 1);
-    assert_eq!(page.next.as_deref(), Some("26"));
+    assert_eq!(page.paging.next.as_deref(), Some("next=26"));
     assert_eq!(sent().len(), 3);
     Ok(())
 }
 
 #[test]
 fn bad_token_response_isolated_without_replaying_other_batches() -> Result<()> {
+    sign_in_to_exhentai();
     let rows = (1..=2)
         .map(|n| {
             format!(r#"<tr><td><a href="/g/{n}/abc/"><div class="glink">Blue</div></a></td></tr>"#)
@@ -133,7 +135,7 @@ fn bad_token_response_isolated_without_replaying_other_batches() -> Result<()> {
         r#"{"gmetadata":[{"gid":2,"token":"abc","filecount":"2","title":"Blue","tags":[],"rating":"4.0"}]}"#,
     );
     let page = crate::advanced::search_counted(
-        Site::Eh,
+        Site::Ex,
         Feed::Newest,
         &Query::default(),
         None,
@@ -143,7 +145,7 @@ fn bad_token_response_isolated_without_replaying_other_batches() -> Result<()> {
         },
     )?;
     assert_eq!(page.rows.len(), 1);
-    assert_eq!(page.rows[0].url, "https://e-hentai.org/g/2/abc/");
+    assert_eq!(page.rows[0].url, "https://exhentai.org/g/2/abc/");
     assert_eq!(sent().len(), 4);
     Ok(())
 }
@@ -152,30 +154,36 @@ fn bad_token_response_isolated_without_replaying_other_batches() -> Result<()> {
 fn real_page_bounds_dates_and_board_links_are_not_inferred_from_loaded_rows() -> Result<()> {
     let q = Query::default();
     for date in [
-        "seek:2025-02-29",
-        "seek:2099-01-01",
-        "seek:2026-04-31",
-        "seek:2025-01-01&next=3",
+        "seek=2025-02-29",
+        "seek=2099-01-01",
+        "seek=2026-04-31",
+        "seek=2025-01-01&next=3",
+        "next=3&seek=2025-01-01&seek=2025-01-02",
+        "next=3&prev=4",
+        "next=",
+        "page=3",
     ] {
-        assert!(search_page(Site::Eh, &q, Some(date)).is_err());
+        assert!(search_page(Site::Ex, &q, Some(date)).is_err());
     }
     assert!(feed_page(Site::Nh, Feed::Favorites, &q, Some("100001")).is_err());
     assert!(sent().is_empty());
+    sign_in_to_exhentai();
     respond(200, "<p>No hits found</p>");
-    search_page(Site::Eh, &q, Some("seek:2024-02-29"))?;
+    search_page(Site::Ex, &q, Some("next=9&seek=2024-02-29"))?;
     let links = r#"<table class=ptt><tr><td><a href='/toplist.php?tl=15&amp;p=3'>4</a></td><td><a href='/toplist.php?tl=13&amp;p=4'>5</a></td><td><a href='https://other.invalid/toplist.php?tl=15&amp;p=5'>6</a></td><td><a href='/toplist.php?tl=15&amp;p=1'>Next</a></td></tr></table>"#;
     respond(200, format!("<p>No hits found</p>{links}"));
     let page =
-        crate::advanced::search_counted(Site::Eh, Feed::RankDay, &q, None, &Advanced::default())?;
-    assert_eq!(page.ranks, [2, 4]);
-    assert_eq!(page.next.as_deref(), Some("1"));
+        crate::advanced::search_counted(Site::Ex, Feed::RankDay, &q, None, &Advanced::default())?;
+    assert_eq!(page.paging.numbered, Some((1, 4)));
+    assert_eq!(page.paging.next.as_deref(), Some("2"));
+    assert_eq!(page.paging.last.as_deref(), Some("4"));
     respond(
         200,
         r#"{"num_pages":2,"per_page":25,"total":26,"result":[]}"#,
     );
     assert!(search_page(Site::Nh, &q, Some("3")).is_err());
     let req = sent();
-    assert_eq!(req[0].uri().query(), Some("seek=2024-02-29"));
+    assert_eq!(req[0].uri().query(), Some("next=9&seek=2024-02-29"));
     Ok(())
 }
 
@@ -202,8 +210,8 @@ fn missing_tag_ids_keep_their_positions_and_cannot_satisfy_exclusions() -> Resul
         Some("4"),
         &Advanced::default(),
     )?;
-    assert_eq!(page.numbered, Some((4, 4)));
-    assert_eq!(page.range, Some((76, 76)));
+    assert_eq!(page.paging.numbered, Some((4, 4)));
+    assert_eq!(page.paging.position, Some((76, 76)));
     assert_eq!(
         page.rows[0].tags,
         [Tag::new("artist", "Blue"), Tag::new("group", "Blue")]

@@ -19,24 +19,22 @@ fn book(site: Site) -> Gallery {
 #[test]
 fn discussion_keeps_provider_ids_edits_votes_and_only_safe_links() {
     let raw = r#"<div id=cdiv><div class=c1><div class=c2><div class=c3>Posted on 1 May by: <a>A &amp; B</a></div><div class='c4 nosel'><a>Edit</a></div><div class='c5 nosel'><span>-2</span></div></div><div class=c6 id=comment_71>One<br>two<a href='javascript:alert(1)'>.</a><a href='https://e-hentai.org/g/42/0123456789/'>here</a></div><div class=c7>+1, -3</div><div class=c8>Edited <strong>2 May</strong></div></div></div>"#;
-    for site in [Site::Eh, Site::Ex] {
-        let page = Discussion::parse(&book(site), 1, raw).unwrap();
-        let c = &page.comments[0];
-        assert_eq!((c.id, c.score, c.own), (71, Some(-2), true));
-        assert_eq!(c.author, "A & B");
-        assert_eq!(c.body, "One\ntwo.here");
-        assert_eq!(c.votes, "+1, -3");
-        assert!(c.when.contains("2 May"));
-        assert_eq!(c.links, ["https://e-hentai.org/g/42/0123456789/"]);
-        assert!(
-            Discussion::parse(&book(site), 1, "<div id=cdiv></div>")
-                .unwrap()
-                .comments
-                .is_empty()
-        );
-        assert!(Discussion::parse(&book(site), 1, "Sign in").is_err());
-        assert!(Discussion::parse(&book(site), 1, &raw.replace("comment_71", "missing")).is_err());
-    }
+    let page = Discussion::parse(&book(Site::Ex), 1, raw).unwrap();
+    let c = &page.comments[0];
+    assert_eq!((c.id, c.score, c.own), (71, Some(-2), true));
+    assert_eq!(c.author, "A & B");
+    assert_eq!(c.body, "One\ntwo.here");
+    assert_eq!(c.votes, "+1, -3");
+    assert!(c.when.contains("2 May"));
+    assert_eq!(c.links, ["https://exhentai.org/g/42/0123456789/"]);
+    assert!(
+        Discussion::parse(&book(Site::Ex), 1, "<div id=cdiv></div>")
+            .unwrap()
+            .comments
+            .is_empty()
+    );
+    assert!(Discussion::parse(&book(Site::Ex), 1, "Sign in").is_err());
+    assert!(Discussion::parse(&book(Site::Ex), 1, &raw.replace("comment_71", "missing")).is_err());
 }
 
 #[test]
@@ -62,7 +60,7 @@ fn paged_comments_do_not_fabricate_scores_or_mix_galleries() {
 #[test]
 fn server_favorites_use_server_evidence_not_the_selected_default() {
     let popup = "<div id=galpop><div class=nosel><div><input name=favcat type=radio value=0 checked><div></div><div></div><div></div><div>Read</div></div></div><textarea name=favnote>昼 &amp; 夜</textarea></div>";
-    let saved=Favorite::parse(Site::Eh,popup,"<div id=fav><div class=i style='background-position:0px -2px'></div><a id=favoritelink>Read</a></div>").unwrap();
+    let saved=Favorite::parse(Site::Ex,popup,"<div id=fav><div class=i style='background-position:0px -2px'></div><a id=favoritelink>Read</a></div>").unwrap();
     assert_eq!(saved.category, Some(0));
     assert_eq!(saved.note, "昼 & 夜");
     assert_eq!(saved.names, ["Read"]);
@@ -76,7 +74,7 @@ fn server_favorites_use_server_evidence_not_the_selected_default() {
         .category,
         None
     );
-    assert!(Favorite::parse(Site::Eh, popup, "Access denied").is_err());
+    assert!(Favorite::parse(Site::Ex, popup, "Access denied").is_err());
     assert!(Favorite::parse(Site::Nh, r#"{"num_favorites":3}"#, " ").is_err());
     assert_eq!(
         Favorite::parse(Site::Nh, r#"{"favorited":false,"num_favorites":3}"#, " ")
@@ -94,7 +92,7 @@ fn server_favorites_use_server_evidence_not_the_selected_default() {
 
 #[test]
 fn comment_limits_and_provider_boundaries_apply_before_submission() {
-    assert!(validate_comment(Site::Eh, "  a ").is_err());
+    assert!(validate_comment(Site::Ex, "  a ").is_err());
     assert!(validate_comment(Site::Ex, "abc").is_ok());
     assert!(validate_comment(Site::Nh, "123456789").is_err());
     assert!(validate_comment(Site::Nh, "1234567890").is_ok());
@@ -136,7 +134,7 @@ fn statistics_distinguish_visits_hits_and_private_ranking() {
 
 #[test]
 fn posted_comment_needs_a_new_authorized_record_and_edits_keep_the_id() {
-    let g = book(Site::Eh);
+    let g = book(Site::Ex);
     let html = |id: u32, body: &str, action: &str| {
         Discussion::parse(&g,1,&format!("<div id=cdiv><div class=c1><div class=c4><a>{action}</a></div><div class=c6 id=comment_{id}>{body}</div></div></div>")).unwrap()
     };
@@ -199,7 +197,7 @@ fn blacklist_ids_resolve_only_with_consistent_nhentai_records() {
     ] {
         assert!(resolve_blacklist(&gallery, ids, list, tags).is_err());
     }
-    for foreign in [Site::Eh, Site::Ex, Site::Local] {
+    for foreign in [Site::Ex, Site::Local] {
         assert!(resolve_blacklist(&book(foreign), "[42,7]", list, tags).is_err());
     }
     assert!(resolve_blacklist(&gallery, "[7,42]", list, &tags.replace("artist", "group")).is_err());

@@ -1,6 +1,9 @@
 use super::*;
-use anyhow::{anyhow, bail};
+use anyhow::anyhow;
+#[cfg(not(target_os = "macos"))]
+use anyhow::bail;
 use std::{
+    cell::RefCell,
     collections::BTreeMap,
     io::Read,
     net::{IpAddr, SocketAddr},
@@ -11,11 +14,13 @@ use std::{
 };
 use ureq::{
     Proxy, ProxyProtocol,
-    config::Config,
+    config::{Config, ConfigBuilder},
     http::Uri,
+    tls::{RootCerts, TlsConfig, TlsProvider},
+    typestate::AgentScope,
     unversioned::{
         resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver},
-        transport::{DefaultConnector, NextTimeout},
+        transport::NextTimeout,
     },
 };
 
@@ -219,7 +224,63 @@ impl Resolver for Routes {
     }
 }
 
+#[cfg(debug_assertions)]
+static STAND_IN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+#[cfg(debug_assertions)]
+pub fn stand_in(address: &str) {
+    if STAND_IN.set(address.to_owned()).is_ok() {
+        install(Active::new(&ConnectionOptions::default(), None, false));
+    }
+}
+
+#[cfg(debug_assertions)]
+fn to_stand_in<T>(
+    mut request: ureq::http::Request<T>,
+    address: &str,
+) -> Result<ureq::http::Request<T>, ureq::Error> {
+    let uri = request.uri();
+    let host = uri.host().unwrap_or_default();
+    let path = uri.path_and_query().map_or("/", |path| path.as_str());
+    *request.uri_mut() = format!("{address}/{host}{path}")
+        .parse()
+        .map_err(|_| ureq::Error::HostNotFound)?;
+    Ok(request)
+}
+
+pub(super) fn requests() -> ConfigBuilder<AgentScope> {
+    let config = Agent::config_builder().max_redirects(0);
+    #[cfg(debug_assertions)]
+    if let Some(address) = STAND_IN.get() {
+        return config.https_only(false).middleware(
+            |request: ureq::http::Request<ureq::SendBody>,
+             next: ureq::middleware::MiddlewareNext| {
+                next.handle(to_stand_in(request, address)?)
+            },
+        );
+    }
+    config.https_only(true)
+}
+
+/// The macOS TLS library searches the Keychain while it checks a certificate,
+/// so on a Mac Koma brings its own TLS and Mozilla's root certificates.
+pub fn tls() -> TlsConfig {
+    let (provider, roots) = if cfg!(target_os = "macos") {
+        (TlsProvider::Rustls, RootCerts::WebPki)
+    } else {
+        (TlsProvider::NativeTls, RootCerts::PlatformVerifier)
+    };
+    TlsConfig::builder()
+        .provider(provider)
+        .root_certs(roots)
+        .build()
+}
+
 fn proxy(p: &ConnectionOptions) -> Result<Option<Proxy>> {
+    #[cfg(debug_assertions)]
+    if STAND_IN.get().is_some() {
+        return Ok(None);
+    }
     let kind = match p.proxy {
         ProxyMode::Direct => return Ok(None),
         ProxyMode::System => {
@@ -243,7 +304,7 @@ fn proxy(p: &ConnectionOptions) -> Result<Option<Proxy>> {
         #[cfg(target_os = "macos")]
         return macos::authenticated(&p.endpoint, host, port).map(Some);
         #[cfg(not(any(windows, target_os = "macos")))]
-        bail!("Proxy sign-in needs Windows Credential Manager or macOS Keychain.");
+        bail!("Proxy sign-in needs Windows or macOS.");
     }
     Ok(Some(
         builder
@@ -255,7 +316,6 @@ fn proxy(p: &ConnectionOptions) -> Result<Option<Proxy>> {
 struct ReadState {
     canceled: AtomicBool,
     generation: u64,
-    client: Mutex<Option<Agent>>,
 }
 
 #[derive(Clone)]
@@ -266,40 +326,38 @@ impl Default for ReadControl {
         Self(Arc::new(ReadState {
             canceled: AtomicBool::new(false),
             generation,
-            client: Mutex::new(None),
         }))
     }
 }
 
 thread_local! {
-    static CURRENT: std::cell::RefCell<Option<ReadControl>> = const { std::cell::RefCell::new(None) };
+    static CURRENT: RefCell<Option<ReadControl>> = const { RefCell::new(None) };
+    static STOPPED: RefCell<Option<Stopped>> = const { RefCell::new(None) };
 }
+type Stopped = Box<dyn Fn() -> bool>;
+
 struct ReadScope;
 impl Drop for ReadScope {
     fn drop(&mut self) {
-        if let Some(control) = CURRENT.take() {
-            control
-                .0
-                .client
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .take();
-        }
+        CURRENT.take();
     }
+}
+
+struct StopScope(Option<Stopped>);
+impl Drop for StopScope {
+    fn drop(&mut self) {
+        STOPPED.set(self.0.take());
+    }
+}
+
+pub fn until<T>(stopped: impl Fn() -> bool + 'static, work: impl FnOnce() -> T) -> T {
+    let _scope = StopScope(STOPPED.replace(Some(Box::new(stopped))));
+    work()
 }
 
 impl ReadControl {
     pub fn cancel(&self) {
         self.0.canceled.store(true, Ordering::Release);
-        let client = self
-            .0
-            .client
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take();
-        if let Some(client) = client {
-            client.shutdown();
-        }
     }
     pub fn canceled(&self) -> bool {
         self.0.canceled.load(Ordering::Acquire)
@@ -322,21 +380,6 @@ impl ReadControl {
                 !state.blocked && state.generation == self.0.generation,
                 "Connection settings changed or blocked. Retry."
             );
-            let client = Agent::with_parts(
-                state.agent.config().clone(),
-                interrupt::connector(),
-                Routes {
-                    hosts: state.options.hosts.clone(),
-                    blocked: false,
-                },
-            );
-            let mut slot = self.0.client.lock().unwrap_or_else(|e| e.into_inner());
-            ensure!(
-                slot.is_none() && !self.canceled(),
-                "Read canceled or already active."
-            );
-            *slot = Some(client);
-            drop(slot);
             let mut active = state.reads.lock().unwrap_or_else(|e| e.into_inner());
             let current = Arc::downgrade(&self.0);
             active.retain(|control| control.strong_count() > 0 && !control.ptr_eq(&current));
@@ -353,7 +396,8 @@ impl ReadControl {
 
 pub(super) fn check_read() -> Result<()> {
     ensure!(
-        !CURRENT.with_borrow(|r| r.as_ref().is_some_and(ReadControl::canceled)),
+        !CURRENT.with_borrow(|read| read.as_ref().is_some_and(ReadControl::canceled))
+            && !STOPPED.with_borrow(|stopped| stopped.as_ref().is_some_and(|stopped| stopped())),
         "Read canceled."
     );
     Ok(())
@@ -371,9 +415,9 @@ impl Active {
     fn new(p: &ConnectionOptions, proxy: Option<Proxy>, blocked: bool) -> Self {
         let connect = Duration::from_secs(p.connect_seconds.into());
         let receive = Duration::from_secs(p.receive_seconds.into());
-        let config = Agent::config_builder()
-            .max_redirects(0)
-            .https_only(true)
+        let config = requests()
+            .max_idle_connections(24)
+            .max_idle_connections_per_host(8)
             .proxy(proxy)
             .timeout_global(Some(connect + receive))
             .timeout_connect(Some(connect))
@@ -398,16 +442,11 @@ impl Active {
                     )
                 }
             })
-            .tls_config(
-                TlsConfig::builder()
-                    .provider(TlsProvider::NativeTls)
-                    .root_certs(RootCerts::PlatformVerifier)
-                    .build(),
-            )
+            .tls_config(tls())
             .build();
         let agent = Agent::with_parts(
             config,
-            DefaultConnector::new(),
+            interrupt::connector(),
             Routes {
                 hosts: p.hosts.clone(),
                 blocked,
@@ -440,23 +479,14 @@ pub(super) fn snapshot() -> Result<(Agent, u8, u64)> {
         !state.blocked,
         "Connection blocked. Review the proxy in Settings."
     );
-    let client = CURRENT.with_borrow(|read| -> Result<Agent> {
-        let Some(control) = read else {
-            return Ok(state.agent.clone());
-        };
-        ensure!(
-            control.0.generation == state.generation && !control.canceled(),
-            "Read canceled."
-        );
-        control
-            .0
-            .client
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
-            .context("Read canceled.")
-    })?;
-    Ok((client, state.options.retries, state.generation))
+    ensure!(
+        CURRENT.with_borrow(|read| {
+            read.as_ref()
+                .is_none_or(|read| read.0.generation == state.generation && !read.canceled())
+        }),
+        "Read canceled."
+    );
+    Ok((state.agent.clone(), state.options.retries, state.generation))
 }
 
 pub(super) fn page_seconds() -> u64 {

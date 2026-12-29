@@ -1,0 +1,647 @@
+id,new_id,was,now,start,route,expect,limit
+nav-1,,Sidebar,"Top bar, or Library, Shelf",library,,change,
+nav-3,,Sidebar,"Top bar, or Library, Shelf",library,,change,
+nav-7,,Sidebar,"Top bar, or Library, Shelf",library,,change,
+nav-0,,"Sidebar, Home","Top bar, Home",library,cmd+2,change,
+nav-2,,Sidebar,"Top bar, or Library, Shelf",library,,change,
+nav-4,shelf-history,Sidebar,"Top bar, or Library, Shelf",library,cmd+4,change,
+nav-5,shelf-favorites,Sidebar,"Top bar, or Library, Shelf",library,cmd+4,change,
+nav-6,shelf-later,Sidebar,"Top bar, or Library, Shelf",library,cmd+4,change,
+nav-0,,Sidebar,"Top bar, or Library, Shelf",library,,change,
+rail-toggle,-,Sidebar collapse,Gone with the sidebar,library,,none,
+nav-progress,work,Sidebar transfer meter,"Top bar, running downloads",downloads,cmd+1,none,shown only while a download runs
+bottom-nav-{tab},-,Narrow window bottom bar,Top bar,library,,none,
+commands,,Page header,Top bar,library,,change,
+global-search,-,Page header,The query line at the top of each place,library,cmd+4,none,
+command-*,,Command palette,Command palette,library,cmd+k,change,
+dismiss-notice,,Status line,Status line,library,,gone,shown only after a message
+open-clipboard,,Clipboard banner,Banner under the top bar,library,,gone,reads the system clipboard
+ignore-clipboard,,Clipboard banner,Banner under the top bar,library,,gone,reads the system clipboard
+close-koma,,Exit prompt,Exit prompt,library,,gone,shown while downloads run at quit
+keep-open,,Exit prompt,Exit prompt,library,,gone,shown while downloads run at quit
+recover-profile,,Recovery banner,Banner under the top bar,damaged,,see:recover-library,
+begin-discover,start-exhentai,First visit,"Home, first start",empty,cmd+1,change,
+begin-sources,start-nhentai,First visit,"Home, first start",empty,cmd+1,change,
+explore-books,empty-exhentai,Empty shelf,"Library, empty",empty,cmd+4,change,
+import-books,empty-import,Empty shelf,"Library, Import folders",empty,cmd+4,change,
+read-feature-*,read-on,Home,Home rows,library,cmd+1,change,
+featured-details*,home-section-*,Home,Home rows,library,cmd+1,change,
+home-refresh-*,command-Refresh Home,Home,Refresh Home in Commands; Ctrl+R or F5,library,cmd+1;cmd+k,change,
+see-*,home-section-*,Home,Home rows,library,cmd+1,change,
+{scope}-*,book-*,Book card,Wall and book column,library,,see:detail-read,
+read-{scope}-*,read-*,Book card,Wall,library,,change,
+{scope}-tag-*,*-tag-*,Card tags,Wall,library,,change,
+off-shelf-*,menu-remove,"Favorites, Read later, History cards",Wall,library,cmd+8,change,
+gallery-prev,strip-previous,Gallery view,"Opened book, covers strip",library,press:*-{url0},change,
+gallery-next,strip-next,Gallery view,"Opened book, covers strip",library,press:*-{url0},change,
+film-*,strip-*,Gallery view,"Opened book, covers strip",library,press:*-{url0},change,
+shelf-top,wall-top,Return to top,Wall,library,,change,appears after scrolling a long wall
+sort,sort-*,Library toolbar,Library count bar: sort and view,library,cmd+4,change,
+mode-sort,sort-*,Library toolbar,Library count bar: sort and view,library,cmd+4,change,
+shelf-sort,sort-*,Library toolbar,Library count bar: sort and view,library,cmd+4,change,
+view-List,,Library toolbar,Library count bar: sort and view,library,cmd+4,change,
+view-Gallery,view-Covers,Library toolbar,Library count bar: sort and view,library,cmd+4,change,
+view-Grid,view-Gallery,Library toolbar,Library count bar: sort and view,library,cmd+4,change,
+view-Waterfall,,Library toolbar,Library count bar: sort and view,library,cmd+4,change,
+preview-List,view-List,View popover,"Library, view choices; Settings, Appearance",library,cmd+4,change,
+preview-Gallery,view-Covers,View popover,"Library, view choices; Settings, Appearance",library,cmd+4,change,
+preview-Grid,view-Gallery,View popover,"Library, view choices; Settings, Appearance",library,cmd+4,change,
+preview-Waterfall,view-Waterfall,View popover,"Library, view choices; Settings, Appearance",library,cmd+4,change,
+view-options,,View popover,"Library, view choices; Settings, Appearance",library,,change,
+shelf-view,-,View popover,"Library, view choices; Settings, Appearance",library,,none,
+mode-density,cover-size-*,View popover,"Settings, Appearance: cover size",library,cmd+9;press:settings-Appearance,profile:density,
+mode-tags,show-tags,View popover,"Settings, Appearance: tags under covers",library,cmd+9;press:settings-Appearance,profile:card_tags,
+mode-side,cover-right,View popover,"Library, view choices; Settings, Appearance",library,,change,
+mode-hide-title,show-titles,View popover,"Library, view choices; Settings, Appearance",library,,change,
+style-page,view-*,View popover,"Library, view choices; Settings, Appearance",library,,profile:layouts,
+style-default,view-usual,View popover,"Library, view choices: Make this the usual view",library,press:view-Waterfall,change,
+style-inherit,view-inherit,View popover,"Library, view choices: Use the usual view here",library,press:view-Waterfall,change,
+style-reset,view-reset,View popover,"Library, view choices: Reset all views",library,press:view-Waterfall,change,
+waterfall-less,waterfall-columns-less,View popover,"Library, view choices; Settings, Appearance",library,press:view-Waterfall,change,
+waterfall-more,waterfall-columns-more,View popover,"Library, view choices; Settings, Appearance",library,press:view-Waterfall,change,
+waterfall-auto,waterfall-columns-less,View popover,"Library, view choices; Settings, Appearance",library,press:view-Waterfall,change,
+toggle-top,return-top,View popover,"Settings, Library",library,cmd+9;press:settings-Library,change,
+toggle-prefetch,prefetch,View popover,"Settings, Library: Load covers ahead",library,cmd+9;press:settings-Library,profile:shelf_options,
+shelf-bar-*,hide-bar-1,View popover,"Settings, Appearance: Hide the top bar",library,cmd+9;press:settings-Appearance,profile:shelf_options,
+aspect,,View popover,"Settings, Library: Follow window shape",library,cmd+9;press:settings-Library,profile:shelf_options,
+split,beside,View popover split switches,"Settings, Library: book beside the list",library,cmd+9;press:settings-Library,profile:shelf_options,
+split-tall,,View popover split switches,"Settings, Library: book beside the list",library,cmd+9;press:settings-Library;press:aspect,profile:shelf_options,
+split-wide,,View popover split switches,"Settings, Library: book beside the list",library,cmd+9;press:settings-Library;press:aspect,profile:shelf_options,
+browse-local,shelf-folders,Local folders,"Library, Folders",library,,change,
+group-order-*,folder-sort-*,Local folders,"Library, Folders",library,,change,
+local-group-*,folder-*,Local folders,"Library, Folders",library,,change,
+shelf-back,all-folders,Local folders,"Library, Folders",library,press:browse-local,change,
+history-previous,-,History,History is one scrolling list,library,cmd+6,none,needs more than one page of history
+history-next,-,History,History is one scrolling list,library,cmd+6,none,needs more than one page of history
+history-retry,-,History,History is rebuilt on every change,library,cmd+6,none,needs a history entry whose book is gone
+history-clear,,History,"Library, History",library,cmd+6,change,
+shelf-action-*,menu-*,Context menu,Context menu,library,rightclick:*-{url0},change,
+src-seg-None,from-anywhere,Library source segments,"Library, From",library,cmd+4,change,
+src-seg-*,from-*,Library source segments,"Library, From",library,cmd+4,change,
+search-now,hint-search,Discover search row,"ExHentai and nhentai, query line",library,cmd+2,change,
+reset,,Discover search row,"ExHentai and nhentai, query line",library,cmd+2,change,
+clear-all-filters,-,Discover search row,"ExHentai and nhentai, query line",library,cmd+2,change,
+invert-*,invert-*,Discover search row,"Query line tag, with or without",library,cmd+1;addtag:full color,change,site pages; the site journeys drive it on a debug build
+remove-*,,Discover search row,"ExHentai and nhentai, query line",library,cmd+1;addtag:full color,change,
+src-seg-None,-,Discover source segments,Each site has its own place,library,cmd+2,none,
+src-seg-Some(Eh),-,Discover source segments,Removed with E-Hentai as a separate source,library,cmd+2,none,
+src-seg-Some(Ex),nav-1,Discover source segments,ExHentai and nhentai in the top bar,library,cmd+2,change,
+src-seg-Some(Nh),nav-8,Discover source segments,ExHentai and nhentai in the top bar,library,cmd+2,change,
+pick-site,-,Discover source popover,ExHentai and nhentai in the top bar,library,cmd+2,change,
+scope-None,-,Discover source popover,Each site has its own place,library,cmd+2,none,
+scope-Some(Eh),-,Discover source popover,Removed with E-Hentai as a separate source,library,cmd+2,none,
+scope-Some(Ex),nav-1,Discover source popover,ExHentai and nhentai in the top bar,library,cmd+2,change,
+scope-Some(Nh),nav-8,Discover source popover,ExHentai and nhentai in the top bar,library,cmd+2,change,
+pick-category,-,Discover filter capsules,"Site filter rows, always open",library,cmd+2,none,
+pick-language,-,Discover filter capsules,"Site filter rows, always open",library,cmd+2,none,
+pick-pages,-,Discover filter capsules,"Site filter rows, always open",library,cmd+2,none,
+pick-rating,-,Discover filter capsules,"Site filter rows, always open",library,cmd+2,none,
+pick-feed,-,Discover filter capsules,"Site filter rows, always open",library,cmd+2,none,
+advanced-toggle,-,Discover filter capsules,"Site filter rows, always open",library,cmd+2,none,
+category-all,-,Category popover,No kind chosen means every kind,library,cmd+2,none,
+category-*,kind-*,Category popover,"Site filter rows, Kind",library,cmd+2,change,
+cat-quick-*,cat-quick-*,Category popover,"Kind row, more menu",library,cmd+2,change,site pages; the site journeys drive it on a debug build
+lang-status-*,translation-*,Language popover,"Site and Library filter rows, Language",library,cmd+2,change,
+lang-opt-*,language-*,Language popover,"Site and Library filter rows, Language",library,cmd+2,change,
+lang-clear,-,Language popover,Choosing a language again takes it away,library,cmd+2,none,
+lang-apply,-,Language popover,"Site and Library filter rows, Language",library,cmd+2,none,
+lang-done,-,Language popover,"Site and Library filter rows, Language",library,cmd+2,none,
+pop-pages-*,pages-*,Pages popover,"Site filter rows, Pages",library,cmd+2,change,
+pop-pmin-*,exact-pages-least-*,Pages popover,"Site filter rows, Pages",library,cmd+2,change,
+pop-pmax-*,exact-pages-most-*,Pages popover,"Site filter rows, Pages",library,cmd+2,change,
+pop-widen-pages,-,Pages popover,The range widens by itself,library,cmd+2,none,
+pop-pages-clear,-,Pages popover,The Any choice,library,cmd+2,none,
+pop-stars-any,rating-Any,Rating popover,"Site filter rows, Rating",library,cmd+2,change,
+pop-stars-*,rating-*,Rating popover,"Site filter rows, Rating",library,cmd+2,change,
+pop-torrent,with-torrent,Rating popover,"Site filter rows, Rating",library,cmd+2,change,
+pop-expunged,deleted-too,Rating popover,"Site filter rows, Rating",library,cmd+2,change,
+pop-rating-clear,-,Rating popover,The Any choice,library,cmd+2,none,
+pop-pages-apply,-,Popover apply buttons,Applies by itself,library,cmd+2,none,
+pop-rating-apply,-,Popover apply buttons,Applies by itself,library,cmd+2,none,
+close-tools,-,Popover apply buttons,Applies by itself,library,cmd+2,none,
+apply-filters,-,Popover apply buttons,Applies by itself,library,cmd+2,none,
+close-advanced,-,Popover apply buttons,Applies by itself,library,cmd+2,none,
+add-books,import-folders,Shelf filters,"Library, Import folders",library,cmd+4,change,
+shelf-{tab},,Shelf filters,Library filter rows,library,cmd+4,change,
+shelf-include-*,with-*,Shelf filters,Library filter rows,library,,change,
+shelf-exclude-*,without-*,Shelf filters,Library filter rows,library,,change,
+pill-*,-,Active filter pills,Query line tokens and marked words,library,cmd+2,none,
+add-tag,-,Tag picker,Query line suggestions,library,cmd+2;search:full,change,
+hint-ns-*,,Tag picker,Query line suggestions,library,cmd+2;search:full,change,
+include-*,,Tag picker,Query line suggestions,library,cmd+2;search:full,change,
+plus-*,include-*,Tag picker,Query line suggestions,library,cmd+2;search:full,change,
+exclude-*,,Tag picker,Query line suggestions,library,cmd+2;search:full,change,
+hint-recent-*,,Tag picker,Query line suggestions,library,cmd+2;search:,change,
+saved-list,-,Saved and history popover,"Saved, at the end of the query line",library,cmd+2,change,
+save-query,save-search,Saved and history popover,"Saved, at the end of the query line",library,cmd+2,change,
+save-quick-shortcut,save-search,Saved and history popover,"Saved, at the end of the query line",library,cmd+2,change,
+inspect-query,inspect-query,Saved and history popover,"Command list, Inspect query",library,cmd+2,change,site pages; the site journeys drive it on a debug build
+toggle-history,show-recent,Saved and history popover,"Saved, at the end of the query line",library,cmd+2,change,
+translate-history,translate-recent,Saved and history popover,"Saved, at the end of the query line",library,cmd+2,change,
+clear-history,,Saved and history popover,"Saved, at the end of the query line",library,cmd+2,change,
+keep-history,restore-recent,Saved and history popover,"Saved, at the end of the query line",library,cmd+2,change,
+restore-*,,Saved and history popover,"Saved, at the end of the query line",library,cmd+2,change,
+delete-true-*,,Saved and history popover,"Saved, at the end of the query line",library,cmd+2,change,
+delete-false-*,,Saved and history popover,"Saved, at the end of the query line",library,cmd+2,change,
+quick-open-*,saved-*,Saved and history popover,"Saved, at the end of the query line",library,cmd+2,change,
+saved-tab-*,,Quick search tabs,"Saved, at the end of the query line",library,cmd+2,change,
+feed-list,-,Feeds popover,"Site filter rows, Show",library,cmd+2,change,
+browse-general,show-Newest,Feeds popover,"Site filter rows, Show",library,cmd+2,change,
+browse-*,show-*,Feeds popover,"Site filter rows, Show",library,cmd+2,change,
+nh-directory,all-tags-open,Feeds popover,"Site filter rows, Show",library,cmd+2,change,
+filters-*,,Advanced filters,"Site pages, More filters",library,cmd+2,change,
+reset-filters,clear-filters,Advanced filters,"Site pages, More filters",library,cmd+2,change,
+scope-*,in-*,Advanced filters,"Site pages, More filters",library,cmd+2,change,
+adv-ns-*,tag-kind-*,Advanced filters,"Site pages, More filters",library,cmd+2,change,
+power-*,strength-*,Advanced filters,"Site pages, More filters",library,cmd+2,change,
+adv-lang-status-*,status-*,Advanced filters,"Site pages, More filters",library,cmd+2,change,
+adv-lang-clear,-,Advanced filters,Choosing a language again takes it away,library,cmd+2,none,
+adv-open-languages,more-languages,Advanced filters,"Site pages, More filters",library,cmd+2,change,
+adv-cat-*,kind-*,Advanced filters,"Site pages, More filters",library,cmd+2,change,
+stars-*,rating-*,Advanced filters,"Site pages, More filters",library,cmd+2,change,
+adv-pages-*,pages-*,Advanced filters,"Site pages, More filters",library,cmd+2,change,
+adv-pmin-*,exact-pages-least-*,Advanced filters,"Site pages, More filters",library,cmd+2,change,
+adv-pmax-*,exact-pages-most-*,Advanced filters,"Site pages, More filters",library,cmd+2,change,
+adv-widen-pages,-,Advanced filters,The range widens by itself,library,cmd+2,none,
+filter-torrent,with-torrent,Advanced filters,"Site pages, More filters",library,cmd+2,change,
+filter-expunged,deleted-too,Advanced filters,"Site pages, More filters",library,cmd+2,change,
+ignore-language,my-languages,Advanced filters,"Site pages, More filters",library,cmd+2,change,
+ignore-uploader,my-uploaders,Advanced filters,"Site pages, More filters",library,cmd+2,change,
+ignore-tags,my-tags,Advanced filters,"Site pages, More filters",library,cmd+2,change,
+fav-all,favorite-list-all,Advanced filters,"Site pages, More filters",library,cmd+2,change,
+fav-filter-*,favorite-list-*,Advanced filters,"Site pages, More filters",library,cmd+2,change,
+adv-fav-preset-*,favorited-*,Advanced filters,"Site pages, More filters",library,cmd+2,change,
+adv-fmin-*,exact-favorites-least-*,Advanced filters,"Site pages, More filters",library,cmd+2,change,
+adv-fmax-*,exact-favorites-most-*,Advanced filters,"Site pages, More filters",library,cmd+2,change,
+adv-age-*,added-*,Advanced filters,"Site pages, More filters",library,cmd+2,change,
+adv-newer-*,filters-from,Advanced filters,"Site pages, More filters",library,cmd+2,change,
+adv-older-*,filters-until,Advanced filters,"Site pages, More filters",library,cmd+2,change,
+filter-order-*,order-*,Advanced filters,"Site pages, More filters",library,cmd+2,change,
+inherit-*,click-*,Advanced filters,"Site pages, More filters",library,cmd+2,change,
+lookup,choose-picture,Advanced filters,"Site pages, More filters",library,cmd+2,change,opens a system file dialog
+lookup-similar,picture-kind-*,Advanced filters,"Site pages, More filters",library,cmd+2,change,opens a system file dialog
+remove-lookup,forget-picture,Advanced filters,"Site pages, More filters",library,cmd+2,change,opens a system file dialog
+pin-search,form-pin,Saved search editor,"Saved, at the end of the query line",library,cmd+2,change,
+quick-icon-*,form-icon-*,Saved search editor,"Saved, at the end of the query line",library,cmd+2,change,
+save-configuration,form-save,Saved search editor,"Saved, at the end of the query line",library,cmd+2,change,
+cancel-configuration,form-cancel,Saved search editor,"Saved, at the end of the query line",library,cmd+2,change,
+quick-edit-*,saved-edit-*,Saved search editor,"Saved, at the end of the query line",library,cmd+2,change,
+move-*-*,,Saved search editor,"Saved, at the end of the query line",library,cmd+2,change,
+keep-*,,Saved search editor,"Saved, at the end of the query line",library,cmd+2,change,
+delete-quick-*,,Saved search editor,"Saved, at the end of the query line",library,cmd+2,change,
+back-to-config,form-cancel,Saved search editor,"Saved, at the end of the query line",library,cmd+2,change,
+chinese-tags,,Chinese tags,"Settings, Library",library,cmd+9;press:settings-Library,profile:chinese_tags,
+chinese-first,,Chinese tags,"Settings, Library",library,cmd+9;press:settings-Library,profile:chinese_tags,
+update-chinese,names-update,Chinese tags,"Settings, Library",library,cmd+9;press:settings-Library,change,downloads a translation list
+refresh-feed,refresh-feed,Feed controls,Site count bar,library,cmd+2,change,site pages; the site journeys drive it on a debug build
+feed-order-*,show-*,Feed controls,Site count bar and pager,library,cmd+2,change,needs results from a live site
+related-origin,related-origin,Feed controls,"Site count bar, similar books",library,cmd+2,change,needs results from a live site
+jump-results,jump-results,Feed controls,Pager date popover,library,cmd+2,change,needs results from a live site
+jump-mode-*,site-pager-date,Feed controls,Site count bar and pager,library,cmd+2,change,needs results from a live site
+jump-stop-*,jump-pct-*,Feed controls,Site count bar and pager,library,cmd+2,change,needs results from a live site
+jump-idx-*,jump-idx-*,Feed controls,"Pager date popover, book list",library,cmd+2,change,needs results from a live site
+go-index,go-index,Feed controls,Pager date popover (ExHentai),library,cmd+2,change,needs results from a live site
+jump-date-*,site-pager-date,Feed controls,Site count bar and pager,library,cmd+2,change,needs results from a live site
+jump-y-*,site-pager-date,Feed controls,Site count bar and pager,library,cmd+2,change,needs results from a live site
+jump-m-*,site-pager-date,Feed controls,Site count bar and pager,library,cmd+2,change,needs results from a live site
+jump-d-*,site-pager-date,Feed controls,Site count bar and pager,library,cmd+2,change,needs results from a live site
+jump-rank-*,site-pager-page-*,Feed controls,Site count bar and pager,library,cmd+2,change,needs results from a live site
+jump-page-stop-*,site-pager-jump-*,Feed controls,Site count bar and pager,library,cmd+2,change,needs results from a live site
+jump-p-*,site-pager-page-*,Feed controls,Pager date popover,library,cmd+2,change,needs results from a live site
+range-*,-,Feed controls,The count and pager say it in full,library,cmd+2,none,needs results from a live site
+why-*,-,Feed controls,The count and pager say it in full,library,cmd+2,none,needs results from a live site
+keep-page-*,-,Feed controls,The old page stays until the new one arrives,library,cmd+2,none,needs results from a live site
+restore-page-*,site-dismiss,Feed controls,Site count bar and pager,library,cmd+2,change,needs results from a live site
+next-*,site-pager-next,Feed controls,Site count bar and pager,library,cmd+2,change,needs results from a live site
+empty-next-*,,Feed controls,Site count bar and pager,library,cmd+2,change,needs results from a live site
+retry-*,,Source status,The site's own page,library,cmd+2,change,
+cancel-read-*,,Source status,The site's own page,library,hang;cmd+2,change,
+sign-in-*,,Source status,The site's own page,library,cmd+2,change,shown when a site asks to sign in
+cancel-tag-directory,,Tag directory,"nhentai, Tags",library,cmd+2;press:nh-directory,change,
+nh-kind-*,tags-*,Tag directory,"nhentai, Tags",library,cmd+2;press:nh-directory,change,
+nh-tag-sort,tag-order,Tag directory,"nhentai, Tags",library,cmd+2;press:nh-directory,change,
+nh-tag-refresh,tags-retry,Tag directory,"nhentai, Tags",library,cmd+2;press:nh-directory,change,
+tag-id-*,all-tags-*,Tag directory,"nhentai, Tags",library,cmd+2;press:nh-directory,change,needs results from a live site
+prev-tags,tags-pager-previous,Tag directory,"nhentai, Tags",library,cmd+2;press:nh-directory,change,needs results from a live site
+next-tags,tags-pager-next,Tag directory,"nhentai, Tags",library,cmd+2;press:nh-directory,change,needs results from a live site
+nh-tag-*,all-tags-*,Tag directory,"nhentai, Tags",library,cmd+2;press:nh-directory,change,needs results from a live site
+download-tab-*,open-archives,Downloads tabs,"Downloads, filter rows",downloads,cmd+5,change,
+download-group-*,,Downloads filters,"Downloads, State",downloads,cmd+5,change,
+clear-download-search,,Downloads search,Downloads query line,downloads,cmd+5;search:Night,change,
+transfer-regex,,Downloads search,"Downloads, Groups and options",downloads,cmd+5;press:transfer-options,change,
+transfer-layout,transfer-layout-*,Downloads toolbar,"Downloads, Groups and options",downloads,cmd+5;press:transfer-options,change,
+pick-visible,pick-shown,Downloads toolbar,"Downloads, selection",downloads,cmd+5,change,
+pick-download-matches,pick-matches,Downloads toolbar,"Downloads, selection",downloads,cmd+5,change,
+clear-selected,,Downloads toolbar,"Downloads, selection",downloads,cmd+5;press:pick-shown,change,
+bulk-*,,Downloads toolbar,"Downloads, selection",downloads,cmd+5;press:pick-shown,change,
+redo-picked,,Downloads toolbar,"Downloads, selection",downloads,cmd+5;press:pick-shown,change,
+dismiss-picked,,Downloads toolbar,"Downloads, selection",downloads,cmd+5;press:pick-shown,change,
+delete-picked,,Downloads toolbar,"Downloads, selection",downloads,cmd+5;press:pick-shown,change,
+move-selected-*,,Downloads toolbar,"Downloads, selection",downloads,cmd+5;press:pick-shown,change,
+stop-confirm,,Confirm dialog,Confirm dialog,downloads,cmd+5;press:pick-shown;press:delete-picked,change,
+accept-confirm,,Confirm dialog,Confirm dialog,downloads,cmd+5;press:pick-shown;press:delete-picked,change,
+inspect-*,,Task card,Downloads row,downloads,cmd+5,change,
+pick-*,,Task card,Downloads row,downloads,cmd+5,change,
+menu-*,-,Task card,Right click or the row menu,downloads,cmd+5,none,
+offline-*,,Task card,Downloads row,downloads,cmd+5,change,
+read-saved-*,offline-*,Task card,Downloads row,downloads,cmd+5,change,
+task-*,,Task actions,Downloads row and its menu,downloads,cmd+5;press:inspect-{url0},change,
+order-*,,Task actions,Downloads row and its menu,downloads,cmd+5;press:inspect-{url0},change,
+refresh-tags-*,,Task actions,Downloads row and its menu,downloads,cmd+5;press:inspect-{url0},change,
+timeout-*,,Task actions,Downloads row and its menu,downloads,cmd+5;press:inspect-{url0},change,
+quality-*,job-quality-*,Task actions,Downloads row and its menu,downloads,cmd+5;press:inspect-{url0},change,
+redo-*,,Task actions,Downloads row and its menu,downloads,cmd+5;press:inspect-{url0},change,
+version-*,,Task actions,Downloads row and its menu,downloads,cmd+5;press:inspect-{url0},change,
+remove-*,,Task actions,Downloads row and its menu,downloads,cmd+5;press:inspect-{url0},change,
+delete-*,,Task actions,Downloads row and its menu,downloads,cmd+5;press:inspect-{url0},change,
+repair-*,,Task repair,Downloads row menu,downloads,cmd+5;press:inspect-{url0},change,needs a damaged archive
+new-group,,Groups,"Downloads, Groups and options",downloads,cmd+5;press:transfer-options,profile:transfer_options,
+rename-group,,Groups,"Downloads, Groups and options",downloads,cmd+5;press:transfer-options,profile:transfer_options,
+move-group-*,,Groups,"Downloads, Groups and options",downloads,cmd+5;press:transfer-options,profile:transfer_options,
+remove-group,,Groups,"Downloads, Groups and options",downloads,cmd+5;press:transfer-options,profile:transfer_options,
+gallery-default,,Groups,"Downloads, Groups and options",downloads,cmd+5;press:transfer-options,profile:transfer_options,
+archive-default,,Groups,"Downloads, Groups and options",downloads,cmd+5;press:transfer-options,profile:transfer_options,
+expand-group-*,,Groups,"Downloads, Groups and options",downloads,cmd+5,change,
+group-actions-*,,Groups,"Downloads, Groups and options",downloads,cmd+5,change,
+page-*,,Groups,"Downloads, Groups and options",downloads,cmd+5,change,
+transfer-options,-,Groups and options panel,"Downloads, Groups and options",downloads,cmd+5,none,
+transfer-help,,Groups and options panel,"Downloads, Groups and options",downloads,cmd+5;press:transfer-options,none,
+first-download-tab,,Groups and options panel,"Downloads, Groups and options",downloads,cmd+5;press:transfer-options;press:download-options,profile:transfer_options,
+queue-restore,,Groups and options panel,"Downloads, Groups and options",downloads,cmd+5;press:transfer-options;press:download-options,profile:transfer_options,
+queue-workers,download-workers-*,Groups and options panel,"Downloads, At the same time",downloads,cmd+5,profile:transfer_options,
+zip-workers,,Groups and options panel,"Downloads, Groups and options",downloads,cmd+5;press:transfer-options;press:download-options,profile:transfer_options,
+equal-jobs,,Groups and options panel,"Downloads, Groups and options",downloads,cmd+5;press:transfer-options;press:download-options,profile:transfer_options,
+image-rate,,Groups and options panel,"Downloads, Groups and options",downloads,cmd+5;press:transfer-options;press:download-options,profile:transfer_options,
+image-period,,Groups and options panel,"Downloads, Groups and options",downloads,cmd+5;press:transfer-options;press:download-options,profile:transfer_options,
+job-timeout,,Groups and options panel,"Downloads, Groups and options",downloads,cmd+5;press:transfer-options;press:download-options,profile:transfer_options,
+job-original,,Groups and options panel,"Downloads, Groups and options",downloads,cmd+5;press:transfer-options;press:download-options,profile:transfer_options,
+ask-quality,,Groups and options panel,"Downloads, Groups and options",downloads,cmd+5;press:transfer-options;press:download-options,profile:transfer_options,
+hash-lookup,,Groups and options panel,"Downloads, Groups and options",downloads,cmd+5;press:transfer-options;press:download-options,profile:transfer_options,
+ask-group,,Groups and options panel,"Downloads, Groups and options",downloads,cmd+5;press:transfer-options;press:download-options,profile:transfer_options,
+recent-group,,Groups and options panel,"Downloads, Groups and options",downloads,cmd+5;press:transfer-options;press:download-options,profile:transfer_options,
+group-columns,,Groups and options panel,"Downloads, Groups and options",downloads,cmd+5;press:transfer-options;press:download-options,profile:transfer_options,
+book-columns,,Groups and options panel,"Downloads, Groups and options",downloads,cmd+5;press:transfer-options;press:download-options,profile:transfer_options,
+auto-refresh-tags,,Groups and options panel,"Downloads, Groups and options",downloads,cmd+5;press:transfer-options;press:download-options,profile:transfer_options,
+save-metadata,,Groups and options panel,"Downloads, Groups and options",downloads,cmd+5;press:transfer-options;press:download-options,profile:transfer_options,
+files-*,review-*,Groups and options panel,"Downloads, Groups and options",downloads,cmd+5,change,
+recover-files,,Groups and options panel,"Downloads, Groups and options",downloads,cmd+5;press:transfer-options;press:download-options,change,
+tag-refresh-all,,Groups and options panel,"Downloads, Groups and options",downloads,cmd+5;press:transfer-options;press:download-options,change,
+picker-timeout,,Download picker,Download picker,library,,change,needs results from a live site
+picker-quality,,Download picker,Download picker,library,,change,needs results from a live site
+queue-selected-quality,pick-group-*,Download picker,Download picker,library,,change,needs results from a live site
+pick-group-*,,Download picker,Download picker,library,,change,needs results from a live site
+cancel-picker,,Download picker,Download picker,library,,change,needs results from a live site
+detail-read,,Detail page,Opened book and its menu,library,press:*-{url0},change,
+detail-save,menu-keep,Detail page,Book menu,library,press:*-{url0};press:detail-menu,change,
+detail-favorite,,Detail page,Opened book and its menu,library,press:*-{url0},change,
+detail-later,,Detail page,Opened book and its menu,library,press:*-{url0},change,
+detail-reset,menu-reset,Detail page,Book menu,library,press:*-{url0};press:detail-menu,change,
+detail-confirm,,Detail page,"Book menu, confirmation",library,press:*-{url0};press:detail-menu;press:menu-reset,change,
+detail-cancel,,Detail page,"Book menu, confirmation",library,press:*-{url0};press:detail-menu;press:menu-reset,change,
+detail-back,-,Detail page,Esc closes the book in place,library,press:*-{url0},none,
+detail-copy,,Detail page,Opened book and its menu,library,press:*-{url0},change,
+detail-transfers,,Detail page,Opened book and its menu,library,press:*-{url0},change,
+detail-download,,Detail page,Opened book and its menu,library,press:*-{url0},change,
+detail-record,menu-record,Detail page,Book menu,library,press:*-{url0};press:detail-menu,change,
+preview-*,,Detail page,Opened book and its menu,library,press:*-{url0},change,
+preview-prev,,Detail page,Opened book and its menu,library,press:*-{url0},change,
+preview-next,,Detail page,Opened book and its menu,library,press:*-{url0},change,
+preview-stop-*,,Detail page,Opened book and its menu,library,press:*-{url0},change,
+preview-columns-*,menu-previews-*,Detail page,Book menu,library,press:*-{url0};press:detail-menu,change,
+preview-retry-*,,Detail page,Opened book and its menu,library,press:*-{url0},change,needs a page that fails to load
+detail-tag-*,,Detail page,Opened book and its menu,library,press:*-{url0},change,
+detail-tag-exclude-*,,Detail page,Being put back,library,press:*-{url0},change,
+detail-menu,,Detail page,"Opened book, More",library,press:*-{url1},change,
+detail-link,menu-copy-link,Detail page,Book menu,library,press:*-{url1};press:detail-menu,change,
+gallery-copy-*,menu-browser,Detail page,Book menu,library,press:*-{url1};press:detail-menu,change,
+gallery-copy-koma,menu-copy-koma,Detail page,Book menu,library,press:*-{url1};press:detail-menu,change,
+detail-refresh,menu-refresh,Detail page,Book menu,library,press:*-{url1};press:detail-menu,change,needs results from a live site
+detail-related,menu-related,Detail page,Book menu,library,press:*-{url1};press:detail-menu,change,needs results from a live site
+detail-similar,menu-similar,Detail page,Book menu,library,press:*-{url1};press:detail-menu,change,needs results from a live site
+detail-uploader,,Detail page,Opened book and its menu,library,press:*-{url1},change,needs results from a live site
+detail-version-*,version-*,Detail page,"Opened book, Versions",library,press:*-{url1};press:book-tab-Versions,change,needs results from a live site
+detail-title-alternate,menu-japanese,Detail page,Book menu,library,press:*-{url1};press:detail-menu,change,needs results from a live site
+detail-cover-retry,,Detail page,"Opened book, the cover",library,press:*-{url0},change,needs a failed or hidden cover
+detail-reveal,,Detail page,Opened book and its menu,library,press:*-{url0},change,needs a failed or hidden cover
+block-gallery,menu-hide,Block actions,Book menu,library,press:*-{url0};press:detail-menu,profile:blocking,
+block-title,menu-block-title,Block actions,Book menu,library,press:*-{url0};press:detail-menu,profile:blocking,
+block-uploader,menu-block-uploader,Block actions,Book menu,library,press:*-{url0};press:detail-menu,profile:blocking,
+community-toggle,book-tab-Rate,Local tags,"Opened book, Rate and tags",library,press:*-{url0},change,
+add-local-tag,,Local tags,"Opened book, Rate and tags",library,press:*-{url0};press:book-tab-Rate,change,
+remove-local-tag-*,,Local tags,"Opened book, Rate and tags",library,press:*-{url0};press:book-tab-Rate,change,
+community-*,,Comments and ratings,"Opened book, Comments",library,press:*-{url1};press:book-tab-Comments,change,needs results from a live site
+all-comments,comments-all,Comments and ratings,"Opened book, Comments",library,press:*-{url1};press:book-tab-Comments,change,needs results from a live site
+comments-previous,community-*,Comments and ratings,"Opened book, Comments",library,press:*-{url1};press:book-tab-Comments,change,needs results from a live site
+post-comment,,Comments and ratings,"Opened book, Comments",library,press:*-{url1};press:book-tab-Comments,change,needs results from a live site
+cancel-edit-comment,,Comments and ratings,"Opened book, Comments",library,press:*-{url1};press:book-tab-Comments,change,needs results from a live site
+copy-comment-draft,,Comments and ratings,"Opened book, Comments",library,press:*-{url1};press:book-tab-Comments,change,needs results from a live site
+open-comment-site,,Comments and ratings,"Opened book, Comments",library,press:*-{url1};press:book-tab-Comments,change,needs results from a live site
+refresh-comment-status,community-*,Comments and ratings,"Opened book, Comments",library,press:*-{url1};press:book-tab-Comments,change,needs results from a live site
+votes-*,-,Comments and ratings,Vote details are written under each comment,library,press:*-{url1};press:book-tab-Comments,none,needs results from a live site
+comment-link-*,,Comments and ratings,"Opened book, Comments",library,press:*-{url1};press:book-tab-Comments,change,needs results from a live site
+block-user-*,,Comments and ratings,"Opened book, Comments",library,press:*-{url1};press:book-tab-Comments,change,needs results from a live site
+report-*,,Comments and ratings,"Opened book, Comments",library,press:*-{url1};press:book-tab-Comments,change,needs results from a live site
+edit-*,,Comments and ratings,"Opened book, Comments",library,press:*-{url1};press:book-tab-Comments,change,needs results from a live site
+reason-*,,Comments and ratings,"Opened book, Comments",library,press:*-{url1};press:book-tab-Comments,change,needs results from a live site
+submit-report,,Comments and ratings,"Opened book, Comments",library,press:*-{url1};press:book-tab-Comments,change,needs results from a live site
+more-comments,-,Comments and ratings,The list loads more as it is scrolled,library,press:*-{url1};press:book-tab-Comments,none,needs results from a live site
+confirm-*,,Comments and ratings,"Opened book, Comments",library,press:*-{url1};press:book-tab-Comments,change,needs results from a live site
+cancel-community-remove,,Comments and ratings,"Opened book, Comments",library,press:*-{url1};press:book-tab-Comments,change,needs results from a live site
+vote-*,,Comments and ratings,"Opened book, Rate and tags",library,press:*-{url1};press:book-tab-Rate,change,needs results from a live site
+rating-*,,Comments and ratings,"Opened book, Rate and tags",library,press:*-{url1};press:book-tab-Rate,change,needs results from a live site
+fav-sort-*,,Comments and ratings,"Opened book, Comments",library,press:*-{url1};press:book-tab-Comments,change,needs results from a live site
+thread-back,book-tab-Pages,Comments and ratings,"Opened book, Pages",library,press:*-{url1};press:book-tab-Comments,change,needs results from a live site
+tag-default-reset,,Provider favorites and tags,"Opened book, and Settings, ExHentai account",library,press:*-{url1};press:book-tab-Rate,change,needs a signed-in account
+open-random-favorite,,Provider favorites and tags,"Opened book, and Settings, ExHentai account",library,press:*-{url1};press:book-tab-Rate,change,needs a signed-in account
+fav-cat-*,,Provider favorites and tags,"Opened book, and Settings, ExHentai account",library,press:*-{url1};press:book-tab-Rate,change,needs a signed-in account
+default-favorite-category,,Provider favorites and tags,"Opened book, and Settings, ExHentai account",library,press:*-{url1};press:book-tab-Rate,change,needs a signed-in account
+save-provider-favorite,,Provider favorites and tags,"Opened book, and Settings, ExHentai account",library,press:*-{url1};press:book-tab-Rate,change,needs a signed-in account
+provider-tag-add,,Provider favorites and tags,"Opened book, and Settings, ExHentai account",library,press:*-{url1};press:book-tab-Rate,change,needs a signed-in account
+show-tag-votes,-,Provider favorites and tags,Vote status is always shown on the tags,library,press:*-{url1};press:book-tab-Rate,none,needs a signed-in account
+tag-vote-*,,Provider favorites and tags,"Opened book, and Settings, ExHentai account",library,press:*-{url1};press:book-tab-Rate,change,needs a signed-in account
+tag-set-*,,Provider favorites and tags,"Opened book, and Settings, ExHentai account",library,press:*-{url1};press:book-tab-Rate,change,needs a signed-in account
+default-tag-set,,Provider favorites and tags,"Opened book, and Settings, ExHentai account",library,press:*-{url1};press:book-tab-Rate,change,needs a signed-in account
+refresh-tag-set,,Provider favorites and tags,"Opened book, and Settings, ExHentai account",library,press:*-{url1};press:book-tab-Rate,change,needs a signed-in account
+search-tag-set,,Provider favorites and tags,"Opened book, and Settings, ExHentai account",library,press:*-{url1};press:book-tab-Rate,change,needs a signed-in account
+set-enabled,,Provider favorites and tags,"Opened book, and Settings, ExHentai account",library,press:*-{url1};press:book-tab-Rate,change,needs a signed-in account
+save-set,,Provider favorites and tags,"Opened book, and Settings, ExHentai account",library,press:*-{url1};press:book-tab-Rate,change,needs a signed-in account
+create-tag-set,,Provider favorites and tags,"Opened book, and Settings, ExHentai account",library,press:*-{url1};press:book-tab-Rate,change,needs a signed-in account
+tag-watch,tag-state*,Provider favorites and tags,"Opened book, and Settings, ExHentai account",library,press:*-{url1};press:book-tab-Rate,change,needs a signed-in account
+tag-hide,tag-state*,Provider favorites and tags,"Opened book, and Settings, ExHentai account",library,press:*-{url1};press:book-tab-Rate,change,needs a signed-in account
+tag-weight*,,Provider favorites and tags,"Opened book, and Settings, ExHentai account",library,press:*-{url1};press:book-tab-Rate,change,needs a signed-in account
+save-user-tag,,Provider favorites and tags,"Opened book, and Settings, ExHentai account",library,press:*-{url1};press:book-tab-Rate,change,needs a signed-in account
+cancel-tag-edit,,Provider favorites and tags,"Opened book, and Settings, ExHentai account",library,press:*-{url1};press:book-tab-Rate,change,needs a signed-in account
+edit-tag-*,,Provider favorites and tags,"Opened book, and Settings, ExHentai account",library,press:*-{url1};press:book-tab-Rate,change,needs a signed-in account
+more-tags,-,Provider favorites and tags,The list loads more as it is scrolled,library,press:*-{url1};press:book-tab-Rate,none,needs a signed-in account
+tag-filter-apply,,Provider favorites and tags,"Opened book, and Settings, ExHentai account",library,press:*-{url1};press:book-tab-Rate,change,needs a signed-in account
+tag-filter-clear,,Provider favorites and tags,"Opened book, and Settings, ExHentai account",library,press:*-{url1};press:book-tab-Rate,change,needs a signed-in account
+tag-filter-*,,Provider favorites and tags,"Opened book, and Settings, ExHentai account",library,press:*-{url1};press:book-tab-Rate,change,needs a signed-in account
+find-provider-tag,,Provider favorites and tags,"Opened book, and Settings, ExHentai account",library,press:*-{url1};press:book-tab-Rate,change,needs a signed-in account
+tag-pick-*,,Provider favorites and tags,"Opened book, and Settings, ExHentai account",library,press:*-{url1};press:book-tab-Rate,change,needs a signed-in account
+nh-block-*,,Provider favorites and tags,"Opened book, and Settings, ExHentai account",library,press:*-{url1};press:book-tab-Rate,change,needs a signed-in account
+remove-tag-*,,Provider favorites and tags,"Opened book, and Settings, ExHentai account",library,press:*-{url1};press:book-tab-Rate,change,needs a signed-in account
+remove-provider-favorite,,Provider favorites and tags,"Opened book, and Settings, ExHentai account",library,press:*-{url1};press:book-tab-Rate,change,needs a signed-in account
+source-archives,download-way-*,Official sources,"Opened book, Download",library,press:*-{url1};press:book-tab-Download,change,
+source-torrents,download-way-*,Official sources,"Opened book, Download",library,press:*-{url1};press:book-tab-Download,change,
+source-close,-,Official sources,Download is a tab of the book,library,press:*-{url1};press:book-tab-Download,none,
+source-extract-local,,Official sources,"Opened book, Download",library,press:*-{url2};press:book-tab-Download,change,
+source-stop,,Official sources,"Opened book, Download",library,press:*-{url1};press:book-tab-Download,change,needs results from a live site
+source-retain,download-start,Official sources,"Opened book, Download",library,press:*-{url1};press:book-tab-Download,change,needs results from a live site
+source-remove,,Official sources,"Opened book, Download",library,press:*-{url1};press:book-tab-Download,change,needs results from a live site
+source-decline,,Official sources,"Opened book, Download",library,press:*-{url1};press:book-tab-Download,change,needs results from a live site
+source-authorize,,Official sources,"Opened book, Download",library,press:*-{url1};press:book-tab-Download,change,needs results from a live site
+source-review-*,,Official sources,"Opened book, Download",library,press:*-{url1};press:book-tab-Download,change,needs results from a live site
+source-copy-*,,Official sources,"Opened book, Download",library,press:*-{url1};press:book-tab-Download,change,needs results from a live site
+source-read,,Official sources,"Opened book, Download",library,press:*-{url1};press:book-tab-Download,change,needs results from a live site
+source-bot,,Archive bot,"Opened book, Download",library,press:*-{url1};press:book-tab-Download,change,needs a configured archive bot
+bot-eh,,Archive bot,"Opened book, Download",library,press:*-{url1};press:book-tab-Download,change,needs a configured archive bot
+bot-home,,Archive bot,"Opened book, Download",library,press:*-{url1};press:book-tab-Download,change,needs a configured archive bot
+bot-route,,Archive bot,"Opened book, Download",library,press:*-{url1};press:book-tab-Download,change,needs a configured archive bot
+bot-forget,,Archive bot,"Opened book, Download",library,press:*-{url1};press:book-tab-Download,change,needs a configured archive bot
+bot-forget-confirm,,Archive bot,"Opened book, Download",library,press:*-{url1};press:book-tab-Download,change,needs a configured archive bot
+bot-*,,Archive bot,"Opened book, Download",library,press:*-{url1};press:book-tab-Download,change,needs a configured archive bot
+archive-limit-*,archive-jobs-*,Archive bot,"Opened book, Download",library,press:*-{url1};press:book-tab-Download,change,needs a configured archive bot
+archives-pause,,Archive bot,"Opened book, Download",library,press:*-{url1};press:book-tab-Download,change,needs a configured archive bot
+archives-resume,,Archive bot,"Opened book, Download",library,press:*-{url1};press:book-tab-Download,change,needs a configured archive bot
+archive-pause-*,,Archive bot,"Opened book, Download",library,press:*-{url1};press:book-tab-Download,change,needs a configured archive bot
+archive-resume-*,,Archive bot,"Opened book, Download",library,press:*-{url1};press:book-tab-Download,change,needs a configured archive bot
+archive-reselect-*,,Archive bot,"Opened book, Download",library,press:*-{url1};press:book-tab-Download,change,needs a configured archive bot
+archive-read-*,,Archive bot,"Opened book, Download",library,press:*-{url1};press:book-tab-Download,change,needs a configured archive bot
+archive-stop-*,,Archive bot,"Opened book, Download",library,press:*-{url1};press:book-tab-Download,change,needs a configured archive bot
+reader-back,,Reader controls,Reader header and footer,library,press:*-{url0};press:detail-read;i,gone,
+reader-hide,reader-page-menu,Reader controls,Reader header and footer,library,press:*-{url0};press:detail-read;i,gone,
+reader-auto,,Reader controls,Reader header and footer,library,press:*-{url0};press:detail-read;i,change,
+reader-left,,Reader controls,Reader footer,library,press:*-{url0};press:detail-read;i,change,
+reader-right,,Reader controls,Reader footer,library,press:*-{url0};press:detail-read;i,change,
+reader-jump,reader-position,Reader controls,Reader footer,library,press:*-{url0};press:detail-read;i,change,
+reader-less,tool-less,Reader controls,Reader page menu,library,press:*-{url0};press:detail-read;i;press:reader-tools,change,
+reader-more,tool-more,Reader controls,Reader page menu,library,press:*-{url0};press:detail-read;i;press:reader-tools,change,
+reader-zoom,tool-reset,Reader controls,Reader page menu,library,press:*-{url0};press:detail-read;i;press:reader-tools,change,
+reader-spread,reader-flow-1,Reader controls,Reader header and footer,library,press:*-{url0};press:detail-read;i,change,
+reader-rtl,,Reader controls,Reader header and footer,library,press:*-{url0};press:detail-read;i,change,
+reader-fit,,Reader controls,Reader header and footer,library,press:*-{url0};press:detail-read;i,change,
+reader-strip,strip-*,Reader controls,Reader footer pages,library,press:*-{url0};press:detail-read;i,change,
+reader-options,,Reader controls,Reader header and footer,library,press:*-{url0};press:detail-read;i,change,
+reader-tools,,Reader controls,Reader header and footer,library,press:*-{url0};press:detail-read;i,change,
+jump-pct-*,,Jump panel,Pager date popover,library,press:*-{url0};press:detail-read;i;press:reader-jump,change,
+jump-stop-*,jump-pct-*,Jump panel,"Reader, position",library,press:*-{url0};press:detail-read;i;press:reader-jump,change,
+reader-close,,Reading options,"Reader options panel and Settings, Reading",library,press:*-{url0};press:detail-read;i;press:reader-options,change,
+reader-bindings,,Reading options,"Reader options panel and Settings, Reading",library,press:*-{url0};press:detail-read;i;press:reader-options,change,
+read-mode-*,reader-flow-*,Reading options,"Reader options panel and Settings, Reading",library,press:*-{url0};press:detail-read;i;press:reader-options,change,
+shape-*,reader-shape-*,Reading options,"Reader options panel and Settings, Reading",library,press:*-{url0};press:detail-read;i;press:reader-options,change,
+reader-limit,reader-limit-*,Reading options,"Reader options panel and Settings, Reading",library,press:*-{url0};press:detail-read;i;press:reader-options,change,
+reader-*,,Reading options,"Reader options panel and Settings, Reading",library,press:*-{url0};press:detail-read;i;press:reader-options,change,
+reader-turn-*,,Reading options,"Reader options panel and Settings, Reading",library,press:*-{url0};press:detail-read;i;press:reader-options,change,
+reader-scroll-*,,Reading options,"Reader options panel and Settings, Reading",library,press:*-{url0};press:detail-read;i;press:reader-options,change,
+cancel-reader-key,,Shortcut editor,"Reader, keys panel",library,press:*-{url0};press:detail-read;i;press:reader-options;press:reader-bindings,change,
+restore-reader-keys,,Shortcut editor,"Reader, keys panel",library,press:*-{url0};press:detail-read;i;press:reader-options;press:reader-bindings,change,
+assign-*,,Shortcut editor,"Reader, keys panel",library,press:*-{url0};press:detail-read;i;press:reader-options;press:reader-bindings,change,
+clear-*,,Shortcut editor,"Reader, keys panel",library,press:*-{url0};press:detail-read;i;press:reader-options;press:reader-bindings,change,
+clear-side-*,,Shortcut editor,"Reader, keys panel",library,press:*-{url0};press:detail-read;i;press:reader-options;press:reader-bindings,change,
+zones-*,,Shortcut editor,"Reader, keys panel",library,press:*-{url0};press:detail-read;i;press:reader-options;press:reader-bindings,change,
+zone-preview,,Shortcut editor,"Reader, keys panel",library,press:*-{url0};press:detail-read;i;press:reader-options;press:reader-bindings,change,
+zone-size-*,,Shortcut editor,"Reader, keys panel",library,press:*-{url0};press:detail-read;i;press:reader-options;press:reader-bindings,change,
+zone-*,,Shortcut editor,"Reader, keys panel",library,press:*-{url0};press:detail-read;i;press:reader-options;press:reader-bindings,change,
+select-action-page-*,,Page actions,Reader page menu,library,press:*-{url0};press:detail-read;i;press:reader-tools,change,
+tool-limit,,Page actions,Reader page menu,library,press:*-{url0};press:detail-read;i;press:reader-tools,change,
+reader-isolate,,Page actions,Reader page menu,library,press:*-{url0};press:detail-read;i;press:reader-tools,change,
+reader-copy,,Page actions,Reader page menu,library,press:*-{url0};press:detail-read;i;press:reader-tools,change,
+reader-page-link,,Page actions,Reader page menu,library,press:*-{url0};press:detail-read;i;press:reader-tools,change,
+reader-fullscreen,,Page actions,Reader page menu,library,press:*-{url0};press:detail-read;i;press:reader-tools,change,
+tool-less,,Page actions,Reader page menu,library,press:*-{url0};press:detail-read;i;press:reader-tools,change,
+tool-reset,,Page actions,Reader page menu,library,press:*-{url0};press:detail-read;i;press:reader-tools,change,
+tool-more,,Page actions,Reader page menu,library,press:*-{url0};press:detail-read;i;press:reader-tools,change,
+reader-book-*,,Page actions,Reader page menu,library,press:*-{url0};press:detail-read;i;press:reader-tools,change,
+page-shortcuts,,Page actions,Reader page menu,library,press:*-{url0};press:detail-read;i;press:reader-tools,change,
+reader-save,,Page actions,Reader page menu,library,press:*-{url0};press:detail-read;i;press:reader-tools,change,opens a system file dialog
+reader-save-in,,Page actions,Reader page menu,library,press:*-{url0};press:detail-read;i;press:reader-tools,change,opens a system file dialog
+reader-viewer,,Page actions,Reader page menu,library,press:*-{url0};press:detail-read;i;press:reader-tools,change,opens a system file dialog
+reader-folder,,Page actions,Reader page menu,library,press:*-{url0};press:detail-read;i;press:reader-tools,change,opens a system file dialog
+reader-share,,Page actions,Reader page menu,library,press:*-{url0};press:detail-read;i;press:reader-tools,change,opens the system share sheet or needs an online page
+reader-original,,Page actions,Reader page menu,library,press:*-{url0};press:detail-read;i;press:reader-tools,change,opens the system share sheet or needs an online page
+reader-retry,,Page actions,Reader page menu,library,press:*-{url0};press:detail-read;i;press:reader-tools,change,opens the system share sheet or needs an online page
+inspect-return,,Image inspector,Reader,library,press:*-{url0};press:detail-read;i;press:reader-tools;press:reader-isolate,gone,
+inspect-retry,,Failed page,Reader,library,press:*-{url0};press:detail-read;i,change,needs a page that fails to load
+reader-limit-*,,Failed page,Reader,library,press:*-{url0};press:detail-read;i,change,needs a page that fails to load
+retry-page-*,skip-page-*,Failed page,"Reader, failed page",library,press:*-{url0};press:detail-read;i,change,needs a page that fails to load
+sr-scale-*,,Enhancement,"Reader, sharpen panel",library,press:*-{url0};press:detail-read;i;press:reader-options,change,needs a downloaded enhancement model
+sr-cpu,,Enhancement,"Reader, sharpen panel",library,press:*-{url0};press:detail-read;i;press:reader-options,change,needs a downloaded enhancement model
+sr-gpu,,Enhancement,"Reader, sharpen panel",library,press:*-{url0};press:detail-read;i;press:reader-options,change,needs a downloaded enhancement model
+sr-*,,Enhancement,"Reader, sharpen panel",library,press:*-{url0};press:detail-read;i;press:reader-options,change,needs a downloaded enhancement model
+reveal-graphic,,Hidden images,Reader and book column,library,press:*-{url0},change,needs images hidden by a setting
+turn-images-on,,Hidden images,Reader and book column,library,press:*-{url0},change,needs images hidden by a setting
+leave-curtain,,Hidden images,Reader and book column,library,press:*-{url0},change,needs images hidden by a setting
+provider-close,,Sign-in window,Private sign-in window,library,,gone,opens a provider web page
+settings-*,,Settings tabs,Settings section list,library,cmd+9,change,
+windows,theme-2,"Settings, Appearance","Settings, Appearance: theme",library,cmd+9;press:settings-Appearance,profile:manual_theme,
+dark,theme-*,"Settings, Appearance","Settings, Appearance: theme",library,cmd+9;press:settings-Appearance,profile:dark,
+motion,,"Settings, Appearance","Settings, Appearance",library,cmd+9;press:settings-Appearance,profile:reduced_motion,
+home,simple-home,"Settings, Appearance","Settings, Library",library,cmd+9;press:settings-Library,profile:simple_home,
+accent-*,,"Settings, Appearance","Settings, Appearance",library,cmd+9;press:settings-Appearance,profile:dark_accent,
+crop,,"Settings, Appearance","Settings, Appearance",library,cmd+9;press:settings-Appearance,profile:whole_covers,
+fullscreen,,"Settings, Appearance","Settings, Appearance",library,cmd+9;press:settings-Appearance,profile:fullscreen,
+edge,,"Settings, Appearance","Settings, Appearance",library,cmd+9;press:settings-Appearance,profile:edge_swipe,
+exit,,"Settings, Appearance","Settings, Appearance",library,cmd+9;press:settings-Appearance,profile:confirm_exit,
+locale-*,,"Settings, Appearance","Settings, Appearance",library,cmd+9;press:settings-Appearance;press:language,profile:locale,
+start-*,,"Settings, Appearance","Settings, Library: start on",library,cmd+9;press:settings-Library;press:startup,profile:startup,
+tab-move-*,menu-move-*,"Settings, Appearance","Settings, Library: menu order",library,cmd+9;press:settings-Library;press:menu-order,profile:tab_order,
+png,,"Settings, Reading","Settings, Downloads",library,cmd+9;press:settings-Downloads,change,
+manual,after-restart,"Settings, Reading","Settings, Downloads",library,cmd+9;press:settings-Downloads,change,
+crop,,"Settings, Reading","Settings, Appearance",library,cmd+9;press:settings-Appearance,profile:whole_covers,
+rtl,reader-direction-*,"Settings, Reading","Settings, Reading",library,cmd+9;press:settings-Reading,change,
+spread,reader-pages-*,"Settings, Reading","Settings, Reading",library,cmd+9;press:settings-Reading,change,
+storage-folders,import-folders,"Settings, Storage","Settings, Library, and Import",library,cmd+9;press:settings-Library,change,
+storage-files,choose-files,"Settings, Storage","Library, Import",library,cmd+o,change,opens a system file dialog
+storage-switch,,"Settings, Storage","Settings, Storage",library,cmd+9;press:settings-Storage,change,opens a system file dialog
+storage-move,,"Settings, Storage","Settings, Storage",library,cmd+9;press:settings-Storage,change,opens a system file dialog
+storage-rescan,import-again-*,"Settings, Storage","Import, imported folders",library,cmd+o,change,
+storage-prev,-,"Settings, Storage",Import lists every folder in one scrolling list,library,cmd+o,none,
+storage-next,-,"Settings, Storage",Import lists every folder in one scrolling list,library,cmd+o,none,
+storage-forget-*,import-forget-*,"Settings, Storage","Import, imported folders",library,cmd+o,change,
+storage-reset-*,,"Settings, Storage","Settings, Storage",library,cmd+9;press:settings-Storage,change,
+storage-stay,,"Settings, Storage","Settings, Storage",library,cmd+9;press:settings-Storage,change,
+storage-cancel,,"Settings, Storage","Settings, Storage",library,cmd+9;press:settings-Storage,change,
+cache-clear,empty-pictures,"Settings, Storage","Settings, Storage and backup",library,cmd+9;press:settings-Storage,change,
+open-library-folder,open-data-folder,"Settings, Storage","Settings, Storage",library,cmd+9;press:settings-Storage,change,
+manage-jobs,download-options,"Settings, Downloads","Settings, Downloads",library,cmd+9;press:settings-Downloads,change,
+folder-settings,settings-Storage,"Settings, Downloads","Settings, Downloads",library,cmd+9;press:settings-Downloads,change,
+once-*,stay-*,"Settings, Accounts","Settings, Sites and accounts: stay signed in",library,cmd+9;press:settings-Accounts,change,needs a signed-in account
+remember-*,sign-in-*,"Settings, Accounts","Settings, Sites and accounts",library,cmd+9;press:settings-Accounts,change,opens a provider sign-in
+forget-*,sign-out-*,"Settings, Accounts","Settings, Sites and accounts",library,cmd+9;press:settings-Accounts,change,opens a provider sign-in
+cancel-login-*,sign-in-cancel-*,"Settings, Accounts","Settings, Sites and accounts",library,cmd+9;press:settings-Accounts,change,opens a provider sign-in
+confirm-out-*,sign-out-yes-*,"Settings, Accounts","Settings, Sites and accounts",library,cmd+9;press:settings-Accounts,change,opens a provider sign-in
+cancel-out-*,sign-out-no-*,"Settings, Accounts","Settings, Sites and accounts",library,cmd+9;press:settings-Accounts,change,opens a provider sign-in
+check-*,,"Settings, Accounts","Settings, Accounts",library,cmd+9;press:settings-Accounts,change,opens a provider sign-in
+forum-links,-,"Settings, Accounts",Removed with E-Hentai as a separate source,library,cmd+9;press:settings-Accounts,none,opens a provider sign-in
+route-*,-,"Settings, Accounts",Removed with E-Hentai as a separate source: links in comments open by their own address,library,cmd+9;press:settings-Accounts,none,
+usage-*,,"Settings, Accounts","Settings, Accounts",library,cmd+9;press:settings-Accounts,change,needs a signed-in account
+usage-profile-*,,"Settings, Accounts","Settings, Accounts",library,cmd+9;press:settings-Accounts,change,needs a signed-in account
+profile-settings-*,site-settings,"Settings, Accounts","Settings, ExHentai account",library,cmd+9;press:settings-Accounts,change,needs a signed-in account
+review-image-limit,account-limits,"Settings, Accounts","Settings, ExHentai account",library,cmd+9;press:settings-Accounts,change,needs a signed-in account
+open-encounter,,"Settings, Accounts","Settings, Accounts",library,cmd+9;press:settings-Accounts,change,needs a signed-in account
+cancel-Limits,,"Settings, Accounts","Settings, Accounts",library,cmd+9;press:settings-Accounts,change,needs a signed-in account
+confirm-*,,"Settings, Accounts","Settings, Accounts",library,cmd+9;press:settings-Accounts,change,needs a signed-in account
+review-*,,"Settings, Accounts","Settings, Accounts",library,cmd+9;press:settings-Accounts,change,needs a signed-in account
+notice-type-*,notice-*,"Settings, Accounts","Settings, ExHentai account",library,cmd+9;press:settings-Accounts,change,needs a signed-in account
+usage-interval-*,,"Settings, Accounts","Settings, Accounts",library,cmd+9;press:settings-Accounts,change,needs a signed-in account
+privacy,hide-inactive,"Settings, Privacy","Settings, Privacy and lock",library,cmd+9;press:settings-Privacy,profile:privacy,
+clipboard,,"Settings, Privacy","Settings, Library",library,cmd+9;press:settings-Library,profile:clipboard,
+images,no-images,"Settings, Privacy","Settings, Privacy and lock",library,cmd+9;press:settings-Privacy,profile:no_images,
+sensitive,flagged,"Settings, Privacy","Settings, Privacy and lock",library,cmd+9;press:settings-Privacy,profile:show_sensitive,
+block-built-in,,"Settings, Privacy","Settings, Blocked",library,cmd+9;press:settings-Blocked,change,
+block-add,,"Settings, Privacy","Settings, Blocked",library,cmd+9;press:settings-Blocked,change,
+block-save,,"Settings, Privacy","Settings, Blocked",library,cmd+9;press:settings-Blocked,change,
+block-cancel,,"Settings, Privacy","Settings, Blocked",library,cmd+9;press:settings-Blocked,change,
+block-field-*,,"Settings, Privacy","Settings, Blocked",library,cmd+9;press:settings-Blocked,change,
+block-pattern-*,,"Settings, Privacy","Settings, Blocked",library,cmd+9;press:settings-Blocked,change,
+rule-toggle-*,,"Settings, Privacy","Settings, Blocked",library,cmd+9;press:settings-Blocked,change,
+rule-edit-*,,"Settings, Privacy","Settings, Blocked",library,cmd+9;press:settings-Blocked,change,
+rule-remove-*,,"Settings, Privacy","Settings, Blocked",library,cmd+9;press:settings-Blocked,change,
+rule-remove-confirm-*,,"Settings, Privacy","Settings, Blocked",library,cmd+9;press:settings-Blocked,change,
+rule-remove-cancel,,"Settings, Privacy","Settings, Blocked",library,cmd+9;press:settings-Blocked,change,
+condition-edit-*,,"Settings, Privacy","Settings, Blocked",library,cmd+9;press:settings-Blocked,change,
+condition-remove-*,,"Settings, Privacy","Settings, Blocked",library,cmd+9;press:settings-Blocked,change,
+lock-set,,"Settings, Privacy","Settings, Privacy and lock",library,cmd+9;press:settings-Privacy,change,
+lock-now,,"Settings, Privacy","Settings, Privacy and lock",library,cmd+9;press:settings-Privacy,change,
+lock-toggle-hello,,"Settings, Privacy","Settings, Privacy and lock",library,cmd+9;press:settings-Privacy,change,
+lock-remove,,"Settings, Privacy","Settings, Privacy and lock",library,cmd+9;press:settings-Privacy,change,
+lock-retry,,Lock screen,Lock screen,library,,change,needs a saved app password
+lock-unlock,,Lock screen,Lock screen,library,,change,needs a saved app password
+lock-hello,,Lock screen,Lock screen,library,,change,Windows only
+backup-original,,Recovery,"Settings, Storage",damaged,cmd+9;press:settings-Storage;press:recover-library,change,
+recovery-stop,,Recovery,"Settings, Storage",damaged,cmd+9;press:settings-Storage;press:recover-library,change,
+recover-library,,Recovery,"Settings, Storage",damaged,cmd+9;press:settings-Storage,see:backup-original,
+records-type-*,,"Settings, Backups","Settings, Storage and backup",library,cmd+9;press:settings-Storage,change,
+records-backup,,"Settings, Backups","Settings, Storage and backup",library,cmd+9;press:settings-Storage,change,
+records-local,local-backups,"Settings, Backups","Settings, Storage and backup",library,cmd+9;press:settings-Storage,change,
+records-code,,"Settings, Backups","Settings, Storage and backup",library,cmd+9;press:settings-Storage,change,
+records-export,,"Settings, Backups","Settings, Storage and backup",library,cmd+9;press:settings-Storage,change,opens a system file dialog
+records-import,,"Settings, Backups","Settings, Storage and backup",library,cmd+9;press:settings-Storage,change,opens a system file dialog
+records-connect,records-shared,"Settings, Backups","Settings, Storage and backup",library,cmd+9;press:settings-Storage,change,opens a system file dialog
+records-publish,,"Settings, Backups","Settings, Storage and backup",library,cmd+9;press:settings-Storage,change,opens a system file dialog
+records-refresh,,"Settings, Backups","Settings, Storage and backup",library,cmd+9;press:settings-Storage,change,opens a system file dialog
+records-disable,records-shared,"Settings, Backups","Settings, Storage and backup",library,cmd+9;press:settings-Storage,change,opens a system file dialog
+download-snapshot-*,,"Settings, Backups","Settings, Storage and backup",library,cmd+9;press:settings-Storage,change,
+restore-*,,"Settings, Backups","Settings, Storage and backup",library,cmd+9;press:settings-Storage,change,
+copy-*,,"Settings, Backups","Settings, Storage and backup",library,cmd+9;press:settings-Storage,change,
+delete-*,,"Settings, Backups","Settings, Storage and backup",library,cmd+9;press:settings-Storage,change,
+snapshot-delete-confirm,,"Settings, Backups","Settings, Storage and backup",library,cmd+9;press:settings-Storage,change,
+merge-keep,merge,"Settings, Backups","Settings, restore review",library,cmd+9;press:settings-Storage,change,
+merge-use,backup-differences*,"Settings, Backups","Settings, restore review",library,cmd+9;press:settings-Storage,change,
+snapshot-local-copy,,"Settings, Backups","Settings, Storage and backup",library,cmd+9;press:settings-Storage,change,
+snapshot-cancel,,"Settings, Backups","Settings, Storage and backup",library,cmd+9;press:settings-Storage,change,
+replace-hosts-file,,"Settings, Connection","Settings, Network",library,cmd+9;press:settings-Network,change,
+connection-apply,,"Settings, Connection","Settings, Network",library,cmd+9;press:settings-Network,change,
+connection-reset,,"Settings, Connection","Settings, Network",library,cmd+9;press:settings-Network,change,
+connection-test,,"Settings, Connection","Settings, Network",library,cmd+9;press:settings-Network,change,
+connection-stop,,"Settings, Connection","Settings, Network",library,cmd+9;press:settings-Network,change,
+proxy-*,,"Settings, Connection","Settings, Network",library,cmd+9;press:settings-Network;press:proxy-mode,change,
+host-source-*,,"Settings, Connection","Settings, Network",library,cmd+9;press:settings-Network;press:host-source,change,
+budget-connect-*,,"Settings, Connection","Settings, Network",library,cmd+9;press:settings-Network;press:budget-connect,change,
+budget-receive-*,,"Settings, Connection","Settings, Network",library,cmd+9;press:settings-Network;press:budget-receive,change,
+proxy-auth,,"Settings, Connection","Settings, Network",library,cmd+9;press:settings-Network,change,
+proxy-login,,"Settings, Connection","Settings, Network",library,cmd+9;press:settings-Network,change,
+proxy-forget,,"Settings, Connection","Settings, Network",library,cmd+9;press:settings-Network,change,
+proxy-cancel,,"Settings, Connection","Settings, Network",library,cmd+9;press:settings-Network,change,
+cache-expired,cache-pages,"Settings, Connection","Settings, Network: clearing pages drops expired ones too",library,cmd+9;press:settings-Network,change,
+cache-pages,,"Settings, Connection","Settings, Network",library,cmd+9;press:settings-Network,change,
+cache-images,empty-pictures,"Settings, Connection","Settings, Storage and backup",library,cmd+9;press:settings-Storage,change,
+updates-launch,,"Settings, Maintenance","Settings, Updates and help",library,cmd+9;press:settings-Help,profile:maintenance,
+frame-*,,"Settings, Maintenance","Settings, Updates and help",library,cmd+9;press:settings-Help;press:frame-limit,profile:maintenance,
+gallery-limit-*,gallery-limit-*,"Settings, Maintenance","Settings, Help: Most books with cover effects",library,cmd+9;press:settings-Help;press:gallery-limit,profile:maintenance,
+logging-*,,"Settings, Maintenance","Settings, Updates and help",library,cmd+9;press:settings-Help;press:logging,profile:maintenance,
+clock-*,clock,"Settings, Maintenance","Settings, Updates and help",library,cmd+9;press:settings-Help,profile:maintenance,
+maintenance-clear-images,empty-pictures,"Settings, Maintenance","Settings, Storage and backup",library,cmd+9;press:settings-Storage,change,
+logs-retry,,"Settings, Maintenance","Settings, Updates and help",library,cmd+9;press:settings-Help,change,
+logs-newer,,"Settings, Maintenance","Settings, Updates and help",library,cmd+9;press:settings-Help,change,
+logs-older,,"Settings, Maintenance","Settings, Updates and help",library,cmd+9;press:settings-Help,change,
+logs-erase,,"Settings, Maintenance","Settings, Updates and help",library,cmd+9;press:settings-Help,change,
+logs-cancel,,"Settings, Maintenance","Settings, Updates and help",library,cmd+9;press:settings-Help,change,
+logs-clear,,"Settings, Maintenance","Settings, Updates and help",library,cmd+9;press:settings-Help,change,
+updates-now,,"Settings, Maintenance","Settings, Updates and help",library,cmd+9;press:settings-Help,change,asks the release server
+updates-dismiss,,"Settings, Maintenance","Settings, Updates and help",library,cmd+9;press:settings-Help,change,asks the release server
+copy-version,,"Settings, About","Settings, Updates and help",library,cmd+9;press:settings-Help,change,
+credits,,"Settings, About","Settings, Updates and help",library,cmd+9;press:settings-Help,change,
+key:cmd+1,,Keyboard,Home,library,,change,
+key:cmd+2,,Keyboard,ExHentai,library,,change,
+key:cmd+3,,Keyboard,"nhentai, was Library",library,,change,
+key:cmd+4,,Keyboard,"Library, was Downloads",library,,change,
+key:cmd+5,,Keyboard,"Downloads, was History",library,,change,
+key:cmd+6,,Keyboard,"History, was Favorites",library,,change,
+key:cmd+7,,Keyboard,Read later,library,,change,
+key:cmd+8,,Keyboard,"Favorites, was Settings",library,,change,
+key:cmd+k,,Keyboard,Same key,library,,change,
+key:cmd+f,,Keyboard,Same key,library,,change,
+key:cmd+b,,Keyboard,More filters on a site page,library,cmd+2,change,
+key:cmd+shift+f,,Keyboard,Same key,library,,change,
+key:escape,,Keyboard,Same key,library,press:*-{url0},change,
+key:alt+left,,Keyboard,Same key,library,press:*-{url0},change,
+key:tab,,Keyboard on a wall,Same key,library,,change,
+key:down,,Keyboard on a wall,Same key,library,,change,
+key:right,,Keyboard on a wall,Same key,library,,change,
+key:enter,,Keyboard on a wall,Same key,library,,change,
+key:enter,,Keyboard on an open book,Same key,library,press:*-{url0},change,
+key:space,,Keyboard on an open book,Same key,library,press:*-{url0},change,
+key:left,,Keyboard in the reader,Same key,library,press:*-{url0};press:detail-read,change,
+key:right,,Keyboard in the reader,Same key,library,press:*-{url0};press:detail-read,change,
+key:pageup,,Keyboard in the reader,Same key,library,press:*-{url0};press:detail-read,change,
+key:pagedown,,Keyboard in the reader,Same key,library,press:*-{url0};press:detail-read,change,
+key:home,,Keyboard in the reader,Same key,library,press:*-{url0};press:detail-read,change,
+key:end,,Keyboard in the reader,Same key,library,press:*-{url0};press:detail-read,change,
+key:g,,Keyboard in the reader,Same key,library,press:*-{url0};press:detail-read,change,
+key:t,,Keyboard in the reader,Same key,library,press:*-{url0};press:detail-read,change,
+key:r,,Keyboard in the reader,Same key,library,press:*-{url0};press:detail-read,change,
+key:s,,Keyboard in the reader,Same key,library,press:*-{url0};press:detail-read,change,
+key:f,,Keyboard in the reader,Same key,library,press:*-{url0};press:detail-read,change,
+key:m,,Keyboard in the reader,Same key,library,press:*-{url0};press:detail-read,change,
+key:=,,Keyboard in the reader,Same key,library,press:*-{url0};press:detail-read,change,
+key:-,,Keyboard in the reader,Same key,library,press:*-{url0};press:detail-read,change,
+key:0,,Keyboard in the reader,Same key,library,press:*-{url0};press:detail-read,change,
+key:i,,Keyboard in the reader,Same key,library,press:*-{url0};press:detail-read,change,
+key:p,,Keyboard in the reader,Same key,library,press:*-{url0};press:detail-read,change,
+key:u,,Keyboard in the reader,Same key,library,press:*-{url0};press:detail-read,change,
+key:o,,Keyboard in the reader,Same key,library,press:*-{url0};press:detail-read,change,
+key:shift+f10,,Keyboard in the reader,Same key,library,press:*-{url0};press:detail-read,change,
+key:escape,,Keyboard in the reader,Same key,library,press:*-{url0};press:detail-read,change,
+key:cmd+9,,Keyboard,"Settings, was cmd+8",library,,change,
+key:cmd+o,,New,Import,library,,change,

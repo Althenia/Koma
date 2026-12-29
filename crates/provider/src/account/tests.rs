@@ -10,7 +10,8 @@ use ureq::{
 #[test]
 fn only_complete_provider_headers_reach_their_own_origins() {
     let pair = "ipb_member_id=42; ipb_pass_hash=sample";
-    for site in [Site::Eh, Site::Ex] {
+    {
+        let site = Site::Ex;
         assert_eq!(
             header(site, &json!({"cookie":pair})),
             Some(("Cookie", pair.into()))
@@ -117,7 +118,7 @@ fn reply(url: &'static str, code: u16, body: &'static str) {
 }
 
 #[test]
-fn shared_account_replacement_and_independent_session_lifetimes() -> Result<()> {
+fn sign_in_proves_exhentai_opens_and_sessions_live_independently() -> Result<()> {
     const EH: &str = "https://e-hentai.org/home.php";
     const EX: &str = "https://exhentai.org/";
     const NH: &str = "https://nhentai.net/api/v2/auth/sessions";
@@ -128,27 +129,28 @@ fn shared_account_replacement_and_independent_session_lifetimes() -> Result<()> 
     let old = json!({"cookie":"ipb_member_id=42; ipb_pass_hash=sample; igneous=sample"});
     let next = json!({"cookie":"ipb_member_id=24; ipb_pass_hash=example"});
     let nh = json!({"access_token":"sample-a", "refresh_token":"sample-b"});
+    const OPEN: &str = "<input name='f_search'>";
+    const HOME: &str = "<title>My Home - E-Hentai Galleries</title>";
+    const BOUNCE: &str = "https://e-hentai.org/bounce_login.php";
     write(Site::Ex, Some(&serde_json::to_vec(&old)?))?;
-    assert_eq!(status(Site::Eh), SessionState::Remembered);
-    reply(EH, 503, "");
+    assert_eq!(status(Site::Ex), SessionState::Remembered);
+    reply(EX, 503, "");
     assert!(session(Site::Ex).is_err());
-    assert_eq!(status(Site::Eh), SessionState::Remembered);
-    reply(EH, 200, "<title>My Home - E-Hentai Galleries</title>");
-    assert!(session(Site::Eh)? == old && session(Site::Ex)? == old);
-    assert!(status(Site::Eh).label().contains("Remembered"));
-    assert_eq!(status(Site::Ex), status(Site::Eh));
+    assert_eq!(status(Site::Ex), SessionState::Remembered);
+    reply(EX, 200, OPEN);
+    assert!(session(Site::Ex)? == old && session(Site::Ex)? == old);
+    assert!(status(Site::Ex).label().contains("Remembered"));
     let cancel = AtomicBool::new(true);
     assert!(
-        sign_in(Site::Eh, false, false, &cancel)
+        sign_in(Site::Ex, false, false, &cancel)
             .unwrap_err()
             .to_string()
             .contains("canceled")
     );
-    assert_eq!(session(Site::Ex)?, old);
     reply(EX, 403, "");
     assert!(check(Site::Ex).unwrap_err().to_string().contains("denied"));
-    reply(EH, 200, "<title>My Home - E-Hentai Galleries</title>");
-    check(Site::Eh)?;
+    assert_eq!(status(Site::Ex), SessionState::Remembered);
+    assert_eq!(session(Site::Ex)?, old);
     for (code, outcome) in [
         (1, "canceled"),
         #[cfg(target_os = "macos")]
@@ -162,7 +164,7 @@ fn shared_account_replacement_and_independent_session_lifetimes() -> Result<()> 
             .lock()
             .unwrap()
             .push_back((code, b"synthetic-private-value".to_vec()));
-        let problem = sign_in(Site::Eh, false, false, &AtomicBool::new(false))
+        let problem = sign_in(Site::Ex, false, false, &AtomicBool::new(false))
             .unwrap_err()
             .to_string();
         assert!(problem.to_lowercase().contains(&outcome.to_lowercase()));
@@ -176,26 +178,43 @@ fn shared_account_replacement_and_independent_session_lifetimes() -> Result<()> 
             .push_back((0, serde_json::to_vec(value).unwrap()))
     };
     enter(&next);
-    reply(EH, 200, "<input name='f_search'>");
+    reply(EX, 200, "<p>Maintenance</p>");
     assert!(sign_in(Site::Ex, false, false, &AtomicBool::new(false)).is_err());
-    assert!(session(Site::Eh)? == old);
     enter(&next);
-    reply(EH, 200, "<title>My Home - E-Hentai Galleries</title>");
-    sign_in(Site::Eh, false, false, &AtomicBool::new(false))?;
-    assert!(read(Site::Ex)?.is_none() && read(Site::Eh)?.is_none());
-    assert!(status(Site::Ex).label().contains("Session only"));
+    reply(EX, 200, "");
+    reply(EH, 302, BOUNCE);
+    assert!(sign_in(Site::Ex, false, false, &AtomicBool::new(false)).is_err());
+    assert!(session(Site::Ex)? == old);
+    enter(&next);
+    reply(EX, 200, "");
+    reply(EH, 200, HOME);
+    sign_in(Site::Ex, false, false, &AtomicBool::new(false))?;
+    assert_eq!(status(Site::Ex), SessionState::NoAccess);
+    assert!(status(Site::Ex).signed_in() && !status(Site::Ex).valid());
+    assert!(read(Site::Ex)?.is_none());
     assert!(session(Site::Ex)? == next);
-    reply(EX, 200, "<input name='f_search'>");
+    reply(EX, 200, "");
+    reply(EH, 200, HOME);
+    assert!(
+        check(Site::Ex)
+            .unwrap_err()
+            .to_string()
+            .contains("doesn't open")
+    );
+    reply(EX, 200, OPEN);
     check(Site::Ex)?;
+    assert_eq!(status(Site::Ex), SessionState::Temporary);
+    assert!(status(Site::Ex).label().contains("Session only"));
     enter(&json!({"access_token":"sample-a","refresh_token":"sample-b","unrelated":"discard"}));
     reply(NH, 200, ACTIVE);
     sign_in(Site::Nh, true, true, &AtomicBool::new(false))?;
-    reply(EH, 302, "https://e-hentai.org/bounce_login.php");
-    assert!(check(Site::Eh).unwrap_err().to_string().contains("expired"));
-    assert!(status(Site::Eh).label().contains("Expired"));
+    reply(EX, 200, "");
+    reply(EH, 302, BOUNCE);
+    assert!(check(Site::Ex).unwrap_err().to_string().contains("expired"));
+    assert!(status(Site::Ex).label().contains("Expired"));
     forget(Site::Ex)?;
-    forget(Site::Eh)?;
-    assert!(session(Site::Eh)?.is_null() && session(Site::Ex)?.is_null());
+    assert!(session(Site::Ex)?.is_null());
+    assert_eq!(status(Site::Ex), SessionState::SignedOut);
     assert!(session(Site::Nh)? == nh);
     reply(NH, 401, "");
     reply(
@@ -254,6 +273,16 @@ fn shared_account_replacement_and_independent_session_lifetimes() -> Result<()> 
     assert_eq!(session(Site::Nh)?["refresh_token"], "next");
     reply(LOGOUT, 200, r#"{"success":true}"#);
     forget(Site::Nh)?;
+    write(Site::Ex, Some(b"{ damaged"))?;
+    assert_eq!(status(Site::Ex), SessionState::Invalid);
+    assert!(session(Site::Ex)?.is_null());
+    assert_eq!(read(Site::Ex)?.as_deref(), Some(b"{ damaged".as_slice()));
+    enter(&next);
+    reply(EX, 200, OPEN);
+    sign_in(Site::Ex, true, false, &AtomicBool::new(false))?;
+    assert_eq!(status(Site::Ex), SessionState::Remembered);
+    assert!(session(Site::Ex)? == next);
+    forget(Site::Ex)?;
     assert!(RESPONSES.lock().unwrap().is_empty());
     Ok(())
 }

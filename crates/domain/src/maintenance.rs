@@ -1,5 +1,6 @@
-use semver::Version;
+use semver::{BuildMetadata, Version};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::{
     fs,
     io::{self, Read, Write},
@@ -199,34 +200,143 @@ impl Journal {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReleaseFile {
+    pub id: u64,
+    pub name: String,
+    pub size: u64,
+    pub sha256: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Note {
+    Heading(String),
+    Point(String),
+    Text(String),
+}
+
+const NOTES: usize = 60;
+const NOTE_LENGTH: usize = 400;
+
+impl Note {
+    fn read(line: &str) -> Option<Self> {
+        let line = line.trim();
+        let heading = line.trim_start_matches('#');
+        let level = line.len() - heading.len();
+        if level == 1 || line.is_empty() {
+            return None;
+        }
+        if level > 1 {
+            return Some(Self::Heading(plain(heading)));
+        }
+        let point = line.strip_prefix("- ").or_else(|| line.strip_prefix("* "));
+        Some(point.map_or_else(
+            || Self::Text(plain(line)),
+            |point| Self::Point(plain(point)),
+        ))
+    }
+}
+
+fn plain(line: &str) -> String {
+    let mut text = line.trim().replace("**", "").replace('`', "");
+    while let Some(middle) = text.find("](") {
+        let Some(start) = text[..middle].rfind('[') else {
+            break;
+        };
+        let Some(end) = text[middle..].find(')') else {
+            break;
+        };
+        let label = text[start + 1..middle].to_owned();
+        text.replace_range(start..=middle + end, &label);
+    }
+    text.chars().take(NOTE_LENGTH).collect()
+}
+
+#[derive(Deserialize)]
+struct Asset {
+    id: u64,
+    name: String,
+    size: u64,
+    #[serde(default)]
+    digest: Option<String>,
+}
+
+impl Asset {
+    fn checked(self) -> Option<ReleaseFile> {
+        let sha256 = self.digest?.strip_prefix("sha256:")?.to_ascii_lowercase();
+        let whole = sha256.len() == 64 && sha256.bytes().all(|b| b.is_ascii_hexdigit());
+        (whole && self.size > 0).then_some(ReleaseFile {
+            id: self.id,
+            name: self.name,
+            size: self.size,
+            sha256,
+        })
+    }
+}
+
+#[derive(Deserialize)]
+struct Listed {
+    tag_name: String,
+    draft: bool,
+    prerelease: bool,
+    #[serde(default)]
+    body: Option<String>,
+    #[serde(default)]
+    assets: Vec<Asset>,
+}
+
+impl Listed {
+    fn offered(&self, installed: &Version) -> Option<Version> {
+        let tag = &self.tag_name;
+        if self.draft || tag.len() > 64 {
+            return None;
+        }
+        let mut version = Version::parse(tag.strip_prefix('v').unwrap_or(tag)).ok()?;
+        version.build = BuildMetadata::EMPTY;
+        let early = self.prerelease || !version.pre.is_empty();
+        let wanted = !early || !installed.pre.is_empty();
+        (wanted && version.cmp_precedence(installed).is_gt()).then_some(version)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Release {
     pub version: String,
-    pub newer: bool,
+    pub notes: Vec<Note>,
+    pub file: ReleaseFile,
 }
 
 impl Release {
-    pub fn compare(installed: &str, metadata: &[u8]) -> Option<Self> {
-        #[derive(Deserialize)]
-        struct Latest<'a> {
-            tag_name: &'a str,
-            draft: bool,
-            prerelease: bool,
-        }
-        let latest: Latest<'_> = serde_json::from_slice(metadata).ok()?;
-        if latest.draft || latest.prerelease || latest.tag_name.len() > 64 {
-            return None;
-        }
-        let version =
-            Version::parse(latest.tag_name.strip_prefix('v').unwrap_or(latest.tag_name)).ok()?;
-        if !version.pre.is_empty() {
-            return None;
-        }
-        let newer = version
-            .cmp_precedence(&Version::parse(installed).ok()?)
-            .is_gt();
-        Some(Self {
+    pub fn newest(
+        installed: &str,
+        list: &[u8],
+        file_name: impl Fn(&str) -> String,
+    ) -> Result<Option<Self>, &'static str> {
+        const UNKNOWN: &str = "GitHub returned an unrecognized release list.";
+        let installed = Version::parse(installed).map_err(|_| UNKNOWN)?;
+        let list: Vec<Value> = serde_json::from_slice(list).map_err(|_| UNKNOWN)?;
+        let newest = list
+            .into_iter()
+            .filter_map(|item| {
+                let mut listed: Listed = serde_json::from_value(item).ok()?;
+                let version = listed.offered(&installed)?;
+                let name = file_name(&version.to_string());
+                let at = listed.assets.iter().position(|a| a.name == name)?;
+                let file = listed.assets.swap_remove(at).checked()?;
+                Some((version, listed.body.unwrap_or_default(), file))
+            })
+            .max_by(|(a, ..), (b, ..)| a.cmp_precedence(b));
+        Ok(newest.map(|(version, body, file)| Self {
             version: version.to_string(),
-            newer,
-        })
+            notes: body.lines().filter_map(Note::read).take(NOTES).collect(),
+            file,
+        }))
+    }
+
+    pub fn newer_than(&self, installed: &str) -> bool {
+        let (Ok(new), Ok(old)) = (Version::parse(&self.version), Version::parse(installed)) else {
+            return false;
+        };
+        new.cmp_precedence(&old).is_gt()
     }
 }

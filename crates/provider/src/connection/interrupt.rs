@@ -1,9 +1,13 @@
 use std::time::{Duration, Instant};
+#[cfg(not(target_os = "macos"))]
+use ureq::unversioned::transport::NativeTlsConnector as TlsConnector;
+#[cfg(target_os = "macos")]
+use ureq::unversioned::transport::RustlsConnector as TlsConnector;
 use ureq::{
     Error,
     unversioned::transport::{
-        Buffers, ConnectProxyConnector, ConnectionDetails, Connector, NativeTlsConnector,
-        NextTimeout, SocksConnector, TcpConnector, Transport,
+        Buffers, ConnectProxyConnector, ConnectionDetails, Connector, NextTimeout, SocksConnector,
+        TcpConnector, Transport,
     },
 };
 
@@ -12,7 +16,7 @@ pub(super) fn connector() -> impl Connector {
         .chain(ConnectProxyConnector::default())
         .chain(TcpConnector::default())
         .chain(ReadDeadline)
-        .chain(NativeTlsConnector::default())
+        .chain(TlsConnector::default())
 }
 
 #[derive(Debug)]

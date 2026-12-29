@@ -1,0 +1,14 @@
+Koma is licensed under the MIT License. The full text is in LICENSE.
+
+Koma includes third-party software and fonts under their own licenses:
+
+- GPUI, gpui_platform and gpui_platform_windows, Copyright 2022 - 2025 Zed
+  Industries, Inc., Apache License 2.0 (docs/GPUI-LICENSE). Koma modifies the
+  copy of gpui_platform_windows in vendor/.
+- Geist Regular, SemiBold and Pixel Square, Copyright 2026 The Geist Project
+  Authors, SIL Open Font License 1.1 (apps/desktop/assets/fonts/OFL.txt).
+- Noto Sans CJK SC, Adobe and Google, SIL Open Font License 1.1
+  (apps/desktop/assets/fonts/OFL-NotoSansCJK.txt).
+- Microsoft.Web.WebView2 (Windows packages), under the license files shipped in
+  the package's login folder.
+- Rust dependencies, listed with their licenses and notices in docs/LICENSES.md.

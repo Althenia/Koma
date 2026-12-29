@@ -26,9 +26,10 @@ if (-not $windowsHost) {
 if ($SkipInstaller) { Write-Host 'Installer excluded by -SkipInstaller' }
 
 $manifest = Get-Content Cargo.toml -Raw
-if ($manifest -notmatch '(?m)^version\s*=\s*"(\d+\.\d+\.\d+)"') { throw 'Expected a numeric workspace version' }
+if ($manifest -notmatch '(?m)^version\s*=\s*"(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)"') { throw 'Expected a workspace version such as 1.2.3 or 1.2.3-alpha.1' }
 if ($Version -and $Version -ne $Matches[1]) { throw 'Version must match Cargo.toml' }
 $Version = $Matches[1]
+$numbers = ($Version -split '-')[0]
 if (-not $Commit) {
     $gitSha = (& git rev-parse --short=12 HEAD 2>$null)
     if ($LASTEXITCODE -eq 0 -and $gitSha) {
@@ -66,7 +67,7 @@ function Sign-Binary {
 
 Invoke-Cargo @('fmt', '--all', '--', '--check')
 Invoke-Cargo @('clippy', '--workspace', '--all-targets', '--target', $target, '--locked', '--', '-D', 'warnings')
-Invoke-Cargo @('test', '--workspace', '--target', $target, '--locked')
+Invoke-Cargo @('test', '--workspace', '--target', $target, '--locked', '--no-fail-fast')
 $targetFlags = $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS
 try {
     $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = "$targetFlags -C target-feature=+crt-static".Trim()
@@ -86,7 +87,7 @@ try {
     $release = Join-Path $work 'release'
     New-Item -Path $login,$docs,$release -ItemType Directory -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $out "$target/release/koma-desktop.exe") -Destination (Join-Path $dir 'Koma.exe')
-    Copy-Item -LiteralPath 'docs/GPUI-LICENSE','docs/INSTALL-GUIDE.md','docs/LICENSES.md','apps/desktop/assets/fonts/OFL.txt','apps/desktop/assets/fonts/OFL-NotoSansCJK.txt' -Destination $docs
+    Copy-Item -LiteralPath 'LICENSE','NOTICE','docs/GPUI-LICENSE','docs/INSTALL-GUIDE.md','docs/LICENSES.md','apps/desktop/assets/fonts/OFL.txt','apps/desktop/assets/fonts/OFL-NotoSansCJK.txt' -Destination $docs
     $zip = Join-Path $work 'webview.zip'
     $webviewVersion = '1.0.3537.50'
     Invoke-WebRequest -UseBasicParsing "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/$webviewVersion/microsoft.web.webview2.$webviewVersion.nupkg" -OutFile $zip
@@ -112,8 +113,8 @@ try {
     [assembly: AssemblyTitle("Koma Sign-in")]
     [assembly: AssemblyCompany("Althenia")]
     [assembly: AssemblyProduct("Koma")]
-    [assembly: AssemblyVersion("$Version.0")]
-    [assembly: AssemblyFileVersion("$Version.0")]
+    [assembly: AssemblyVersion("$numbers.0")]
+    [assembly: AssemblyFileVersion("$numbers.0")]
     [assembly: AssemblyInformationalVersion("$Version")]
 "@ | Set-Content -LiteralPath $metadata -Encoding ASCII
     $icon = Join-Path (Get-Location) 'apps/desktop/assets/brand/koma.ico'
@@ -197,7 +198,7 @@ try {
             $destination = 'Z:' + $destination.Replace('/', '\')
             $issPath = 'Z:' + $issPath.Replace('/', '\')
         }
-        $setupArgs = @("/DMyAppVersion=$Version", "/DMyAppCommit=$Commit", "/DMySourceDir=$source",
+        $setupArgs = @("/DMyAppVersion=$Version", "/DMyAppNumbers=$numbers", "/DMyAppCommit=$Commit", "/DMySourceDir=$source",
             "/DMyRepoDir=$repo", "/DMyOutputDir=$destination", "/DMyOutputBaseFilename=$installerBase", $issPath)
         if ($windowsHost) {
             & $iscc @setupArgs

@@ -73,7 +73,7 @@ fn watched_search_preserves_all_ten_category_bits_and_independent_overrides() ->
             ..Default::default()
         };
         assert_eq!(
-            compile(Site::Eh, Feed::Watched, &coast(), &filters)?.params,
+            compile(Site::Ex, Feed::Watched, &coast(), &filters)?.params,
             [("f_cats".into(), bit.to_string())]
         );
     }
@@ -117,9 +117,9 @@ fn scoped_terms_and_partial_tags_do_not_weaken_exact_chips() -> Result<()> {
             scope,
             ..Default::default()
         };
-        let request = compile(Site::Eh, Feed::Newest, &coast(), &filters)?;
+        let request = compile(Site::Ex, Feed::Newest, &coast(), &filters)?;
         assert_eq!(
-            request.query.compile(Site::Eh),
+            request.query.compile(Site::Ex),
             format!(r#"{term}:"North Coast" other:"full color$" -language:japanese$"#)
         );
     }
@@ -143,7 +143,7 @@ fn scoped_terms_and_partial_tags_do_not_weaken_exact_chips() -> Result<()> {
         r#"-artist:"North Coast$""#
     );
     filters.namespace = "artist:malformed".into();
-    assert!(compile(Site::Eh, Feed::Newest, &coast(), &filters).is_err());
+    assert!(compile(Site::Ex, Feed::Newest, &coast(), &filters).is_err());
     Ok(())
 }
 
@@ -154,14 +154,14 @@ fn weak_and_downvoted_tags_are_not_ordinary_searches() -> Result<()> {
         power: TagPower::Weak,
         ..Default::default()
     };
-    let request = compile(Site::Eh, Feed::Newest, &coast(), &filters)?;
+    let request = compile(Site::Ex, Feed::Newest, &coast(), &filters)?;
     assert_eq!(request.query.text, r#"weak:tag:"North Coast""#);
     filters.exclude = true;
-    assert!(compile(Site::Eh, Feed::Newest, &coast(), &filters).is_err());
+    assert!(compile(Site::Ex, Feed::Newest, &coast(), &filters).is_err());
     filters.exclude = false;
     filters.power = TagPower::Downvoted;
     assert!(
-        compile(Site::Eh, Feed::Newest, &coast(), &filters)?
+        compile(Site::Ex, Feed::Newest, &coast(), &filters)?
             .params
             .contains(&("f_sdt2".into(), "on".into()))
     );
@@ -178,11 +178,10 @@ fn remote_notes_stay_with_the_chosen_favorite_source() -> Result<()> {
         ..Default::default()
     };
     let mut q = coast();
-    assert!(compile(Site::Eh, Feed::Newest, &q, &filters).is_err());
+    assert!(compile(Site::Ex, Feed::Newest, &q, &filters).is_err());
     assert!(compile(Site::Nh, Feed::Favorites, &q, &filters).is_err());
-    assert!(compile(Site::Eh, Feed::Favorites, &q, &filters).is_err());
+    assert!(compile(Site::Ex, Feed::Favorites, &q, &filters).is_err());
     q.source = Some(Site::Ex);
-    assert!(compile(Site::Eh, Feed::Favorites, &q, &filters).is_err());
     let req = compile(Site::Ex, Feed::Favorites, &q, &filters)?;
     assert_eq!(req.query.text, r#"favnote:"North Coast""#);
     assert!(req.params.contains(&("favcat".into(), "0".into())));
@@ -215,7 +214,7 @@ fn numeric_date_and_sort_use_the_nhentai_v2_vocabulary() -> Result<()> {
             "North Coast pages:>=10 pages:<=25 favorites:>=100 favorites:<=500 uploaded:<7d uploaded:>1d"
         );
         assert_eq!(req.params, [("sort".into(), value.into())]);
-        assert!(compile(Site::Eh, Feed::Newest, &coast(), &filters).is_err());
+        assert!(compile(Site::Ex, Feed::Newest, &coast(), &filters).is_err());
     }
     Ok(())
 }
@@ -261,7 +260,7 @@ fn malformed_and_inverted_filters_fail_before_network_access() {
     }
     assert!(
         compile(
-            Site::Eh,
+            Site::Ex,
             Feed::Popular,
             &Query::default(),
             &Advanced {
@@ -283,7 +282,7 @@ fn exact_file_lookup_sends_only_a_digest() -> Result<()> {
         ..Default::default()
     };
     let q = Query::default();
-    let req = compile(Site::Eh, Feed::Newest, &q, &filters)?;
+    let req = compile(Site::Ex, Feed::Newest, &q, &filters)?;
     assert_eq!(
         req.params,
         [(
@@ -292,9 +291,9 @@ fn exact_file_lookup_sends_only_a_digest() -> Result<()> {
         )]
     );
     assert!(compile(Site::Nh, Feed::Newest, &q, &filters).is_err());
-    assert!(compile(Site::Eh, Feed::Watched, &q, &filters).is_err());
+    assert!(compile(Site::Ex, Feed::Watched, &q, &filters).is_err());
     filters.hash.push('!');
-    assert!(compile(Site::Eh, Feed::Newest, &q, &filters).is_err());
+    assert!(compile(Site::Ex, Feed::Newest, &q, &filters).is_err());
     Ok(())
 }
 
@@ -316,17 +315,17 @@ fn image_lookup_keeps_only_the_hash_and_search_flags_from_a_same_source_redirect
     assert!(req.params.contains(&("f_shash".into(), digest.into())));
     assert!(
         compile(
-            Site::Eh,
+            Site::Nh,
             Feed::Newest,
             &Query {
-                source: Some(Site::Eh),
+                source: Some(Site::Nh),
                 ..Default::default()
             },
             &filters
         )
         .is_err()
     );
-    assert!(image_lookup_result(Site::Eh, &next).is_err());
+    assert!(image_lookup_result(Site::Nh, &next).is_err());
     assert!(image_lookup_result(Site::Ex, &next.replace("https:", "http:")).is_err());
     assert!(image_lookup_result(Site::Ex, &format!("{next}&f_shash={digest}")).is_err());
     assert!(image_lookup_result(Site::Ex, "https://exhentai.org/?f_shash=invalid").is_err());
@@ -416,14 +415,16 @@ fn ex_keyword_categories_use_the_exclusion_mask_alongside_file_and_advanced_sear
             ("f_shash".into(), "a".repeat(40))
         ]
     );
-    assert!(compile(Site::Eh, Feed::Newest, &q, &filters).is_err());
     assert!(compile(Site::Ex, Feed::Watched, &q, &filters).is_err());
     assert!(compile(Site::Nh, Feed::Newest, &Query::default(), &filters).is_err());
     filters.hash.clear();
     assert!(compile(Site::Ex, Feed::Favorites, &q, &filters).is_err());
     assert!(compile(Site::Nh, Feed::Newest, &q, &filters).is_err());
     let shared = compile(Site::Nh, Feed::Newest, &Query::default(), &filters)?;
-    assert_eq!(shared.query.text, "pages:>=8");
+    assert_eq!(
+        shared.query.text,
+        r#"-category:"manga" -category:"western" pages:>=8"#
+    );
     assert!(shared.query.chips.is_empty() && shared.params.is_empty());
     let empty = Query {
         source: Some(Site::Ex),

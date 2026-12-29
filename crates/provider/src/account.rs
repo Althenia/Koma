@@ -13,13 +13,27 @@ use tests as desktop;
 
 const EXPIRED: &str = "Session expired. Sign in again.";
 const INVALID: &str = "Invalid session. Sign in again.";
+const NO_ACCESS: &str =
+    "You are signed in to the forum, but ExHentai doesn't open for this account.";
 const BUSY: &str = "Another account action is in progress.";
 const UNCONFIRMED: &str = "Signed out locally. Remote sign-out unconfirmed.";
+
+/// A saved sign-in nobody can read any more counts as signed out, so public
+/// pages keep opening.
+#[derive(Debug)]
+struct Damaged;
+impl std::fmt::Display for Damaged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(INVALID)
+    }
+}
+impl std::error::Error for Damaged {}
 
 struct Account {
     temporary: Option<Value>,
     verified: Option<Value>,
     expired: bool,
+    closed: bool,
 }
 
 impl Account {
@@ -27,6 +41,7 @@ impl Account {
         temporary: None,
         verified: None,
         expired: false,
+        closed: false,
     };
 
     fn load(&self, key: Site) -> Result<Value> {
@@ -34,7 +49,7 @@ impl Account {
             return Ok(value.clone());
         }
         match desktop::read(key)? {
-            Some(bytes) => serde_json::from_slice(&bytes).map_err(|_| anyhow!(INVALID)),
+            Some(bytes) => serde_json::from_slice(&bytes).map_err(|_| Damaged.into()),
             None => Ok(Value::Null),
         }
     }
@@ -50,6 +65,7 @@ impl Account {
             self.verified = None;
         }
         self.expired = false;
+        self.closed = false;
         Ok(())
     }
 }
@@ -61,7 +77,7 @@ static ROTATION: Mutex<()> = Mutex::new(());
 
 fn account(site: Site) -> Result<(Site, MutexGuard<'static, Account>)> {
     let (key, state) = match site {
-        Site::Eh | Site::Ex => (Site::Ex, &FORUM),
+        Site::Ex => (Site::Ex, &FORUM),
         Site::Nh => (Site::Nh, &NH),
         Site::Local => bail!("Local books need no account"),
     };
@@ -122,7 +138,7 @@ pub fn header(site: Site, value: &Value) -> Option<(&'static str, String)> {
         return None;
     }
     match site {
-        Site::Eh | Site::Ex => Some((
+        Site::Ex => Some((
             "Cookie",
             super::usage::profile_cookie(site, cookie(value["cookie"].as_str()?)?),
         )),
@@ -148,7 +164,10 @@ fn stored(site: Site) -> Result<Value> {
         return Ok(Value::Null);
     }
     let (key, state) = account(site)?;
-    let value = state.load(key)?;
+    let value = match state.load(key) {
+        Err(e) if e.is::<Damaged>() => Value::Null,
+        found => found?,
+    };
     if !value.is_null() {
         ensure!(!state.expired, EXPIRED);
         validate(site, &value)?;
@@ -171,8 +190,7 @@ pub fn session(site: Site) -> Result<Value> {
             return Ok(value);
         }
     }
-    let origin = if site == Site::Ex { Site::Eh } else { site };
-    confirm(origin, value)
+    confirm(site, value)
 }
 
 pub(crate) fn confidential(raw: &str) -> Result<ureq::http::HeaderValue> {
@@ -188,6 +206,7 @@ pub enum SessionState {
     Remembered,
     ExpiredTemporary,
     ExpiredRemembered,
+    NoAccess,
     Invalid,
     Unavailable,
 }
@@ -198,11 +217,12 @@ impl SessionState {
             match self {
                 Self::SignedOut => "Signed out",
                 Self::Temporary => "Session only · until Koma closes",
-                Self::Remembered => "Remembered · macOS Keychain",
+                Self::Remembered => "Remembered · on this Mac",
                 Self::ExpiredTemporary => "Expired · Session only",
-                Self::ExpiredRemembered => "Expired · macOS Keychain",
+                Self::ExpiredRemembered => "Expired · on this Mac",
+                Self::NoAccess => "Signed in · ExHentai doesn't open for this account",
                 Self::Invalid => "Invalid session · sign in again",
-                Self::Unavailable => "Cannot read macOS Keychain",
+                Self::Unavailable => "Cannot read the saved sign-ins",
             }
         }
         #[cfg(not(target_os = "macos"))]
@@ -213,6 +233,7 @@ impl SessionState {
                 Self::Remembered => "Remembered · Windows Credential Manager",
                 Self::ExpiredTemporary => "Expired · Session only",
                 Self::ExpiredRemembered => "Expired · Windows Credential Manager",
+                Self::NoAccess => "Signed in · ExHentai doesn't open for this account",
                 Self::Invalid => "Invalid session · sign in again",
                 Self::Unavailable => "Cannot read Windows credentials",
             }
@@ -221,13 +242,18 @@ impl SessionState {
     pub fn valid(self) -> bool {
         matches!(self, Self::Temporary | Self::Remembered)
     }
+    pub fn signed_in(self) -> bool {
+        self.valid() || self == Self::NoAccess
+    }
 }
 pub fn status(site: Site) -> SessionState {
     let Ok((key, state)) = account(site) else {
         return SessionState::Unavailable;
     };
-    let Ok(value) = state.load(key) else {
-        return SessionState::Unavailable;
+    let value = match state.load(key) {
+        Ok(value) => value,
+        Err(e) if e.is::<Damaged>() => return SessionState::Invalid,
+        Err(_) => return SessionState::Unavailable,
     };
     if value.is_null() {
         return SessionState::SignedOut;
@@ -241,6 +267,8 @@ pub fn status(site: Site) -> SessionState {
         }
     } else if validate(site, &value).is_err() {
         SessionState::Invalid
+    } else if state.closed {
+        SessionState::NoAccess
     } else if temporary {
         SessionState::Temporary
     } else {
@@ -266,6 +294,7 @@ fn call(mut req: Request<Vec<u8>>) -> Result<Option<Body>> {
             value.set_sensitive(true);
         }
     }
+    let exhentai = req.uri().host() == Some(Site::Ex.host());
     let response = match send(req) {
         Ok(response) => response,
         Err(ureq::Error::StatusCode(401)) => return Ok(None),
@@ -274,16 +303,17 @@ fn call(mut req: Request<Vec<u8>>) -> Result<Option<Body>> {
         Err(_) => bail!("Cannot reach the provider. Try again."),
     };
     if response.status().is_redirection()
-        && response
-            .headers()
-            .get("location")
-            .and_then(|s| s.to_str().ok())
-            .is_some_and(|s| {
-                matches!(
-                    s.split('?').next(),
-                    Some("https://e-hentai.org/bounce_login.php" | "/bounce_login.php")
-                )
-            })
+        && (exhentai
+            || response
+                .headers()
+                .get("location")
+                .and_then(|s| s.to_str().ok())
+                .is_some_and(|s| {
+                    matches!(
+                        s.split('?').next(),
+                        Some("https://e-hentai.org/bounce_login.php" | "/bounce_login.php")
+                    )
+                }))
     {
         return Ok(None);
     }
@@ -294,14 +324,8 @@ fn call(mut req: Request<Vec<u8>>) -> Result<Option<Body>> {
     Ok(Some(response.into_body()))
 }
 
-fn verify(site: Site, value: &Value) -> Result<bool> {
+fn ask(site: Site, value: &Value, url: &str) -> Result<Option<Body>> {
     validate(site, value)?;
-    let url = match site {
-        Site::Eh => "https://e-hentai.org/home.php",
-        Site::Ex => "https://exhentai.org/",
-        Site::Nh => "https://nhentai.net/api/v2/auth/sessions",
-        Site::Local => bail!("Local books need no account"),
-    };
     let (name, secret) = header(site, value).context(INVALID)?;
     let mut request = Request::get(url).header(name, secret);
     if site == Site::Nh {
@@ -310,37 +334,94 @@ fn verify(site: Site, value: &Value) -> Result<bool> {
             value["refresh_token"].as_str().context(INVALID)?,
         );
     }
-    let Some(mut body) = call(request.body(Vec::new())?)? else {
+    call(request.body(Vec::new())?)
+}
+
+fn page(mut body: Body) -> Result<String> {
+    body.with_config()
+        .limit(6_000_000)
+        .lossy_utf8(true)
+        .read_to_string()
+        .map_err(|_| anyhow!("Could not verify gallery access"))
+}
+
+fn nhentai_signed_in(value: &Value) -> Result<bool> {
+    let url = "https://nhentai.net/api/v2/auth/sessions";
+    let Some(mut body) = ask(Site::Nh, value, url)? else {
         return Ok(false);
     };
-    if site == Site::Nh {
-        let sessions: Vec<Value> = body
-            .with_config()
-            .limit(1_000_000)
-            .read_json()
-            .map_err(|_| anyhow!("Could not verify nhentai access"))?;
-        return Ok(sessions.iter().any(|item| item["current"] == true));
-    }
-    let html = body
+    let sessions: Vec<Value> = body
         .with_config()
-        .limit(6_000_000)
-        .read_to_string()
-        .map_err(|_| anyhow!("Could not verify gallery access"))?;
-    if site == Site::Eh {
-        ensure!(
-            html.contains("Image Limits") || html.contains("<title>My Home"),
-            "E-Hentai sign-in not confirmed"
-        );
-    } else {
-        ensure!(
-            html.contains("f_search") || html.contains("class=\"glink\""),
-            "ExHentai access denied. Check account access or sign in again."
-        );
+        .limit(1_000_000)
+        .read_json()
+        .map_err(|_| anyhow!("Could not verify nhentai access"))?;
+    Ok(sessions.iter().any(|item| item["current"] == true))
+}
+
+pub(crate) fn closed(html: &str) -> bool {
+    html.trim().is_empty() || html.starts_with("GIF8")
+}
+
+fn exhentai_opens(value: &Value) -> Result<bool> {
+    let Some(body) = ask(Site::Ex, value, "https://exhentai.org/")? else {
+        return Ok(false);
+    };
+    let html = page(body)?;
+    if closed(&html) {
+        return Ok(false);
     }
+    ensure!(
+        html.contains("f_search") || html.contains("class=\"glink\""),
+        "Could not verify ExHentai access. Try again."
+    );
     Ok(true)
 }
 
-fn expired(site: Site, old: &Value) -> Result<()> {
+fn forum_signed_in(value: &Value) -> Result<bool> {
+    let Some(body) = ask(Site::Ex, value, "https://e-hentai.org/home.php")? else {
+        return Ok(false);
+    };
+    let html = page(body)?;
+    ensure!(
+        html.contains("Image Limits") || html.contains("<title>My Home"),
+        "E-Hentai sign-in not confirmed"
+    );
+    Ok(true)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Access {
+    Open,
+    Closed,
+    SignedOut,
+}
+
+fn access(site: Site, value: &Value) -> Result<Access> {
+    if site == Site::Nh {
+        return Ok(if nhentai_signed_in(value)? {
+            Access::Open
+        } else {
+            Access::SignedOut
+        });
+    }
+    Ok(if exhentai_opens(value)? {
+        Access::Open
+    } else if forum_signed_in(value)? {
+        Access::Closed
+    } else {
+        Access::SignedOut
+    })
+}
+
+pub(crate) fn lose_access(value: &Value) -> Result<()> {
+    let (key, mut state) = account(Site::Ex)?;
+    if state.load(key)? == *value {
+        state.closed = true;
+    }
+    Ok(())
+}
+
+fn expired<T>(site: Site, old: &Value) -> Result<T> {
     let (key, mut state) = account(site)?;
     if state.load(key)? == *old {
         state.expired = true;
@@ -392,30 +473,28 @@ pub fn refresh(old: Value) -> Result<()> {
 
 pub fn check(site: Site) -> Result<()> {
     confirm(site, stored(site)?)?;
+    ensure!(status(site) != SessionState::NoAccess, NO_ACCESS);
     Ok(())
 }
 
 fn confirm(site: Site, mut value: Value) -> Result<Value> {
     ensure!(!value.is_null(), "Signed out");
-    if !verify(site, &value)? {
-        match site {
-            Site::Ex => bail!("ExHentai access denied. Check your account or sign in again."),
-            Site::Nh => {
-                refresh(value)?;
-                value = stored(site)?;
-                ensure!(!value.is_null(), "Signed out");
-                if !verify(site, &value)? {
-                    expired(site, &value)?;
-                }
-            }
-            _ => expired(site, &value)?,
-        }
+    let mut found = access(site, &value)?;
+    if site == Site::Nh && found == Access::SignedOut {
+        refresh(value)?;
+        value = stored(site)?;
+        ensure!(!value.is_null(), "Signed out");
+        found = access(site, &value)?;
+    }
+    if found == Access::SignedOut {
+        return expired(site, &value);
     }
     let (key, mut state) = account(site)?;
     ensure!(
         state.load(key)? == value && !state.expired,
         "Account changed. Try again."
     );
+    state.closed = found == Access::Closed;
     if state.temporary.is_none() {
         state.verified = Some(value.clone());
     }
@@ -446,14 +525,28 @@ pub fn sign_in(site: Site, remember: bool, dark: bool, cancel: &AtomicBool) -> R
             matches!(name.as_str(), "cookie" | "expires_at")
         }
     });
-    let provider = if site == Site::Nh { Site::Nh } else { Site::Eh };
+    let found = access(site, &data)?;
     ensure!(
-        verify(provider, &data)?,
+        found != Access::SignedOut,
         "Sign-in denied or expired. Try again."
     );
     let (key, mut state) = account(site)?;
     ensure!(!cancel.load(Ordering::Acquire), "Sign-in canceled");
-    state.replace(key, data, remember)
+    state.replace(key, data, remember)?;
+    state.closed = found == Access::Closed;
+    Ok(())
+}
+
+pub fn remember(site: Site, remember: bool) -> Result<()> {
+    let _prompt = PROMPT.try_lock().map_err(|_| anyhow!(BUSY))?;
+    let (key, mut state) = account(site)?;
+    let value = state.load(key)?;
+    ensure!(!value.is_null(), "Signed out");
+    let (expired, closed) = (state.expired, state.closed);
+    state.replace(key, value, remember)?;
+    state.expired = expired;
+    state.closed = closed;
+    Ok(())
 }
 
 pub fn forget(site: Site) -> Result<()> {
@@ -502,8 +595,6 @@ mod desktop {
 
     #[cfg(windows)]
     const VAULT: &str = "Cannot access Windows Credential Manager";
-    #[cfg(target_os = "macos")]
-    const VAULT: &str = "Cannot access macOS Keychain";
     #[cfg(windows)]
     const HELPER: &str = "Cannot open the sign-in window. Repair Koma and check WebView2 Runtime.";
     #[cfg(target_os = "macos")]
@@ -525,9 +616,38 @@ mod desktop {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    fn name(site: Site) -> String {
+        format!("site {}", site.host())
+    }
+    #[cfg(target_os = "macos")]
+    pub(super) fn read(site: Site) -> Result<Option<Vec<u8>>> {
+        use crate::vault::{Fault, SignIns};
+        match SignIns::default().get(&name(site)) {
+            Ok(found) => Ok(found.map(|secret| secret.as_bytes().to_vec())),
+            Err(Fault::Damaged) => Err(Damaged.into()),
+            Err(Fault::Unavailable) => bail!("Cannot read the saved sign-ins"),
+        }
+    }
+    #[cfg(target_os = "macos")]
+    pub(super) fn write(site: Site, value: Option<&[u8]>) -> Result<()> {
+        let secret = value.map(std::str::from_utf8).transpose()?;
+        crate::vault::SignIns::default()
+            .set(&name(site), secret)
+            .map_err(|_| {
+                anyhow!(if secret.is_some() {
+                    "Could not save the session on this Mac"
+                } else {
+                    "Could not remove the session from this Mac"
+                })
+            })
+    }
+
+    #[cfg(windows)]
     fn store(site: Site) -> Result<keyring::Entry> {
         keyring::Entry::new("Koma", site.host()).map_err(|_| anyhow!(VAULT))
     }
+    #[cfg(windows)]
     pub(super) fn read(site: Site) -> Result<Option<Vec<u8>>> {
         match store(site)?.get_secret() {
             Ok(bytes) => Ok(Some(bytes)),
@@ -535,28 +655,17 @@ mod desktop {
             Err(_) => bail!(VAULT),
         }
     }
+    #[cfg(windows)]
     pub(super) fn write(site: Site, value: Option<&[u8]>) -> Result<()> {
         let store = store(site)?;
         if let Some(bytes) = value {
-            return store.set_secret(bytes).map_err(|_| {
-                #[cfg(windows)]
-                {
-                    anyhow!("Could not save the session in Windows Credential Manager")
-                }
-                #[cfg(target_os = "macos")]
-                {
-                    anyhow!("Could not save the session in macOS Keychain")
-                }
-            });
+            return store
+                .set_secret(bytes)
+                .map_err(|_| anyhow!("Could not save the session in Windows Credential Manager"));
         }
         match store.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(_) => {
-                #[cfg(windows)]
-                bail!("Could not remove the session from Windows Credential Manager");
-                #[cfg(target_os = "macos")]
-                bail!("Could not remove the session from macOS Keychain");
-            }
+            Err(_) => bail!("Could not remove the session from Windows Credential Manager"),
         }
     }
     pub(super) fn prompt(

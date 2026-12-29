@@ -21,15 +21,17 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-VERSION="$(sed -nE 's/^version = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' Cargo.toml | head -n 1)"
+VERSION="$(sed -nE 's/^version = "([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?)"$/\1/p' Cargo.toml | head -n 1)"
 if [[ -z "$VERSION" ]]; then
-    echo "Expected a numeric workspace version in Cargo.toml" >&2
+    echo "Expected a workspace version such as 1.2.3 or 1.2.3-alpha.1 in Cargo.toml" >&2
     exit 1
 fi
 if [[ -n "$VERSION_ARG" && "$VERSION_ARG" != "$VERSION" ]]; then
     echo "Version argument ($VERSION_ARG) does not match Cargo.toml ($VERSION)" >&2
     exit 1
 fi
+
+NUMBERS="${VERSION%%-*}"
 
 COMMIT="${COMMIT_ARG:-${KOMA_GIT_SHA:-$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)}}"
 if [[ ! "$COMMIT" =~ ^([a-f0-9]{7,40}|unknown)$ ]]; then
@@ -82,21 +84,17 @@ chmod 755 "$MACOS_DIR/KomaSignIn"
 ICONSET="$WORK/Koma.iconset"
 mkdir -p "$ICONSET"
 BRAND="$REPO_ROOT/apps/desktop/assets/brand"
-cp "$BRAND/koma-16.png" "$ICONSET/icon_16x16.png"
-cp "$BRAND/koma-32.png" "$ICONSET/icon_16x16@2x.png"
-cp "$BRAND/koma-32.png" "$ICONSET/icon_32x32.png"
-cp "$BRAND/koma-64.png" "$ICONSET/icon_32x32@2x.png"
-cp "$BRAND/koma-128.png" "$ICONSET/icon_128x128.png"
-cp "$BRAND/koma-256.png" "$ICONSET/icon_128x128@2x.png"
-cp "$BRAND/koma-256.png" "$ICONSET/icon_256x256.png"
-sips -z 512 512 "$BRAND/koma-256.png" --out "$ICONSET/icon_256x256@2x.png" >/dev/null
-cp "$ICONSET/icon_256x256@2x.png" "$ICONSET/icon_512x512.png"
-sips -z 1024 1024 "$BRAND/koma-256.png" --out "$ICONSET/icon_512x512@2x.png" >/dev/null
+for size in 16 32 128 256 512; do
+    cp "$BRAND/koma-mac-$size.png" "$ICONSET/icon_${size}x${size}.png"
+    cp "$BRAND/koma-mac-$((size * 2)).png" "$ICONSET/icon_${size}x${size}@2x.png"
+done
 iconutil -c icns "$ICONSET" -o "$RES_DIR/Koma.icns"
 
 cp "$BRAND/lockup-light.png" "$RES_DIR/lockup-light.png"
 cp "$BRAND/lockup-dark.png" "$RES_DIR/lockup-dark.png"
-cp "$REPO_ROOT/docs/GPUI-LICENSE" \
+cp "$REPO_ROOT/LICENSE" \
+   "$REPO_ROOT/NOTICE" \
+   "$REPO_ROOT/docs/GPUI-LICENSE" \
    "$REPO_ROOT/docs/INSTALL-GUIDE.md" \
    "$REPO_ROOT/docs/LICENSES.md" \
    "$REPO_ROOT/apps/desktop/assets/fonts/OFL.txt" \
@@ -127,8 +125,10 @@ cat > "$CONTENTS/Info.plist" <<EOF
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>${VERSION}</string>
+    <string>${NUMBERS}</string>
     <key>CFBundleVersion</key>
+    <string>${NUMBERS}</string>
+    <key>KomaVersion</key>
     <string>${VERSION}</string>
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.utilities</string>

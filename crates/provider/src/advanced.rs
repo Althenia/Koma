@@ -1,8 +1,8 @@
 use super::{Feed, SearchPage, agent, discovery::counted_feed};
 use anyhow::{Context, Result, bail, ensure};
 use koma_domain::{
-    Advanced, CATEGORY_MASK, Gallery, LanguageStatus, Query, SearchOrder, SearchScope, Site, Tag,
-    TagPower,
+    Advanced, CATEGORIES, CATEGORY_MASK, LanguageStatus, Query, SearchOrder, SearchScope, Site,
+    Tag, TagPower,
 };
 use serde_json::Value;
 use std::{
@@ -18,7 +18,7 @@ pub struct SearchRequest {
     pub params: Vec<(String, String)>,
 }
 
-fn age(value: &str) -> Result<(u32, char)> {
+pub(super) fn age(value: &str) -> Result<(u32, char)> {
     let unit = value
         .chars()
         .last()
@@ -47,7 +47,7 @@ pub(super) fn namespace(site: Site, kind: &str) -> bool {
     }
 }
 
-fn eh_language_term(name: &str, prefix: &str) -> String {
+fn ex_language_term(name: &str, prefix: &str) -> String {
     if name.contains(' ') {
         format!(r#"{prefix}language:"{name}$""#)
     } else {
@@ -89,6 +89,15 @@ fn count_positive_terms(query: &Query) -> usize {
             .iter()
             .filter(|(_, excluded)| !*excluded)
             .count()
+}
+
+fn nh_category(name: &str) -> String {
+    let name = name.to_lowercase();
+    if name == "non-h" {
+        name
+    } else {
+        name.replace(' ', "")
+    }
 }
 
 fn append_text_term(target: &mut String, term: &str) {
@@ -173,7 +182,7 @@ pub fn compile(site: Site, feed: Feed, q: &Query, a: &Advanced) -> Result<Search
                 && feed == Feed::Newest
                 && a.hash.len() == 40
                 && a.hash.bytes().all(|b| b.is_ascii_hexdigit())),
-        "File lookup requires an E-Hentai or ExHentai gallery search and a valid SHA-1 digest."
+        "File lookup requires an ExHentai gallery search and a valid SHA-1 digest."
     );
     ensure!(
         a.similar.is_none()
@@ -220,10 +229,7 @@ pub fn compile(site: Site, feed: Feed, q: &Query, a: &Advanced) -> Result<Search
             term.push('-');
         }
         if a.power != TagPower::Active {
-            ensure!(
-                !nh && !fav,
-                "Tag power applies only to E-Hentai and ExHentai galleries."
-            );
+            ensure!(!nh && !fav, "Tag power applies only to ExHentai galleries.");
             match a.power {
                 TagPower::Weak => {
                     ensure!(!a.exclude, "Low-power tags cannot be excluded.");
@@ -331,7 +337,7 @@ pub fn compile(site: Site, feed: Feed, q: &Query, a: &Advanced) -> Result<Search
             }
         } else if langs.len() > 1 && count_positive_terms(&query) + langs.len() <= 5 {
             for lang in &langs {
-                append_text_term(&mut query.text, &eh_language_term(lang, "~"));
+                append_text_term(&mut query.text, &ex_language_term(lang, "~"));
             }
         }
         match a.language_status {
@@ -369,11 +375,33 @@ pub fn compile(site: Site, feed: Feed, q: &Query, a: &Advanced) -> Result<Search
     if nh || fav {
         ensure!(
             a.rating.is_none() && flags.iter().all(|(_, enabled)| !enabled),
-            "Rating, torrents, expunged and filter overrides apply only to E-Hentai and ExHentai gallery searches."
+            "Rating, torrents, expunged and filter overrides apply only to ExHentai gallery searches."
+        );
+    }
+    let mut bounds = vec![];
+    for value in [&a.newer, &a.older] {
+        if !value.is_empty() {
+            bounds.push(age(value)?);
+        }
+    }
+    if let [(new, n), (old, o)] = bounds.as_slice() {
+        let days = |v: &u32, unit: &char, k: u64| u64::from(*v) * if *unit == 'm' { k } else { 1 };
+        ensure!(
+            if n == o {
+                new > old
+            } else {
+                days(new, n, 31) > days(old, o, 28)
+            },
+            "The upload age range is reversed or empty."
         );
     }
     if nh {
         let mut words = vec![query.text.trim().to_owned()];
+        for (name, bit) in CATEGORIES {
+            if a.excluded & bit != 0 {
+                words.push(format!("-category:\"{}\"", nh_category(name)));
+            }
+        }
         for (key, n) in [
             ("pages:>=", a.min_pages),
             ("pages:<=", a.max_pages),
@@ -384,24 +412,10 @@ pub fn compile(site: Site, feed: Feed, q: &Query, a: &Advanced) -> Result<Search
                 words.push(format!("{key}{n}"));
             }
         }
-        let mut bounds = vec![];
         for (key, v) in [("uploaded:<", &a.newer), ("uploaded:>", &a.older)] {
             if !v.is_empty() {
-                bounds.push(age(v)?);
                 words.push(format!("{key}{v}"));
             }
-        }
-        if let [(new, n), (old, o)] = bounds.as_slice() {
-            let days =
-                |v: &u32, unit: &char, k: u64| u64::from(*v) * if *unit == 'm' { k } else { 1 };
-            ensure!(
-                if n == o {
-                    new > old
-                } else {
-                    days(new, n, 31) > days(old, o, 28)
-                },
-                "The upload age range is reversed or empty."
-            );
         }
         query.text = words.join(" ").trim().into();
         let sort = match a.order {
@@ -421,16 +435,13 @@ pub fn compile(site: Site, feed: Feed, q: &Query, a: &Advanced) -> Result<Search
         }
     } else {
         ensure!(
-            a.min_favorites.is_none()
-                && a.max_favorites.is_none()
-                && a.newer.is_empty()
-                && a.older.is_empty(),
-            "Favorite counts and upload ages require nhentai."
+            a.min_favorites.is_none() && a.max_favorites.is_none(),
+            "Favorite counts require nhentai."
         );
         if fav {
             ensure!(
-                a.min_pages.is_none() && a.max_pages.is_none(),
-                "Page filters are unavailable in remote Favorites."
+                a.min_pages.is_none() && a.max_pages.is_none() && bounds.is_empty(),
+                "Page and upload age filters are unavailable in remote Favorites."
             );
             if let Some(n) = a.favorite_category {
                 params.push(("favcat".into(), n.to_string()));
@@ -493,17 +504,6 @@ pub fn compile(site: Site, feed: Feed, q: &Query, a: &Advanced) -> Result<Search
     Ok(SearchRequest { query, params })
 }
 
-pub fn search(
-    site: Site,
-    feed: Feed,
-    q: &Query,
-    cursor: Option<&str>,
-    a: &Advanced,
-) -> Result<(Vec<Gallery>, Option<String>)> {
-    let page = search_counted(site, feed, q, cursor, a)?;
-    Ok((page.rows, page.next))
-}
-
 pub fn search_counted(
     site: Site,
     feed: Feed,
@@ -563,10 +563,10 @@ pub(super) fn search_compiled(
     });
     if before != page.rows.len() {
         page.count = None;
-        page.range = None;
+        page.paging.position = None;
     }
     ensure!(
-        before == 0 || !page.rows.is_empty() || page.next.is_some() || lang_misses == before,
+        before == 0 || !page.rows.is_empty() || page.paging.next.is_some() || lang_misses == before,
         "Returned metadata did not match the requested filters."
     );
     Ok(page)
@@ -575,7 +575,7 @@ pub(super) fn search_compiled(
 pub fn image_lookup_result(site: Site, location: &str) -> Result<String> {
     let url = super::transport::https(location)?;
     ensure!(
-        matches!(site, Site::Eh | Site::Ex)
+        site == Site::Ex
             && url.host_str() == Some(site.host())
             && url.path() == "/"
             && url.fragment().is_none(),
@@ -591,11 +591,7 @@ pub fn image_lookup_result(site: Site, location: &str) -> Result<String> {
 }
 
 pub fn upload_for_similarity(site: Site, path: &Path) -> Result<String> {
-    let url = match site {
-        Site::Eh => "https://upld.e-hentai.org/image_lookup.php",
-        Site::Ex => "https://exhentai.org/upld/image_lookup.php",
-        _ => bail!("Select E-Hentai or ExHentai for image lookup."),
-    };
+    ensure!(site == Site::Ex, "Select ExHentai for image lookup.");
     let file = File::open(path).context("Cannot read the selected image.")?;
     let info = file.metadata()?;
     ensure!(
@@ -635,15 +631,15 @@ pub fn upload_for_similarity(site: Site, path: &Path) -> Result<String> {
     )?;
     body.append(&mut image);
     write!(body, "\r\n--{boundary}--\r\n")?;
-    let mut post = agent().post(url).header(
-        "Content-Type",
-        format!("multipart/form-data; boundary={boundary}"),
-    );
-    if site == Site::Ex {
-        let (name, value) = super::account::header(site, &super::account::session(site)?)
-            .context("Sign in to ExHentai first.")?;
-        post = post.header(name, super::account::confidential(&value)?);
-    }
+    let (name, value) = super::account::header(site, &super::account::session(site)?)
+        .context("Sign in to ExHentai first.")?;
+    let post = agent()
+        .post("https://exhentai.org/upld/image_lookup.php")
+        .header(
+            "Content-Type",
+            format!("multipart/form-data; boundary={boundary}"),
+        )
+        .header(name, super::account::confidential(&value)?);
     let response = post.send(body).map_err(|_| {
         anyhow::anyhow!("Image lookup failed. Check your source access before retrying.")
     })?;
@@ -701,7 +697,7 @@ impl Translations {
             if kind == "rows" {
                 continue;
             }
-            ensure!(namespace(Site::Eh, kind), "Unknown translation namespace.");
+            ensure!(namespace(Site::Ex, kind), "Unknown translation namespace.");
             for (key, record) in group["data"].as_object().context("Missing tag names.")? {
                 let raw = record["name"]
                     .as_str()

@@ -1,92 +1,97 @@
 use super::*;
 use ButtonKind::*;
+use koma_desktop::frame::{self, KEYS, NARROW, SNUG, TIGHT, dropped, key_of, menu_order, progress};
 
-#[derive(Clone, Copy)]
+pub(super) const FILTERS: &str = "filters";
+pub(super) const SAVED: &str = "saved";
+pub(super) const IMPORT: usize = 9;
+
+pub(super) struct Dropping {
+    folders: usize,
+    files: usize,
+    names: String,
+}
+
+impl Dropping {
+    fn new(paths: &[PathBuf]) -> Self {
+        let folders = paths.iter().filter(|path| path.is_dir()).count();
+        let names: Vec<_> = paths
+            .iter()
+            .filter_map(|path| path.file_name())
+            .map(|name| name.to_string_lossy().into_owned())
+            .collect();
+        Self {
+            folders,
+            files: paths.len() - folders,
+            names: names.join(", "),
+        }
+    }
+}
+
+#[derive(Clone)]
 enum Command {
     Visit(usize),
+    Refresh,
+    ReadOn(Gallery, usize),
+    Paste,
+    Search(String),
+    Site(discover::SiteAct),
+    Saved,
     Theme,
-    Search,
-    ToggleRail,
+    PauseAll,
+    Lock,
     Fullscreen,
+    Focus,
     Setup,
     Layout(Layout),
-    Paste,
     Open,
     Back,
-    Quick,
 }
-impl Command {
-    fn label(self, dark: bool) -> (&'static str, &'static str, Icon) {
-        match self {
-            Self::Visit(i) => (
-                NAV[i].0,
-                [
-                    "Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5", "Ctrl+6", "Ctrl+7", "Ctrl+8",
-                ][i],
-                NAV[i].1,
-            ),
-            Self::Back => ("Back", "Alt+Left", Icon::Back),
-            Self::Quick => ("Quick searches", "Ctrl+Shift+F", Icon::Discover),
-            Self::Theme => {
-                if dark {
-                    ("Switch to light", "", Icon::Sun)
-                } else {
-                    ("Switch to dark", "", Icon::Moon)
-                }
-            }
-            Self::Search => ("Focus search", "Ctrl+F", Icon::Search),
-            Self::ToggleRail => ("Toggle navigation", "Ctrl+B", Icon::Menu),
-            Self::Fullscreen => ("Toggle full screen", "F11", Icon::Expand),
-            Self::Setup => ("Set up sources", "", Icon::User),
-            Self::Layout(mode) => (mode.label(), "Library view", layout_icon(mode)),
-            Self::Paste => ("Open gallery link from clipboard", "Ctrl+L", Icon::Link),
-            Self::Open => ("Open gallery link", "Enter", Icon::Link),
-        }
-    }
-}
-pub(super) fn layout_icon(mode: Layout) -> Icon {
-    match mode {
-        Layout::List => Icon::List,
-        Layout::Flat => Icon::More,
-        Layout::Grid => Icon::Grid,
-        Layout::Gallery => Icon::Gallery,
-        Layout::Waterfall => Icon::Waterfall,
-    }
-}
+
 impl Desk {
-    pub(super) fn margin(&self) -> f32 {
-        if self.viewport.0 >= theme::WIDE {
-            32.
-        } else if self.viewport.0 < theme::BREAKPOINT {
-            16.
-        } else {
-            24.
-        }
+    pub(in crate::ui) fn place(&self) -> Place {
+        Place::of(self.tab)
     }
-    pub(super) fn top(&self) -> f32 {
-        if self.viewport.1 < 550. { 48. } else { 68. }
+    pub(in crate::ui) fn narrow(&self) -> bool {
+        self.viewport.0 < NARROW
     }
-    fn compact(&self) -> bool {
-        if self.viewport.0 < theme::BREAKPOINT {
-            self.compact_override.unwrap_or(true)
-        } else {
-            self.lib.collapsed
-        }
+    pub(in crate::ui) fn pad(&self) -> f32 {
+        if self.narrow() { 24. } else { 32. }
     }
-    pub(super) fn rail_width(&self) -> f32 {
-        if self.compact() {
-            theme::SPINE
-        } else {
-            theme::RAIL
-        }
+    pub(in crate::ui) fn layer_open(&self, id: &str) -> bool {
+        self.layer.as_ref().is_some_and(|open| &**open == id)
     }
-    fn toggle_rail(&mut self) {
-        if self.viewport.0 < theme::BREAKPOINT {
-            self.compact_override = Some(!self.compact());
-        } else {
-            self.lib.collapsed = !self.lib.collapsed;
-            self.save();
+    pub(in crate::ui) fn toggle_layer(
+        &mut self,
+        id: impl Into<SharedString>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let id = id.into();
+        if self.pressed_layer.take().as_ref() == Some(&id) {
+            return;
         }
+        if self.layer.as_ref() == Some(&id) {
+            self.close_layer(w, cx);
+            return;
+        }
+        if self.layer.is_none() {
+            self.layer_focus = w.focused(cx);
+        }
+        self.hint_open = false;
+        self.layer = Some(id);
+        cx.notify();
+    }
+    pub(in crate::ui) fn close_layer(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.layer.take().is_none() {
+            return false;
+        }
+        self.layer_focus
+            .take()
+            .unwrap_or_else(|| self.focus.clone())
+            .focus(w, cx);
+        cx.notify();
+        true
     }
     fn close(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.prepare_close(w, cx) {
@@ -98,6 +103,8 @@ impl Desk {
             if self.page == 0 || !self.close_reader_panel(w, cx) {
                 self.back(w, cx);
             }
+        } else if self.page_back(w, cx) {
+            self.focus.focus(w, cx);
         } else if let Some(tab) = self.history_tabs.pop() {
             self.go(tab, w, cx);
             self.history_tabs.pop();
@@ -123,19 +130,26 @@ impl Desk {
             self.close(w, cx);
         }
     }
-    fn quick_searches(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.tab != 1 || self.active.is_some() {
-            self.go(1, w, cx);
+    fn saved_searches(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.place().site().is_none() || self.page > 0 {
+            self.go(Place::ExHentai.tab(), w, cx);
         }
-        self.hint_open = false;
-        self.toggle_quick();
+        if !self.layer_open(SAVED) {
+            self.toggle_layer(SAVED, w, cx);
+        }
     }
-    pub(super) fn begin_swipe(
+    pub(super) fn begin_press(
         &mut self,
         e: &MouseDownEvent,
         _: &mut Window,
-        _: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) {
+        self.pressed_layer = None;
+        if self.layer.is_some() && !self.layer_open(FILTERS) {
+            self.pressed_layer = self.layer.take();
+            self.layer_focus = None;
+            cx.notify();
+        }
         let edge = self.lib.reader.edge_width.min(64) as f32;
         self.swipe_start = (self.lib.edge_swipe
             && edge > 0.
@@ -145,17 +159,18 @@ impl Desk {
             && (e.position.x < px(edge) || e.position.x > px(self.viewport.0 - edge)))
         .then_some(e.position);
     }
-    pub(super) fn finish_swipe(
+    pub(super) fn finish_press(
         &mut self,
         e: &MouseUpEvent,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(point) = self.swipe_start.take() else {
+        self.bar_pressed = false;
+        let Some(start) = self.swipe_start.take() else {
             return;
         };
-        let x = f32::from(e.position.x - point.x);
-        let y = f32::from(e.position.y - point.y);
+        let x = f32::from(e.position.x - start.x);
+        let y = f32::from(e.position.y - start.y);
         if self.lock.locked()
             || self.page != 0
             || self.palette
@@ -164,472 +179,410 @@ impl Desk {
         {
             return;
         }
-        if point.x < px(self.viewport.0 / 2.) && x > 0. {
-            if self.active.is_some() {
-                self.back(w, cx);
-            } else if self.compact() {
-                self.toggle_rail();
-            } else {
-                return;
-            }
-        } else if point.x > px(self.viewport.0 / 2.) && x < 0. {
-            self.quick_searches(w, cx);
+        let from_left = start.x < px(self.viewport.0 / 2.);
+        if from_left && x > 0. && self.active.is_some() {
+            self.back(w, cx);
+        } else if !from_left && x < 0. {
+            self.saved_searches(w, cx);
         } else {
             return;
         }
         cx.stop_propagation();
         cx.notify();
     }
-    fn go(&mut self, i: usize, w: &mut Window, cx: &mut Context<Self>) {
-        self.navigate(i);
+    fn go(&mut self, tab: usize, w: &mut Window, cx: &mut Context<Self>) {
+        self.navigate(tab, cx);
         self.focus.focus(w, cx);
     }
     pub(super) fn setup(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        self.go(7, w, cx);
+        self.go(Place::Settings.tab(), w, cx);
         self.settings.section = settings::Section::Accounts;
     }
     fn focus_search(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.active.is_some()
-            || matches!(self.tab, 3 | 7)
-            || (self.tab == 0 && self.lib.entries.is_empty())
-        {
-            self.go(1, w, cx);
+        if self.place() == Place::Home || self.tab == IMPORT {
+            self.navigate(Place::Library.tab(), cx);
         }
-        if self.search_tools == discover::Tools::Categories {
-            self.search_tools = discover::Tools::Closed;
+        if self.page > 0 {
+            self.leave_reader(cx);
+            self.page = 0;
         }
+        self.layer = None;
         self.input.focus_handle(cx).focus(w, cx);
         self.hint_open = true;
     }
-    pub(super) fn ordered_tabs(&self) -> Vec<usize> {
-        let mut items = Vec::with_capacity(8);
-        for i in self.lib.tab_order.iter().copied().chain(0..7) {
-            if i < 7 && !items.contains(&i) {
-                items.push(i);
-            }
-        }
-        items
+    pub(super) fn menu_places(&self) -> Vec<Place> {
+        menu_order(&self.lib.tab_order)
     }
-    fn nav_entry(&self, i: usize, cx: &Context<Self>) -> AnyElement {
+    fn place_word(&self, place: Place, size: f32, cx: &Context<Self>) -> AnyElement {
         let t = self.theme();
-        let selected = self.tab == i;
-        let compact = self.compact();
-        let (name, icon) = NAV[i];
-        let name = self.tr(name);
-        let count = match i {
-            2 => self.lib.entries.len(),
-            3 => {
-                self.lib
-                    .transfers
-                    .iter()
-                    .filter(|j| j.state.pending())
-                    .count()
-                    + self.sources.unfinished()
-            }
-            4 => self.lib.history.len(),
-            5 => self.lib.favorites.len(),
-            6 => self.lib.later.len(),
-            _ => 0,
-        };
-        let label = if count > 0 {
-            format!("{name}, {count} · Ctrl+{}", i + 1)
-        } else {
-            format!("{name} · Ctrl+{}", i + 1)
-        };
-        let edge = if selected { t.primary } else { t.surface };
-        let mut button = self
-            .trigger(format!("nav-{i}"), label, cx, move |s, w, c| s.go(i, w, c))
-            .aria_selected(selected)
-            .aria_keyshortcuts(format!("Control+{}", i + 1))
-            .h(px(if self.viewport.1 < 480. { 32. } else { 38. }))
-            .w_full()
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .gap(px(9.))
-            .px(px(if compact { 0. } else { 6. }))
-            .rounded(px(6.))
-            .text_color(rgb(if selected { t.ink } else { t.muted }))
-            .when(compact, |d| d.justify_center())
-            .when(selected, |d| {
-                d.bg(rgb(t.selection)).font_weight(FontWeight::SEMIBOLD)
-            })
-            .hover(move |d| {
-                d.bg(rgb(if selected { t.selection } else { t.surface_2 }))
-                    .text_color(rgb(t.ink))
-            })
-            .active(move |d| d.bg(rgb(t.selection)))
-            .child(
-                div()
-                    .w(px(3.))
-                    .h(px(18.))
-                    .rounded_full()
-                    .flex_shrink_0()
-                    .bg(rgb(edge)),
-            )
-            .child(icon.draw(18., if selected { t.primary } else { t.muted }));
-        if !compact {
-            button = button.child(div().flex_1().min_w_0().truncate().child(name));
-            if count > 0 {
-                button =
-                    button.child(folio_num(count.to_string(), 12.).text_color(rgb(if i == 3 {
-                        t.attention
-                    } else {
-                        t.muted
-                    })));
-            }
-        } else if i == 3 && count > 0 {
-            button = button.relative().child(
-                div()
-                    .absolute()
-                    .top(px(3.))
-                    .right(px(2.))
-                    .size(px(5.))
-                    .rounded_full()
-                    .bg(rgb(t.attention)),
-            );
-        }
-        button.into_any_element()
+        let tab = place.tab();
+        let on = self.place() == place;
+        self.text_trigger(cx, format!("nav-{tab}"), place.label(), move |s, w, c| {
+            s.go(tab, w, c)
+        })
+        .aria_selected(on)
+        .when_some(key_of(tab), |d, key| {
+            d.aria_keyshortcuts(aria_chord(&key.to_string()))
+        })
+        .text_color(rgb(if on { t.ink } else { t.third }))
+        .hover(move |d| d.text_color(rgb(t.ink)))
+        .child(pixel(place.label(), size, size + 8.).whitespace_nowrap())
+        .into_any_element()
     }
-    pub(super) fn navigation(&self, cx: &Context<Self>) -> AnyElement {
-        let compact = self.compact();
-        let t = self.theme();
-        let short = self.viewport.1 < 480.;
-        let mut links = column()
-            .gap(px(if short { 2. } else { 3. }))
-            .w_full()
-            .flex_shrink_0();
-        if !compact && !short && self.lib.tab_order.is_empty() {
-            links = links.child(
-                section_kicker("LIBRARY", t)
-                    .px(px(10.))
-                    .pt(px(4.))
-                    .pb(px(2.)),
-            );
-            for i in [0, 2, 5, 6, 4] {
-                links = links.child(self.nav_entry(i, cx));
-            }
-            links = links.child(
-                section_kicker("DISCOVER", t)
-                    .px(px(10.))
-                    .pt(px(12.))
-                    .pb(px(2.)),
-            );
-            for i in [1, 3] {
-                links = links.child(self.nav_entry(i, cx));
-            }
-        } else {
-            for (pos, i) in self.ordered_tabs().into_iter().enumerate() {
-                if !short && (pos == 2 || pos == 4) {
-                    links = links.child(div().h(px(9.)));
-                }
-                links = links.child(self.nav_entry(i, cx));
-            }
+    fn work(&self) -> Option<(String, String)> {
+        if let Some((done, total)) = self.import_running() {
+            let text = self
+                .tr("Importing {done} of {total}")
+                .replace("{done}", &done.to_string())
+                .replace("{total}", &total.to_string());
+            return Some((text, format!("{done}/{total}")));
         }
-        let mut logo = row()
-            .justify_center()
-            .w_full()
-            .flex_shrink_0()
-            .h(px(self.top()));
-        if compact {
-            logo = logo.child(mark(self.lib.dark, 24., true));
-        } else {
-            logo = logo
-                .justify_between()
-                .pl(px(8.))
-                .child(
-                    column()
-                        .gap(px(2.))
-                        .child(mark(self.lib.dark, 88., false))
-                        .when(!short, |d| {
-                            d.child(
-                                meta("Nocturne Folio · 0.3", t)
-                                    .text_size(px(10.))
-                                    .line_height(px(14.)),
-                            )
-                        }),
-                )
-                .child(self.icon_button(
-                    cx,
-                    "rail-toggle",
-                    Icon::Menu,
-                    "Collapse navigation · Ctrl+B",
-                    |s, _, _| s.toggle_rail(),
-                ));
-        }
-        let mut rail = column()
-            .id("nav")
-            .role(Role::Navigation)
-            .aria_label("Main navigation")
-            .h_full()
-            .w(px(self.rail_width()))
-            .flex_shrink_0()
-            .bg(rgb(t.surface))
-            .border_r_1()
-            .border_color(rgb(t.rule))
-            .px(px(if compact { 6. } else { 12. }))
-            .pb(px(if short { 4. } else { 10. }))
-            .overflow_y_scroll()
-            .child(logo);
-        if compact {
-            rail = rail.child(row().justify_center().child(self.icon_button(
-                cx,
-                "rail-toggle",
-                Icon::Menu,
-                "Expand navigation · Ctrl+B",
-                |s, _, _| s.toggle_rail(),
-            )));
-        }
-        rail = rail
-            .child(links)
-            .child(div().flex_1().min_h(px(if short { 2. } else { 14. })));
-        if !compact
-            && self.viewport.1 >= 592.
-            && let Some(task) = self
-                .lib
+        let running = progress(
+            self.lib
                 .transfers
                 .iter()
-                .filter(|j| j.state.pending())
-                .min_by_key(|j| match j.state {
-                    TransferState::Active => 0,
-                    TransferState::Queued => 1,
-                    _ => 2,
-                })
-        {
-            let phase = match task.state {
-                TransferState::Active => "Downloading",
-                TransferState::Queued => "Queued",
-                TransferState::Pausing => "Pausing",
-                TransferState::Paused => "Paused",
-                TransferState::Cancelling => "Canceling",
-                _ => unreachable!(),
-            };
-            rail = rail.child(
-                self.trigger("nav-progress", "Show transfers", cx, |s, w, c| {
-                    s.go(3, w, c)
-                })
-                .flex()
-                .flex_col()
-                .p(px(10.))
-                .mb(px(6.))
-                .gap(px(4.))
-                .rounded(px(8.))
-                .bg(rgb(t.surface_1))
-                .border_1()
-                .border_color(rgb(t.rule))
-                .hover(move |d| d.bg(rgb(t.surface_2)))
-                .child(
-                    row()
-                        .justify_between()
-                        .child(
-                            meta(self.tr(phase), t)
-                                .text_color(rgb(t.primary))
-                                .font_weight(FontWeight::SEMIBOLD),
-                        )
-                        .child(folio_num(
-                            format!("{}/{}", task.done, task.gallery.pages),
-                            11.,
-                        )),
-                )
-                .child(
-                    div()
-                        .text_size(px(12.))
-                        .truncate()
-                        .child(task.gallery.title.clone()),
-                )
-                .child(meter(task.done, task.gallery.pages, t)),
-            );
+                .filter(|job| job.state == TransferState::Active)
+                .map(|job| (job.done, job.gallery.pages)),
+        );
+        let archives = self.sources.unfinished();
+        if let Some((count, percent)) = running {
+            let text = self
+                .tr("{n} downloading, {percent}%")
+                .replace("{n}", &(count + archives).to_string())
+                .replace("{percent}", &percent.to_string());
+            return Some((text, format!("{percent}%")));
         }
-        if !compact && !short {
-            rail = rail.child(div().h(px(1.)).w_full().bg(rgb(t.rule)).my(px(4.)));
+        if archives > 0 {
+            let text = self
+                .tr("{n} downloading")
+                .replace("{n}", &archives.to_string());
+            return Some((text, archives.to_string()));
         }
-        rail.child(self.nav_entry(7, cx)).into_any_element()
+        let waiting = self
+            .lib
+            .transfers
+            .iter()
+            .filter(|job| job.state == TransferState::Queued)
+            .count();
+        (waiting > 0).then(|| {
+            let text = self.tr("{n} waiting").replace("{n}", &waiting.to_string());
+            (text, waiting.to_string())
+        })
     }
-    pub(super) fn render_stage(&mut self, w: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let t = self.theme();
-        let label = if self.active.is_some() {
-            "Details"
-        } else {
-            NAV[self.tab].0
+    pub(super) fn bar(
+        &self,
+        w: &Window,
+        content: Vec<AnyElement>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let gap = match self.viewport.0 {
+            width if width >= SNUG => 30.,
+            width if width >= TIGHT => 20.,
+            _ => 14.,
         };
-        let header = row()
+        let lights = cfg!(target_os = "macos") && !w.is_fullscreen();
+        div()
+            .id("top-bar")
+            .role(Role::Banner)
+            .flex()
+            .items_center()
             .w_full()
-            .h(px(self.top()))
+            .h(px(frame::BAR))
             .flex_shrink_0()
-            .justify_between()
-            .child(heading(self.tr(label), 24.))
-            .child(
-                row()
-                    .gap(px(6.))
-                    .child(self.icon_button(
-                        cx,
-                        "global-search",
-                        Icon::Search,
-                        "Focus search · Ctrl+F",
-                        |s, w, c| s.focus_search(w, c),
-                    ))
-                    .child(
-                        self.trigger("commands", "Commands · Ctrl+K", cx, Self::open_palette)
-                            .aria_keyshortcuts("Control+K")
-                            .flex()
-                            .gap_2()
-                            .items_center()
-                            .h(px(32.))
-                            .rounded(px(6.))
-                            .px(px(10.))
-                            .bg(rgb(t.surface_1))
-                            .border_1()
-                            .border_color(rgb(t.rule))
-                            .focus_visible(move |s| s.border_2().border_color(rgb(t.focus)))
-                            .hover(move |h| h.bg(rgb(t.surface_2)))
-                            .child(Icon::Commands.draw(15., t.muted))
-                            .when(self.available > 520., |d| {
-                                d.child(
-                                    div()
-                                        .text_size(px(13.))
-                                        .text_color(rgb(t.ink))
-                                        .child(self.tr("Commands")),
-                                )
-                            })
-                            .child(
-                                div()
-                                    .px(px(5.))
-                                    .py(px(1.))
-                                    .rounded(px(4.))
-                                    .bg(rgb(t.surface_2))
-                                    .text_size(px(11.))
-                                    .text_color(rgb(t.muted))
-                                    .child("Ctrl+K"),
-                            ),
-                    ),
-            );
-        let mut stage = column()
+            .pl(px(24.))
+            .pr(px(self.pad()))
+            .gap(px(gap))
+            .when(cfg!(target_os = "macos"), |d| {
+                d.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|s, e: &MouseDownEvent, w, _| {
+                        s.bar_pressed = e.click_count == 1;
+                        if e.click_count == 2 {
+                            w.titlebar_double_click();
+                        }
+                    }),
+                )
+                .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, w, _| {
+                    if e.dragging() && std::mem::take(&mut s.bar_pressed) {
+                        w.start_window_move();
+                    }
+                }))
+            })
+            .when(lights, |d| d.child(div().w(px(56.)).flex_shrink_0()))
+            .child(mark(self.lib.dark, 26.))
+            .children(content)
+            .into_any_element()
+    }
+    fn top_bar(&self, w: &Window, cx: &Context<Self>) -> AnyElement {
+        let t = self.theme();
+        let width = self.viewport.0;
+        let (size, gap) = if width >= SNUG {
+            (24., 30.)
+        } else if width >= TIGHT {
+            (19., 20.)
+        } else {
+            (16., 14.)
+        };
+        let settings = self.place() == Place::Settings;
+        let nav = div()
+            .id("places")
+            .role(Role::Navigation)
+            .aria_label(self.tr("Main navigation"))
+            .flex()
             .flex_1()
-            .h_full()
-            .overflow_hidden()
-            .px(px(self.margin()))
-            .pb(px(10.))
-            .child(header);
-        if self.protected || self.save_error {
-            stage = stage.child(
-                row()
-                    .flex_shrink_0()
-                    .bg(rgb(t.danger_subtle))
-                    .border_1()
-                    .border_color(rgb(t.danger))
-                    .rounded(px(6.))
-                    .px(px(10.))
-                    .py(px(6.))
-                    .mb_2()
-                    .text_color(rgb(t.danger))
-                    .child(div().flex_1().child(if self.protected {
-                        "Library unreadable or newer than Koma. Saving is off. Your file is intact."
-                    } else {
-                        "Changes could not be saved. Check the data folder and free space."
-                    }))
-                    .child(self.button(
-                        cx,
-                        "recover-profile",
-                        Secondary,
-                        if self.protected {
-                            "Recovery"
-                        } else {
-                            "Retry save"
-                        },
-                        |s, w, c| {
-                            if s.protected {
-                                s.go(7, w, c);
-                                s.settings.section = settings::Section::Storage;
-                            } else {
-                                s.save_error = false;
-                                s.save();
-                            }
-                        },
-                    )),
+            .min_w_0()
+            .items_center()
+            .gap(px(gap))
+            .px(px(6.))
+            .mx(px(-6.))
+            .overflow_x_scroll()
+            .children(
+                self.menu_places()
+                    .into_iter()
+                    .map(|place| self.place_word(place, size, cx)),
             );
+        let work = self.work().map(|(long, short)| {
+            let shown = if width >= SNUG { long.clone() } else { short };
+            self.text_trigger(cx, "work", long, |s, w, c| {
+                s.go(Place::Downloads.tab(), w, c)
+            })
+            .gap(px(8.))
+            .hover(move |d| d.text_color(rgb(t.ink)))
+            .child(Icon::Download.draw(16., t.second))
+            .child(shown)
+        });
+        let end = div()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .gap(px(if self.narrow() { 18. } else { 26. }))
+            .text_color(rgb(t.second))
+            .children(work)
+            .child(
+                self.text_trigger(cx, "nav-7", "Settings", |s, w, c| {
+                    s.go(Place::Settings.tab(), w, c)
+                })
+                .aria_selected(settings)
+                .aria_keyshortcuts(aria_chord("9"))
+                .when(settings, |d| d.text_color(rgb(t.accent)))
+                .hover(move |d| d.text_color(rgb(if settings { t.accent } else { t.ink })))
+                .child(self.tr("Settings")),
+            )
+            .when(!self.narrow(), |d| {
+                d.child(
+                    self.text_trigger(cx, "commands", "Commands", Self::open_palette)
+                        .aria_keyshortcuts(aria_chord("K"))
+                        .gap(px(4.))
+                        .hover(move |d| d.text_color(rgb(t.ink)))
+                        .child(self.tr("Commands"))
+                        .child(key_hint("Ctrl+K", t)),
+                )
+            });
+        self.bar(w, vec![nav.into_any_element(), end.into_any_element()], cx)
+    }
+    fn notice(&self, text: impl Caption, color: u32, actions: Vec<AnyElement>) -> Div {
+        let t = self.theme();
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .min_h(px(46.))
+            .mx(px(self.pad()))
+            .flex_shrink_0()
+            .gap_x(px(22.))
+            .border_t_1()
+            .border_b_1()
+            .border_color(rgb(t.rule))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(200.))
+                    .text_color(rgb(color))
+                    .child(text.caption().into_owned()),
+            )
+            .children(actions)
+    }
+    fn notices(&self, cx: &Context<Self>) -> Vec<Div> {
+        let t = self.theme();
+        let mut notices = vec![];
+        if self.protected {
+            notices.push(self.notice(
+                self.tr(
+                    "Library unreadable or newer than Koma. Saving is off. Your file is intact.",
+                ),
+                t.coral,
+                vec![
+                    self.button(cx, "recover-profile", Secondary, "Recovery", |s, w, c| {
+                        s.go(Place::Settings.tab(), w, c);
+                        s.settings.section = settings::Section::Storage;
+                    }),
+                ],
+            ));
+        } else if self.save_error {
+            notices.push(self.notice(
+                self.tr("Changes could not be saved. Check the data folder and free space."),
+                t.coral,
+                vec![
+                    self.button(cx, "retry-save", Secondary, "Retry save", |s, _, _| {
+                        s.save_error = false;
+                        s.save();
+                        s.writer.hurry();
+                    }),
+                ],
+            ));
         }
         if !self.status.is_empty() {
-            stage = stage.child(
-                row()
-                    .px(px(10.))
-                    .py(px(6.))
-                    .mb_2()
-                    .rounded(px(6.))
-                    .bg(rgb(t.surface_1))
-                    .border_1()
-                    .border_color(rgb(t.rule))
-                    .flex_shrink_0()
-                    .child(Icon::Info.draw(16., t.info))
-                    .child(div().flex_1().child(self.status.clone()))
-                    .child(self.icon_button(
-                        cx,
-                        "dismiss-notice",
-                        Icon::Close,
-                        "Dismiss message",
-                        |s, _, _| s.status.clear(),
-                    )),
-            );
+            let text = koma_desktop::locale::Locale::from_code(&self.lib.locale)
+                .say(&self.status)
+                .into_owned();
+            notices.push(self.notice(
+                text,
+                t.ink,
+                vec![self.icon_button(
+                    cx,
+                    "dismiss-notice",
+                    Icon::Close,
+                    "Dismiss message",
+                    |s, _, _| s.status.clear(),
+                )],
+            ));
         }
         if self.clipboard_link.is_some() {
-            stage = stage.child(
-                row()
-                    .flex_shrink_0()
-                    .child(meta("Gallery link on clipboard", t))
-                    .child(
-                        self.button(cx, "open-clipboard", Secondary, "Open", |s, _, _| {
-                            if let Some(link) = s.clipboard_link.take() {
-                                s.open_link(link);
-                            }
-                        }),
-                    )
-                    .child(self.icon_button(
+            notices.push(self.notice(
+                self.tr("Gallery link on clipboard"),
+                t.ink,
+                vec![
+                    self.button(cx, "open-clipboard", Secondary, "Open", |s, _, _| {
+                        if let Some(link) = s.clipboard_link.take() {
+                            s.open_link(link);
+                        }
+                    }),
+                    self.icon_button(
                         cx,
                         "ignore-clipboard",
                         Icon::Close,
                         "Dismiss link",
                         |s, _, _| s.clipboard_link = None,
-                    )),
-            );
+                    ),
+                ],
+            ));
         }
         if self.exit_prompt.is_some() {
-            stage = stage.child(
-                row()
-                    .flex_wrap()
-                    .mb_2()
-                    .child(meta("Press Back again to close Koma.", t))
-                    .child(self.button(cx, "close-koma", Secondary, "Close Koma", Self::close))
-                    .child(self.button(cx, "keep-open", Quiet, "Cancel", |s, _, _| {
+            notices.push(self.notice(
+                self.tr("Press Back again to close Koma."),
+                t.ink,
+                vec![
+                    self.button(cx, "close-koma", Secondary, "Close Koma", Self::close),
+                    self.button(cx, "keep-open", Quiet, "Cancel", |s, _, _| {
                         s.exit_prompt = None
-                    })),
-            );
-        }
-        let body = if self.active.is_some() && self.split_collection() {
-            self.render_split(w, cx)
-        } else if self.active.is_some() {
-            self.render_detail(w, cx)
-        } else {
-            match self.tab {
-                3 => self.render_downloads(w, cx),
-                7 => self.render_settings(cx),
-                0 if self.lib.entries.is_empty() => self.first_visit(cx),
-                _ => self.render_collection(w, cx),
-            }
-        };
-        stage
-            .child(
-                column()
-                    .relative()
-                    .min_h_0()
-                    .flex_1()
-                    .w_full()
-                    .child(body)
-                    .when(self.active.is_none() && !matches!(self.tab, 3 | 7), |d| {
-                        d.children(self.tool_panel(cx))
                     }),
+                ],
+            ));
+        }
+        notices
+    }
+    pub(super) fn render_frame(&mut self, w: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let bar = div()
+            .id("top-bar-holder")
+            .track_focus(&self.bar_focus)
+            .w_full()
+            .flex_shrink_0()
+            .when(self.bar_away, |d| d.h(px(0.)).overflow_hidden())
+            .child(self.top_bar(w, cx));
+        let notices = self.notices(cx);
+        self.before_page();
+        let body = match (self.place(), self.tab) {
+            (Place::Home, _) => self.render_home(w, cx),
+            (_, IMPORT) => self.render_import(w, cx),
+            (Place::Library, _) => self.render_library(w, cx),
+            (Place::Downloads, _) => self.render_downloads(w, cx),
+            (Place::Settings, _) => self.render_settings(w, cx),
+            (Place::ExHentai, _) => self.render_site(Site::Ex, w, cx),
+            (Place::Nhentai, _) => self.render_site(Site::Nh, w, cx),
+        };
+        self.after_page(w, cx);
+        column()
+            .size_full()
+            .child(bar)
+            .children(notices)
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .overflow_hidden()
+                    .child(body),
             )
+            .children(self.book_menu_layer(cx))
             .into_any_element()
     }
+    pub(super) fn drag_files(
+        &mut self,
+        e: &DragMoveEvent<ExternalPaths>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.dropping.is_none() && !self.lock.locked() {
+            self.dropping = Some(Dropping::new(e.drag(cx).paths()));
+            cx.notify();
+        }
+    }
+    pub(super) fn drop_files(
+        &mut self,
+        paths: &ExternalPaths,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.dropping = None;
+        if self.lock.locked() || paths.paths().is_empty() {
+            return;
+        }
+        self.palette = false;
+        self.layer = None;
+        self.import_paths(paths.paths().to_vec(), w, cx);
+        cx.notify();
+    }
+    pub(super) fn drop_frame(&self) -> Option<AnyElement> {
+        let drop = self.dropping.as_ref()?;
+        if self.layer.is_some() {
+            return None;
+        }
+        let t = self.theme();
+        let count = (drop.folders + drop.files).to_string();
+        let text = self
+            .tr(dropped(drop.folders, drop.files))
+            .replace("{n}", &count);
+        Some(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .p(px(24.))
+                .bg(rgba(t.ground << 8 | 0xcc))
+                .child(
+                    column()
+                        .size_full()
+                        .justify_end()
+                        .border(px(3.))
+                        .border_color(rgb(t.accent))
+                        .p(px(44.))
+                        .child(pixel(text, 52., 60.))
+                        .child(
+                            div()
+                                .mt(px(10.))
+                                .text_size(px(18.))
+                                .line_height(px(26.))
+                                .truncate()
+                                .child(drop.names.clone()),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
     fn open_palette(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.layer = None;
         self.hint_open = false;
         self.prior_focus = w.focused(cx);
         self.commands.update(cx, |field, c| field.set("", w, c));
@@ -646,51 +599,152 @@ impl Desk {
             .unwrap_or_else(|| self.focus.clone())
             .focus(w, cx);
     }
-    fn commands(&self, cx: &App) -> Vec<Command> {
-        let text = &self.commands.read(cx).content;
-        if koma_desktop::instance::open_address(text).is_ok() {
-            return vec![Command::Open];
+    fn unfinished_book(&self) -> Option<(Gallery, usize)> {
+        self.lib.history.iter().find_map(|url| {
+            let page = *self.lib.progress.get(url)?;
+            let book = self.lib.entries.iter().find(|book| book.url == *url)?;
+            (page < book.pages && !self.lib.blocking.gallery(book)).then(|| (book.clone(), page))
+        })
+    }
+    fn commands(&self, cx: &App) -> Vec<(Command, String, String)> {
+        let text = self.commands.read(cx).content.trim().to_owned();
+        if koma_desktop::instance::open_address(&text).is_ok() {
+            return vec![(
+                Command::Open,
+                self.tr("Open this book link").to_owned(),
+                "Enter".to_owned(),
+            )];
         }
-        let text = text.to_lowercase();
-        (0..8)
-            .map(Command::Visit)
-            .chain([
-                Command::Search,
-                Command::Setup,
-                Command::Theme,
-                Command::ToggleRail,
-                Command::Fullscreen,
-                Command::Paste,
-                Command::Quick,
-                Command::Back,
-            ])
-            .chain(Layout::ALL.map(Command::Layout))
-            .filter(|item| {
-                let (label, key, _) = item.label(self.lib.dark);
-                format!("{label} {key} {}", self.tr(label))
-                    .to_lowercase()
-                    .contains(text.trim())
-            })
+        let visit = |tab: usize| {
+            let label = match tab {
+                4 => self.tr("History").to_owned(),
+                5 => self.tr("Favorites").to_owned(),
+                6 => self.tr("Read later").to_owned(),
+                IMPORT => self.tr("Import folders").to_owned(),
+                10 => self.tr("Folders").to_owned(),
+                _ => self
+                    .tr("Go to {place}")
+                    .replace("{place}", self.tr(Place::of(tab).label())),
+            };
+            let key = if tab == IMPORT {
+                "Ctrl+O".to_owned()
+            } else {
+                key_of(tab).map_or_else(String::new, |key| format!("Ctrl+{key}"))
+            };
+            (Command::Visit(tab), label, key)
+        };
+        let simple = |command: Command, label: &'static str, key: &str| {
+            (command, self.tr(label).to_owned(), key.to_owned())
+        };
+        let theme = if self.lib.dark {
+            "Switch to the light theme"
+        } else {
+            "Switch to the dark theme"
+        };
+        let mut list = vec![visit(1), visit(8), visit(2)];
+        if self.tab == 0 && self.page == 0 {
+            list.push(simple(Command::Refresh, "Refresh Home", "Ctrl+R"));
+        }
+        list.extend(
+            self.site_commands(&text)
+                .into_iter()
+                .map(|(act, label, key)| (Command::Site(act), label, key)),
+        );
+        list.extend(self.unfinished_book().map(|(book, page)| {
+            let label = self.tr("Read on: {title}").replace("{title}", &book.title);
+            (Command::ReadOn(book, page), label, String::new())
+        }));
+        list.push(simple(
+            Command::Paste,
+            "Open the copied book link",
+            "Ctrl+L",
+        ));
+        list.extend(self.lib.quick_searches.iter().map(|search| {
+            let label = self.tr("Search: {name}").replace("{name}", &search.name);
+            (Command::Search(search.name.clone()), label, String::new())
+        }));
+        list.extend([
+            visit(6),
+            visit(4),
+            simple(Command::Theme, theme, ""),
+            visit(IMPORT),
+        ]);
+        if !self.pausable().is_empty() {
+            list.push(simple(Command::PauseAll, "Pause all downloads", ""));
+        }
+        if self.lock.enabled() {
+            list.push(simple(Command::Lock, "Lock Koma now", "Ctrl+Shift+L"));
+        }
+        list.extend([
+            simple(Command::Fullscreen, "Full screen", "F11"),
+            visit(0),
+            visit(3),
+            visit(5),
+            visit(10),
+            visit(7),
+            simple(Command::Focus, "Search this page", "Ctrl+F"),
+            simple(Command::Saved, "Saved searches", "Ctrl+Shift+F"),
+            simple(Command::Setup, "Sites and accounts", ""),
+            simple(Command::Back, "Back", "Alt+Left"),
+        ]);
+        list.extend(Layout::ALL.map(|mode| simple(Command::Layout(mode), mode.label(), "")));
+        let words = text.to_lowercase();
+        list.retain(|(_, label, key)| {
+            format!("{label} {key} {}", chord(key))
+                .to_lowercase()
+                .contains(&words)
+        });
+        list
+    }
+    fn pausable(&self) -> Vec<String> {
+        self.lib
+            .transfers
+            .iter()
+            .filter(|job| matches!(job.state, TransferState::Active | TransferState::Queued))
+            .map(|job| job.gallery.url.clone())
             .collect()
     }
-    fn execute(&mut self, cmd: Command, w: &mut Window, cx: &mut Context<Self>) {
+    fn lock_now(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.lock.enabled() {
+            self.suspend_reader();
+            self.lock_background(w, cx);
+        }
+    }
+    fn execute(&mut self, command: Command, w: &mut Window, cx: &mut Context<Self>) {
         self.close_palette(w, cx);
-        match cmd {
-            Command::Visit(i) => self.go(i, w, cx),
+        match command {
+            Command::Visit(tab) => self.go(tab, w, cx),
+            Command::Refresh => self.refresh_home(),
+            Command::ReadOn(book, page) => {
+                self.navigate(self.tab, cx);
+                self.open_reader(book, page, w, cx);
+            }
+            Command::Search(name) => self.open_saved_search(&name, w, cx),
+            Command::Site(act) => self.run_site(act, w, cx),
+            Command::Saved => self.saved_searches(w, cx),
             Command::Back => self.go_back(w, cx),
-            Command::Quick => self.quick_searches(w, cx),
             Command::Theme => {
                 self.lib.manual_theme = true;
                 self.lib.dark = !self.lib.dark;
                 self.apply_preferences(cx);
                 self.save();
             }
-            Command::Search => self.focus_search(w, cx),
-            Command::ToggleRail => self.toggle_rail(),
+            Command::PauseAll => {
+                let books = self.pausable();
+                self.request_transfer(&books, TransferAction::Pause);
+            }
+            Command::Lock => self.lock_now(w, cx),
+            Command::Focus => self.focus_search(w, cx),
             Command::Fullscreen => w.toggle_fullscreen(),
             Command::Setup => self.setup(w, cx),
             Command::Layout(mode) => {
-                self.go(2, w, cx);
+                if matches!(
+                    self.place(),
+                    Place::Home | Place::Downloads | Place::Settings
+                ) || self.tab == IMPORT
+                {
+                    self.go(Place::Library.tab(), w, cx);
+                }
                 self.set_layout(mode);
             }
             Command::Open => {
@@ -711,89 +765,61 @@ impl Desk {
     pub(super) fn render_palette(&self, opacity: f32, cx: &Context<Self>) -> AnyElement {
         let t = self.theme();
         let commands = self.commands(cx);
-        let visible = ((self.viewport.1 - 142.) / 36.).floor().clamp(3., 10.) as usize;
+        let top = (self.viewport.1 * 0.13).min(110.);
+        let visible = ((self.viewport.1 - top - 96.) / 38.).floor().clamp(3., 16.) as usize;
         let start = self.command_index.saturating_sub(visible - 1);
-        let mut panel = column()
-            .id("command-panel")
-            .role(Role::Dialog)
-            .aria_label("Commands")
-            .p_3()
-            .gap_1()
-            .w(px(480f32.min(self.viewport.0 - 32.)))
-            .border_1()
-            .border_color(rgb(t.rule))
-            .rounded(px(10.))
-            .bg(rgb(t.surface_1))
-            .occlude()
-            .child(self.commands.clone());
-        for (i, cmd) in commands
-            .iter()
-            .copied()
-            .enumerate()
-            .skip(start)
-            .take(visible)
+        let mut list = column().py(px(8.));
+        for (index, (command, label, key)) in commands.iter().enumerate().skip(start).take(visible)
         {
-            let (text, key, icon) = cmd.label(self.lib.dark);
-            let id = format!("command-{text}");
-            let text = self.tr(text);
-            let active = i == self.command_index;
-            panel = panel.child(
-                self.trigger(id, text, cx, move |s, w, c| s.execute(cmd, w, c))
-                    .aria_selected(active)
-                    .tab_stop(false)
-                    .h(px(34.))
-                    .px(px(10.))
-                    .rounded(px(6.))
-                    .flex()
-                    .gap_3()
-                    .items_center()
-                    .when(active, |d| {
-                        d.bg(rgb(t.selection))
-                            .text_color(rgb(t.ink))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .aria_active_descendant()
-                    })
-                    .hover(move |d| d.bg(rgb(t.surface_2)))
-                    .child(icon.draw(16., if active { t.primary } else { t.muted }))
-                    .child(div().flex_1().child(text))
-                    .when(!key.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .px(px(6.))
-                                .py(px(2.))
-                                .rounded(px(4.))
-                                .bg(rgb(t.surface_2))
-                                .text_size(px(11.))
-                                .text_color(rgb(t.muted))
-                                .child(key),
-                        )
-                    }),
+            let active = index == self.command_index;
+            let command = command.clone();
+            list = list.child(
+                self.labeled_trigger(
+                    format!("command-{label}"),
+                    label.clone(),
+                    false,
+                    cx,
+                    move |s, w, c| s.execute(command.clone(), w, c),
+                )
+                .aria_selected(active)
+                .tab_stop(false)
+                .flex()
+                .items_center()
+                .h(px(38.))
+                .px(px(16.))
+                .gap(px(12.))
+                .when(active, |d| d.bg(rgb(t.selected)).aria_active_descendant())
+                .hover(move |d| d.bg(rgb(t.selected)))
+                .child(div().flex_1().min_w_0().truncate().child(label.clone()))
+                .when(!key.is_empty(), |d| d.child(key_hint(key, t))),
             );
         }
         if commands.is_empty() {
-            panel = panel.child(meta("No matching command", t).py_3());
+            list = list.child(
+                div()
+                    .px(px(18.))
+                    .py(px(9.))
+                    .text_color(rgb(t.second))
+                    .child(self.tr("No matching command")),
+            );
         }
-        panel = panel.child(
-            row()
-                .pt(px(4.))
-                .border_t_1()
-                .border_color(rgb(t.rule))
-                .justify_between()
-                .child(meta("↑ ↓  Choose      Enter  Run      Esc  Close", t))
-                .child(meta(
-                    format!("{} · {}", self.tr("Commands"), commands.len()),
-                    t,
-                )),
-        );
+        let panel = self
+            .popover(Some(720.), list_with_field(self.commands.clone(), list, t))
+            .id("command-panel")
+            .role(Role::Dialog)
+            .aria_label(self.tr("Commands"))
+            .on_click(|_, _, c| c.stop_propagation());
         div()
             .id("command-layer")
             .absolute()
-            .inset_0()
+            .top_0()
+            .left_0()
+            .size_full()
             .flex()
             .justify_center()
             .items_start()
-            .pt(px((self.viewport.1 * 0.1).min(70.)))
-            .bg(rgba(0x110f0d88))
+            .pt(px(top))
+            .bg(rgba(t.ground << 8 | 0xad))
             .opacity(opacity)
             .occlude()
             .on_click(cx.listener(|s, _, w, c| {
@@ -802,14 +828,67 @@ impl Desk {
                     c.notify();
                 }
             }))
-            .child(panel.on_click(|_, _, c| c.stop_propagation()))
+            .child(panel)
             .into_any_element()
+    }
+    fn escape(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.opening_link.is_some() {
+            self.cancel_link();
+            self.status.clear();
+            return;
+        }
+        if self.close_layer(w, cx) {
+            return;
+        }
+        self.exit_prompt = None;
+        if self.page == 0 && self.close_download_selection() {
+            return;
+        }
+        if self.page > 0 {
+            if !self.close_reader_panel(w, cx) {
+                self.back(w, cx);
+            }
+            return;
+        }
+        let searching = self.input.focus_handle(cx).is_focused(w);
+        if self.active.is_some() && !searching {
+            self.back(w, cx);
+            return;
+        }
+        self.hint_open = false;
+        self.hint = None;
+        self.focus.focus(w, cx);
+    }
+    fn frame_key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) -> bool {
+        let key = e.keystroke.key.as_str();
+        let plain = e.keystroke.modifiers == Modifiers::default();
+        if matches!(key, "enter" | "space")
+            && plain
+            && self.focus.is_focused(w)
+            && self.can_resume_detail()
+            && let Some(book) = self.active.clone()
+        {
+            if !e.is_held {
+                self.resume_detail(book, w, cx);
+            }
+            return true;
+        }
+        let shelved =
+            !matches!(self.place(), Place::Downloads | Place::Settings) && self.tab != IMPORT;
+        shelved && self.collection_key(e, w, cx)
     }
     pub(super) fn handle_key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         let key = e.keystroke.key.as_str();
         let mods = e.keystroke.modifiers;
-        let primary = mods.control || (cfg!(target_os = "macos") && mods.platform);
-        if cfg!(target_os = "macos") && mods.platform && key == "q" && !e.is_held {
+        let apple = cfg!(target_os = "macos");
+        let primary = mods.control || (apple && mods.platform);
+        let special = if apple {
+            mods.control && mods.platform
+        } else {
+            mods.control && mods.shift
+        };
+        self.pressed_layer = None;
+        if apple && mods.platform && key == "q" && !e.is_held {
             self.close(w, cx);
             cx.stop_propagation();
             return;
@@ -825,16 +904,26 @@ impl Desk {
             }
             return;
         }
-        if !self.palette && self.shelf_overlay_key(e, w, cx) {
-            cx.stop_propagation();
-            cx.notify();
+        if matches!(key, "up" | "down" | "home" | "end" | "enter" | "space")
+            && w.context_stack()
+                .iter()
+                .any(|context| context.contains("Menu"))
+        {
             return;
         }
-        if !self.palette && self.page > 0 && self.capture_reader_key(e, w, cx) {
+        if !self.palette && self.capture_reader_key(e, w, cx) {
             cx.stop_propagation();
             return;
         }
-        if key == "k" && primary {
+        if special && key == "l" {
+            if !e.is_held {
+                self.lock_now(w, cx);
+            }
+        } else if (apple && special && key == "f") || key == "f11" {
+            if !e.is_held {
+                w.toggle_fullscreen();
+            }
+        } else if key == "k" && primary {
             if self.palette {
                 self.close_palette(w, cx);
             } else {
@@ -851,18 +940,16 @@ impl Desk {
                         (self.command_index + if prev { count - 1 } else { 1 }) % count;
                 }
                 "enter" if !self.commands.read(cx).composing() => {
-                    if let Some(cmd) = choices.get(self.command_index) {
-                        self.execute(*cmd, w, cx)
+                    if let Some((command, ..)) = choices.into_iter().nth(self.command_index) {
+                        self.execute(command, w, cx)
                     }
                 }
                 _ => return,
             }
-        } else if key == "l"
-            && (mods == Modifiers::control()
-                || (cfg!(target_os = "macos") && mods == Modifiers::command()))
-            && !e.is_held
-        {
+        } else if key == "l" && primary && !mods.shift && !e.is_held {
             self.paste_link(cx);
+        } else if key == "o" && primary && !e.is_held {
+            self.go(IMPORT, w, cx);
         } else if self.maintenance_key(e, cx) {
             return;
         } else if key == "left" && mods.alt && !e.is_held {
@@ -870,76 +957,69 @@ impl Desk {
         } else if key == "r"
             && primary
             && mods.shift
-            && self.tab == 7
-            && self.active.is_none()
+            && self.place() == Place::Settings
             && self.settings.section == settings::Section::Storage
         {
             self.reset_downloads(cx);
         } else if key == "f" && primary && mods.shift {
-            self.quick_searches(w, cx);
+            self.saved_searches(w, cx);
         } else if key == "tab" {
             if mods.shift {
                 w.focus_prev(cx)
             } else {
                 w.focus_next(cx)
             }
-        } else if primary && ("1"..="8").contains(&key) && key.len() == 1 {
-            self.go((key.as_bytes()[0] - b'1') as usize, w, cx);
+        } else if primary && ("1"..="9").contains(&key) && key.len() == 1 {
+            self.go(KEYS[(key.as_bytes()[0] - b'1') as usize], w, cx);
         } else if primary && key == "f" {
             self.focus_search(w, cx);
-        } else if primary && key == "b" {
-            self.toggle_rail();
-        } else if key == "f11" {
-            w.toggle_fullscreen();
+        } else if primary && key == "b" && self.page == 0 {
+            self.toggle_layer(FILTERS, w, cx);
         } else if key == "escape" {
-            if self.opening_link.is_some() {
-                self.cancel_link();
-                self.status.clear();
-                cx.notify();
-                cx.stop_propagation();
-                return;
-            }
-            self.exit_prompt = None;
-            if self.page > 0 && self.close_reader_panel(w, cx) {
-                cx.notify();
-                cx.stop_propagation();
-                return;
-            }
-            if self.active.is_some() {
-                self.back(w, cx);
-            } else if self.tab == 1 && self.search_tools == discover::Tools::Categories {
-                self.set_categories(false, w, cx);
-            } else {
-                self.hint_open = false;
-                self.hint = None;
-                self.search_tools = Default::default();
-                self.focus.focus(w, cx);
-            }
+            self.escape(w, cx);
+        } else if primary
+            && key == "a"
+            && self.page == 0
+            && !w
+                .context_stack()
+                .iter()
+                .any(|context| context.contains("TextInput"))
+            && self.select_shown_downloads()
+        {
         } else if self.page > 0 && self.active.is_some() {
             if self
                 .active
                 .as_ref()
                 .is_some_and(|g| self.image_policy(g, self.page) != ImageAccess::Open)
+                || !self.reader_key(e, w, cx)
             {
                 return;
             }
-            if !self.reader_key(e, w, cx) {
-                return;
-            }
-        } else if let Some(g) = self.active.as_ref() {
-            if key != "enter"
-                || e.is_held
-                || mods != Modifiers::default()
-                || !self.focus.is_focused(w)
-                || !self.can_resume_detail()
-            {
-                return;
-            }
-            self.resume_detail(g.clone(), w, cx);
-        } else if matches!(self.tab, 3 | 7) || !self.collection_key(e, w, cx) {
+        } else if self.layer.as_ref().is_some_and(|open| &**open != FILTERS)
+            || !self.frame_key(e, w, cx)
+        {
             return;
         }
         cx.stop_propagation();
         cx.notify();
     }
+}
+
+fn list_with_field(field: Entity<input::TextInput>, list: Div, t: Theme) -> Div {
+    column()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .h(px(56.))
+                .px(px(18.))
+                .gap(px(14.))
+                .text_size(px(22.))
+                .line_height(px(30.))
+                .border_b_2()
+                .border_color(rgb(t.accent))
+                .child(Icon::Search.draw(22., t.ink))
+                .child(div().flex_1().min_w_0().child(field)),
+        )
+        .child(list)
 }

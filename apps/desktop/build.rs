@@ -6,13 +6,14 @@ fn main() {
     println!("cargo:rerun-if-changed=assets/brand/koma.ico");
     if std::env::var_os("CARGO_CFG_WINDOWS").is_some() {
         let version = env!("CARGO_PKG_VERSION");
-        let numeric = version.replace('.', ",");
+        let (numbers, _) = version.split_once('-').unwrap_or((version, ""));
+        let numeric = numbers.replace('.', ",");
         let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
         std::fs::write(
             out.join("koma-version.h"),
             format!(
                 "#define KOMA_NUMERIC_VERSION {numeric},0\n\
-                 #define KOMA_FILE_VERSION \"{version}.0\"\n\
+                 #define KOMA_FILE_VERSION \"{numbers}.0\"\n\
                  #define KOMA_PRODUCT_VERSION \"{version}\"\n"
             ),
         )

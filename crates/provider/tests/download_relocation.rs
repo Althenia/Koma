@@ -62,6 +62,7 @@ fn h18_copy_then_switch_rebases_offline_records_and_is_restart_safe() -> Result<
     };
     lib.record_archive(&g, &archive);
     lib.read(&archive, 2);
+    lib.opened.insert(archive.url.clone(), 1_700_000_000);
     lib.favorites.push(archive.url.clone());
     lib.transfer_options.local_order.push(archive.url.clone());
     lib.transfer_options
@@ -85,6 +86,8 @@ fn h18_copy_then_switch_rebases_offline_records_and_is_restart_safe() -> Result<
     assert_eq!(reopened.transfer_options.archives[0].book.url, moved);
     assert_eq!(reopened.transfer_options.archives[0].book.cover, moved);
     assert_eq!(reopened.progress[&moved], 2);
+    assert_eq!(reopened.opened[&moved], 1_700_000_000);
+    assert!(!reopened.opened.contains_key(&archive.url));
     assert_eq!(reopened.favorites, std::slice::from_ref(&moved));
     assert_eq!(reopened.history, [source.url.clone(), moved.clone()]);
     assert_eq!(

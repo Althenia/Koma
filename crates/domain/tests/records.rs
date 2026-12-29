@@ -138,9 +138,13 @@ fn selected_types_round_trip_without_other_records_or_device_data() {
     local.url = "private-folder".into();
     local.cover = local.url.clone();
     lib.read(&local, 1);
+    let saved = lib.entries[0].url.clone();
+    lib.favorites = vec![saved];
     assert!(Snapshot::export(&lib, &[]).is_err());
     for (t, key) in RecordType::ALL.into_iter().zip([
+        "books",
         "positions",
+        "favorites",
         "searches",
         "rules",
         "search_history",

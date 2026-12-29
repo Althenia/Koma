@@ -1,4 +1,4 @@
-use koma_domain::maintenance::{FrameLimit, Journal, Level, Notice, Preferences, Release};
+use koma_domain::maintenance::{FrameLimit, Journal, Level, Notice, Preferences};
 use std::{fs, time::Duration};
 
 #[test]
@@ -75,44 +75,6 @@ fn corrupt_logs_never_surface_arbitrary_content_or_block_clearing() {
 }
 
 #[test]
-fn latest_release_uses_stable_semver_not_lexical_order_or_remote_messages() {
-    for (tag, newer) in [
-        ("v0.10.0", true),
-        ("0.9.1", false),
-        ("v0.9.0", false),
-        ("0.9.1+win", false),
-    ] {
-        let data = format!(
-            r#"{{"tag_name":"{tag}","draft":false,"prerelease":false,"body":"private-value"}}"#
-        );
-        let result = Release::compare("0.9.1", data.as_bytes()).unwrap();
-        assert_eq!(result.newer, newer);
-        assert_eq!(result.version, tag.trim_start_matches('v'));
-    }
-    for data in [
-        "{}",
-        "not json",
-        r#"{"tag_name":"v1.0.0","draft":true,"prerelease":false}"#,
-        r#"{"tag_name":"v1.0.0-beta","draft":false,"prerelease":false}"#,
-        r#"{"tag_name":"v1.0.0","draft":false,"prerelease":true}"#,
-        r#"{"tag_name":"private-value","draft":false,"prerelease":false}"#,
-    ] {
-        assert!(Release::compare("0.9.1", data.as_bytes()).is_none());
-    }
-}
-
-#[test]
-fn gallery_limit_is_inclusive_and_never_overrides_reduced_motion() {
-    let mut prefs: Preferences = serde_json::from_str("{}").unwrap();
-    assert!(prefs.animate_gallery(true, 10_000));
-    prefs.gallery_limit = Some(50);
-    let prefs: Preferences = serde_json::from_slice(&serde_json::to_vec(&prefs).unwrap()).unwrap();
-    assert!(prefs.animate_gallery(true, 50));
-    assert!(!prefs.animate_gallery(true, 51));
-    assert!(!prefs.animate_gallery(false, 1));
-}
-
-#[test]
 fn provider_dates_use_the_same_instant_without_changing_unrecognized_text() {
     let utc = Preferences {
         utc: true,
@@ -141,4 +103,15 @@ fn provider_dates_use_the_same_instant_without_changing_unrecognized_text() {
     ] {
         assert_eq!(utc.provider_time(label), label);
     }
+}
+
+#[test]
+fn gallery_limit_is_inclusive_and_never_overrides_reduced_motion() {
+    let mut prefs: Preferences = serde_json::from_str("{}").unwrap();
+    assert!(prefs.animate_gallery(true, 10_000));
+    prefs.gallery_limit = Some(50);
+    let prefs: Preferences = serde_json::from_slice(&serde_json::to_vec(&prefs).unwrap()).unwrap();
+    assert!(prefs.animate_gallery(true, 50));
+    assert!(!prefs.animate_gallery(true, 51));
+    assert!(!prefs.animate_gallery(false, 1));
 }

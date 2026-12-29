@@ -27,6 +27,13 @@ fn handle_cli() -> bool {
         println!("{}", version_line());
         return true;
     }
+    #[cfg(any(windows, target_os = "macos"))]
+    if first == koma_desktop::update::FINISH {
+        if let Some(program) = args.next() {
+            koma_desktop::update::take_over(std::path::Path::new(&program));
+        }
+        return true;
+    }
     if first != "--version-file" {
         return false;
     }

@@ -15,6 +15,7 @@ pub struct Details {
     pub parent: Option<String>,
     pub newer: Option<String>,
     pub expunged: bool,
+    pub size: Option<u64>,
 }
 
 pub fn unavailable(raw: &str) -> anyhow::Error {
@@ -36,6 +37,21 @@ pub fn unavailable(raw: &str) -> anyhow::Error {
     } else {
         anyhow::anyhow!("Gallery unavailable. Check source access and try again.")
     }
+}
+
+fn file_size(value: &str) -> Option<u64> {
+    let mut words = value.split_whitespace();
+    let amount: f64 = words.next()?.replace(',', "").parse().ok()?;
+    let power = match words.next()? {
+        "B" => 0,
+        "KB" | "KiB" => 1,
+        "MB" | "MiB" => 2,
+        "GB" | "GiB" => 3,
+        "TB" | "TiB" => 4,
+        _ => return None,
+    };
+    let bytes = (amount * f64::from(1024_u32).powi(power)).round();
+    (bytes.is_finite() && bytes >= 0.).then_some(bytes as u64)
 }
 
 fn published(v: &Value) -> String {
@@ -75,7 +91,7 @@ impl Details {
         })
     }
     pub fn forum(g: &Gallery, raw: &str) -> Result<Self> {
-        ensure!(matches!(g.site, Site::Eh | Site::Ex), "Not a forum gallery");
+        ensure!(g.site == Site::Ex, "Not a forum gallery");
         let source = identity(g)?;
         let doc = Html::parse_document(raw);
         let label = |selector: &str| {
@@ -134,6 +150,14 @@ impl Details {
         let expunged = doc
             .select(&css("#gdd .gdt2"))
             .any(|e| e.text().any(|s| s.contains("Expunged")));
+        let size = doc
+            .select(&css("#gdd tr"))
+            .find_map(|row| {
+                let name = row.select(&css(".gdt1")).next()?;
+                (name.text().collect::<String>().trim() == "File Size:")
+                    .then(|| row.select(&css(".gdt2")).next())?
+            })
+            .and_then(|value| file_size(&value.text().collect::<String>()));
         Ok(Self {
             title,
             japanese,
@@ -146,6 +170,7 @@ impl Details {
             parent,
             newer,
             expunged,
+            size,
             ..Self::default()
         })
     }
@@ -181,7 +206,7 @@ pub fn refresh(g: &Gallery) -> Result<(Details, Gallery)> {
 }
 
 pub fn newer(g: &Gallery) -> Result<Option<Gallery>> {
-    if !matches!(g.site, Site::Eh | Site::Ex) {
+    if g.site != Site::Ex {
         return Ok(None);
     }
     details(g)?

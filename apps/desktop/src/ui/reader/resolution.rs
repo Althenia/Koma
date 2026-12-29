@@ -192,6 +192,21 @@ fn local(path: &Path) -> Result<()> {
     Ok(())
 }
 
+pub const SHARPENS: bool = cfg!(windows);
+
+pub fn graphics_chip() -> bool {
+    #[cfg(windows)]
+    {
+        static FOUND: std::sync::LazyLock<bool> =
+            std::sync::LazyLock::new(inference::graphics_chip);
+        *FOUND
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
 pub fn auto_enhance(options: &koma_domain::ReaderOptions, offline: bool) -> bool {
     let enabled = if offline {
         options.enhance_offline
@@ -339,6 +354,9 @@ mod inference {
     };
 
     const PAD: u32 = 8;
+    pub(super) fn graphics_chip() -> bool {
+        LearningModelDevice::Create(LearningModelDeviceKind::DirectXHighPerformance).is_ok()
+    }
     fn message<'a>(input: &mut &'a [u8], tag: u8) -> Result<&'a [u8]> {
         ensure!(input.first() == Some(&tag), "Unexpected ONNX field");
         let bytes = *input;

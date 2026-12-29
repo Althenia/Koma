@@ -58,6 +58,28 @@ fn versions_follow_only_gallery_links_from_the_selected_provider() {
 }
 
 #[test]
+fn the_file_size_row_gives_the_size_in_bytes_and_nothing_else_does() {
+    let page = |size: &str| {
+        format!(
+            r#"<h1 id="gn">Original</h1><div id="gdd"><table><tr><td class="gdt1">Posted:</td><td class="gdt2">2026-12-27 10:00</td></tr><tr><td class="gdt1">Language:</td><td class="gdt2">Japanese &nbsp;</td></tr><tr><td class="gdt1">File Size:</td><td class="gdt2">{size}</td></tr><tr><td class="gdt1">Length:</td><td class="gdt2">39 pages</td></tr></table></div>"#
+        )
+    };
+    let size = |html: &str| Details::forum(&book(Site::Ex), html).unwrap().size;
+    assert_eq!(size(&page("84.32 MiB")), Some(88_415_928));
+    assert_eq!(size(&page("1.50 GiB")), Some(1_610_612_736));
+    assert_eq!(size(&page("512 KiB")), Some(524_288));
+    for unread in ["", "84.32", "MiB", "84.32 pages"] {
+        assert_eq!(size(&page(unread)), None, "{unread}");
+    }
+    assert_eq!(
+        size(&page("84 MiB").replace("File Size:", "Favorited:")),
+        None
+    );
+    let nh = Details::nh(&book(Site::Nh), &json!({"id":42,"title":{"english":"One"}}));
+    assert_eq!(nh.unwrap().size, None);
+}
+
+#[test]
 fn no_access_is_not_a_deleted_book_or_an_empty_result() {
     for (body, expected) in [
         ("This gallery has been removed.", "removed"),
@@ -72,7 +94,7 @@ fn no_access_is_not_a_deleted_book_or_an_empty_result() {
         let message = unavailable(&html).to_string();
         assert!(message.contains(expected), "{message}");
         assert_eq!(message.contains("removed"), expected == "removed");
-        assert!(Details::forum(&book(Site::Eh), &html).is_err());
+        assert!(Details::forum(&book(Site::Ex), &html).is_err());
     }
 }
 
@@ -94,7 +116,7 @@ fn multilingual_metadata_requires_the_same_nh_gallery_and_never_fabricates_ratin
 
 #[test]
 fn original_links_cannot_change_identity_spend_points_or_fall_back_to_a_preview() {
-    let g = book(Site::Eh);
+    let g = book(Site::Ex);
     let html = |url: &str| {
         format!(
             "<img id=img src='https://ehgt.org/small.jpg'><div id=i6><a href='{url}'>Download original</a></div>"
@@ -103,7 +125,7 @@ fn original_links_cannot_change_identity_spend_points_or_fall_back_to_a_preview(
     let path = "/fullimg.php?gid=42&page=2&key=key1";
     assert_eq!(
         original_link(&g, 2, &html(path)).unwrap(),
-        format!("https://e-hentai.org{path}")
+        format!("https://exhentai.org{path}")
     );
     for invalid in [
         "/fullimg.php?gid=42&page=2&key=a&gp=1",
@@ -221,17 +243,17 @@ fn scoped_detail_search_starts_fresh_and_keeps_uploader_names_intact() {
     assert_eq!(q.source, Some(Site::Ex));
     assert!(q.chips.is_empty());
     assert_eq!(a.scope, koma_domain::SearchScope::Title);
-    let (q, a) = koma_domain::detail_search(Site::Eh, "[Artist] Publisher", true).unwrap();
+    let (q, a) = koma_domain::detail_search(Site::Ex, "[Artist] Publisher", true).unwrap();
     assert_eq!(q.text, "[Artist] Publisher");
     assert_eq!(a.scope, koma_domain::SearchScope::Uploader);
     assert_eq!(
-        koma_provider::advanced::compile(Site::Eh, koma_provider::Feed::Newest, &q, &a)
+        koma_provider::advanced::compile(Site::Ex, koma_provider::Feed::Newest, &q, &a)
             .unwrap()
             .query
             .text,
         r#"uploader:"[Artist] Publisher""#
     );
-    assert!(koma_domain::detail_search(Site::Eh, "local:notes", false).is_none());
+    assert!(koma_domain::detail_search(Site::Ex, "local:notes", false).is_none());
     assert!(koma_domain::detail_search(Site::Local, "Book", false).is_none());
     assert!(koma_domain::detail_search(Site::Nh, "", false).is_none());
 }

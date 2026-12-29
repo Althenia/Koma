@@ -32,14 +32,15 @@ if (Test-Path -LiteralPath $dest) {
 }
 $framework = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $metadata = Join-Path $env:WINDIR 'System32\WinMetadata'
+# Windows keeps these forwarding assemblies in its own cache, also where no SDK is installed.
+$forwarding = 'System.Runtime', 'System.Runtime.InteropServices.WindowsRuntime', 'System.Runtime.InteropServices', 'System.Collections' |
+    ForEach-Object { (Get-Item "$env:WINDIR\Microsoft.NET\assembly\GAC_MSIL\$_\v4.0_*\$_.dll" | Select-Object -First 1).FullName }
 $references = @(
     'System.Drawing.dll', 'System.Web.Extensions.dll', 'System.IO.Compression.dll',
     "$framework\WPF\WindowsBase.dll", "$framework\WPF\UIAutomationClient.dll", "$framework\WPF\UIAutomationTypes.dll",
-    "$framework\Facades\System.Runtime.dll", "$framework\Facades\System.Runtime.InteropServices.WindowsRuntime.dll",
-    "$framework\Facades\System.Runtime.InteropServices.dll", "$framework\Facades\System.Collections.dll",
     "$metadata\Windows.Foundation.winmd", "$metadata\Windows.Graphics.winmd", "$metadata\Windows.Storage.winmd",
     "$metadata\Windows.System.winmd", "$metadata\Windows.UI.winmd"
-) | ForEach-Object { "/reference:$_" }
+) + $forwarding | ForEach-Object { "/reference:$_" }
 $work = Join-Path ([IO.Path]::GetTempPath()) ('koma-qa-' + [guid]::NewGuid().ToString('N'))
 Assert-LocalPath $work
 if ([IO.DriveInfo]::new([IO.Path]::GetPathRoot($work)).DriveFormat -ne 'NTFS') {

@@ -21,7 +21,8 @@ using Windows.Graphics.DirectX.Direct3D11;
 using Windows.Graphics.Imaging;
 
 sealed class DesktopTest : IDisposable {
-    static readonly string[] Tabs = { "Home", "Discover", "Library", "Downloads", "History", "Favorites", "Read later", "Settings" };
+    static readonly int[] Places = { 0, 1, 8, 2, 3, 7 };
+    static readonly string[] PlaceNames = { "Home", "ExHentai", "nhentai", "Library", "Downloads", "Settings" };
     static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 16000000 };
     static readonly List<object> Evidence = new List<object>();
     static readonly int[] Sky = { 0x339aaf, 0xe98350, 0x7260ae, 0x3e9180 };
@@ -54,15 +55,26 @@ sealed class DesktopTest : IDisposable {
                 var target = Seed(large, false, blocked.LocalEndPoint.ToString(), 5000);
                 using (var budget = new DesktopTest(large, "budget")) budget.Measure(target);
                 using (var first = new DesktopTest(Path.Combine(args[2], "empty"), "first")) {
-                    first.Control("begin-discover", "Discover galleries");
+                    first.Control("start-exhentai", "");
                     first.Snapshot("empty-home", 0);
-                    first.Invoke("begin-discover", "Discover galleries");
-                    first.Control("search-now", "Search");
-                    first.Snapshot("empty-discover", 1);
-                    first.Key('1', true);
-                    first.Invoke("begin-sources", "Set up sources");
-                    first.Control("once-Eh", "Sign in for this session");
-                    first.Control("once-Nh", "Sign in for this session");
+                }
+                // Still without books, but no site may be reached from here on.
+                var offline = Path.Combine(args[2], "offline");
+                Directory.CreateDirectory(Path.Combine(offline, "Koma"));
+                File.WriteAllText(Library(offline), Json.Serialize(new {
+                    schema = 2, connection = new { proxy = "Http", endpoint = blocked.LocalEndPoint.ToString(), retries = 0 }
+                }), new UTF8Encoding(false));
+                using (var first = new DesktopTest(offline, "first")) {
+                    first.Invoke("start-nhentai", "Open nhentai");
+                    first.Control("site-retry", "");
+                    first.Snapshot("empty-nhentai", 8);
+                    first.Key('2', true);
+                    first.Control("site-sign-in", "");
+                    first.Snapshot("empty-exhentai", 1);
+                    first.Key('9', true);
+                    first.Invoke("settings-Accounts", "");
+                    first.Control("sign-in-Ex", "Sign in");
+                    first.Control("sign-in-Nh", "Sign in");
                     first.Snapshot("empty-sources", 7);
                 }
                 foreach (var mode in new[] { "light", "dark" }) {
@@ -81,7 +93,7 @@ sealed class DesktopTest : IDisposable {
                     }
                     var sourcePath = @"\\?\" + pages;
                     var fixture = new {
-                        schema = 1, dark = mode == "dark", manual_theme = true, startup = 2, reduced_motion = true,
+                        schema = 2, dark = mode == "dark", manual_theme = true, startup = 2, reduced_motion = true,
                         entries = new[] { new { site = "Local", title = "Coast", url = sourcePath, cover = sourcePath, pages = 4, tags = new object[0] } },
                         reader = new { immersive = false, flow = "Single", preload_local = 0 },
                         connection = new { proxy = "Http", endpoint = blocked.LocalEndPoint.ToString(), retries = 0 }
@@ -100,13 +112,14 @@ sealed class DesktopTest : IDisposable {
                         reopened.Key(0x20);
                         reopened.Page(2, "resumed");
                         reopened.Key(0x1b);
-                        reopened.Control("detail-read", "Resume \u00b7 2");
+                        reopened.Control("detail-read", "Read on from 2");
                         reopened.Key(0x1b);
-                        reopened.ResumeFromGrid(book);
+                        reopened.ResumeFromWall(book);
                         reopened.Key(0x1b);
-                        reopened.Control("detail-read", "Resume");
-                        reopened.Key('8', true);
-                        reopened.Control("home", "Simple Home \u00b7 On");
+                        reopened.Control("detail-read", "Read on from");
+                        reopened.Key('9', true);
+                        reopened.Invoke("settings-Library", "");
+                        reopened.Toggled("simple-home", true);
                         reopened.Snapshot("relaunch-settings", 7);
                     }
                 }
@@ -133,15 +146,14 @@ sealed class DesktopTest : IDisposable {
 
     void EnterOnButton(string id, string label) {
         Control(id, label);
-        for (int step = 0; step <= 64; ++step) {
+        for (int step = 0; step <= 96; ++step) {
             var current = FocusedButtonOrField();
             if (current != null && current.Current.AutomationId == id) {
-                Require(current.Current.ControlType == ControlType.Button && current.Current.HasKeyboardFocus,
-                    "Keyboard focus left " + label);
+                Require(current.Current.HasKeyboardFocus, "Keyboard focus left " + label);
                 Key(0x0d);
                 return;
             }
-            if (step == 64) break;
+            if (step == 96) break;
             Key(0x09);
             Until(delegate {
                 var next = FocusedButtonOrField();
@@ -151,17 +163,58 @@ sealed class DesktopTest : IDisposable {
         throw new InvalidOperationException("Tab could not reach " + label);
     }
 
-    void ResumeFromGrid(string book) {
-        EnterOnButton("grid-" + book, "Far Shore");
-        Control("detail-read", "Resume \u00b7 2");
+    void ResumeFromWall(string book) {
+        EnterOnButton(Card(book, "Far Shore").Current.AutomationId, "Far Shore");
+        Control("detail-read", "Read on from 2");
         Control("detail-copy", "Copy to Downloads");
         Snapshot("resume-details", 2, Sky[0]);
-        EnterOnButton("detail-read", "Resume \u00b7 2");
+        EnterOnButton("detail-read", "Read on from 2");
         Page(2, "resumed-enter");
     }
 
+    AutomationElement Card(string book, string title) {
+        AutomationElement found = null;
+        Until(delegate {
+            CheckWindow();
+            foreach (AutomationElement element in AutomationElement.FromHandle(window).FindAll(TreeScope.Descendants,
+                new PropertyCondition(AutomationElement.NameProperty, title))) {
+                var id = element.Current.AutomationId;
+                if (id.StartsWith("book-", StringComparison.Ordinal) && id.EndsWith(book, StringComparison.Ordinal)) found = element;
+            }
+            return found != null;
+        }, "Missing book: " + title);
+        return found;
+    }
+
+    void Toggled(string id, bool on) {
+        Until(delegate {
+            var element = Find(id);
+            return element != null && ((TogglePattern)element.GetCurrentPattern(TogglePattern.Pattern)).Current.ToggleState ==
+                (on ? ToggleState.On : ToggleState.Off);
+        }, "Wrong state: " + id);
+    }
+
+    void Flip(string id, bool wasOn) {
+        Toggled(id, wasOn);
+        var element = Control(id, "");
+        CheckWindow();
+        Require(element.Current.ProcessId == child.Id, "Foreign automation element.");
+        ((TogglePattern)element.GetCurrentPattern(TogglePattern.Pattern)).Toggle();
+        Toggled(id, !wasOn);
+    }
+
+    void Click(string id) {
+        var client = Client();
+        var bounds = ClientBounds(Control(id, ""), client);
+        int x = bounds.Left + bounds.Width / 2, y = bounds.Top + bounds.Height / 2;
+        var point = (IntPtr)((y << 16) | x);
+        CheckWindow();
+        Require(PostMessage(window, 0x200, IntPtr.Zero, point) && PostMessage(window, 0x201, (IntPtr)1, point) &&
+            PostMessage(window, 0x202, IntPtr.Zero, point), "Cannot click " + id);
+    }
+
     void Exercise(string book) {
-        Control("grid-" + book, "Far Shore");
+        Card(book, "Far Shore");
         IntPtr small, large;
         uint dpi = GetDpiForWindow(window);
         Require(SendMessageTimeout(window, 0x7f, IntPtr.Zero, (IntPtr)dpi, 3, 5000, out small) != IntPtr.Zero &&
@@ -169,172 +222,102 @@ sealed class DesktopTest : IDisposable {
         Require(SendMessageTimeout(window, 0x7f, (IntPtr)1, (IntPtr)dpi, 3, 5000, out large) != IntPtr.Zero &&
             large != IntPtr.Zero && small != large, "Alt+Tab needs a separate large icon.");
         Snapshot("startup-library", 2, Sky[0]);
-        Navigation(book, 959, 720);
-        Navigation(book, 1920, 1080);
+        Navigation(book, 999, 720);
+        var largest = Largest();
+        Navigation(book, largest.Width, largest.Height);
         Navigation(book, 1366, 768);
         SettingsAndReader(book);
     }
 
     void Navigation(string book, int logicalWidth, int logicalHeight) {
         Resize(logicalWidth, logicalHeight);
-        Control("rail-toggle", logicalWidth < 960 ? "Expand navigation" : "Collapse navigation");
-        int[] artwork = { Sky[1], -1, Sky[0], -1, Sky[1], Sky[0], Sky[3], -1 };
-        for (int i = 0; i < Tabs.Length; ++i) {
+        string[] names = { "home", "exhentai", "nhentai", "library", "downloads", "history", "read-later", "favorites", "settings" };
+        int[] tabs = { 0, 1, 8, 2, 3, 2, 2, 2, 7 };
+        int[] artwork = { -1, -1, -1, Sky[0], -1, Sky[1], Sky[3], Sky[0], -1 };
+        for (int i = 0; i < names.Length; ++i) {
             Key('1' + i, true);
             switch (i) {
-                case 0: Control("featured-details", "Details"); break;
-                case 1: Control("search-now", "Search"); break;
-                case 2: Control("grid-" + book, "Far Shore"); break;
-                case 3: Control("transfer-regex", "Regex"); break;
-                case 4: ShelfTitle("Grey Point"); break;
-                case 5: ShelfTitle("Windward"); break;
+                case 0: Control("home-section-0", ""); break;
+                case 1: Control("site-sign-in", ""); break;
+                case 2: Control("site-retry", ""); break;
+                case 3: Card(book, "Far Shore"); break;
+                case 4: Control("download-options", ""); break;
+                case 5: ShelfTitle("Grey Point"); break;
                 case 6: ShelfTitle("Amber Ridge"); break;
-                case 7: Control("dark", "Dark theme \u00b7 " + (dark ? "On" : "Off")); break;
+                case 7: ShelfTitle("Windward"); break;
+                case 8:
+                    Invoke("settings-Appearance", "");
+                    Control("theme-" + (dark ? 0 : 1), dark ? "Dark" : "Light");
+                    break;
             }
             string suffix = logicalWidth == 1366 ? "" : "-" + logicalWidth;
-            Snapshot(Tabs[i].ToLowerInvariant().Replace(' ', '-') + suffix, i, artwork[i], true);
+            Snapshot(names[i] + suffix, tabs[i], artwork[i], true);
         }
     }
 
-    void ExpandCategories(string text, bool expand) {
-        var element = Control("pick-category", text);
-        CheckWindow();
-        Require(element.Current.ProcessId == child.Id, "Foreign category selector.");
-        var selector = (ExpandCollapsePattern)element.GetCurrentPattern(ExpandCollapsePattern.Pattern);
-        Require(selector.Current.ExpandCollapseState == (expand ? ExpandCollapseState.Collapsed : ExpandCollapseState.Expanded),
-            "Incorrect category menu state.");
-        if (expand) selector.Expand(); else selector.Collapse();
-        Until(() => (Find("category-all") != null) == expand, "The category menu did not change visibility.");
-    }
-
-    void ToggleCategory(string id, string label, bool wasSelected) {
-        var element = Control(id, label);
-        CheckWindow();
-        Require(element.Current.ProcessId == child.Id, "Foreign category option.");
-        var option = (TogglePattern)element.GetCurrentPattern(TogglePattern.Pattern);
-        Require(option.Current.ToggleState == (wasSelected ? ToggleState.On : ToggleState.Off), "Incorrect checkmark for " + label);
-        option.Toggle();
-        Until(delegate {
-            var updated = Find(id);
-            return updated != null && ((TogglePattern)updated.GetCurrentPattern(TogglePattern.Pattern)).Current.ToggleState ==
-                (wasSelected ? ToggleState.Off : ToggleState.On);
-        }, "Category was not toggled: " + label);
-    }
-
-    void ReopenCategoriesWithPointer(string label) {
-        var client = Client();
-        var selector = ClientBounds(Control("pick-category", label), client);
-        double scale = GetDpiForWindow(window) / 96.0;
-        int x = selector.Left + (int)Math.Round(63 * scale);
-        int y = selector.Top + selector.Height / 2;
-        Require(selector.Contains(x, y), "Category click outside the selector.");
-        var point = (IntPtr)((y << 16) | x);
-        CheckWindow();
-        Require(PostMessage(window, 0x200, IntPtr.Zero, point) && PostMessage(window, 0x201, (IntPtr)1, point) &&
-            PostMessage(window, 0x202, IntPtr.Zero, point), "Cannot click category selector.");
-        Control("category-4", "Manga \u00b7 Selected");
-        Control("category-2", "Doujinshi \u00b7 Selected");
-        Require(!child.WaitForExit(650), "Koma exited while hovering over the expanded selector.");
-        Snapshot("category-pointer", 1);
-        Require(ClientBounds(Control("pick-category", label), Client()) == selector, "Category selector moved.");
-        using (var keys = new Bitmap(Path.Combine(output, theme + "-category-multiple.png")))
-        using (var pointer = new Bitmap(Path.Combine(output, theme + "-category-pointer.png"))) {
-            for (int row = selector.Top + (int)Math.Round(6 * scale); row < selector.Top + (int)Math.Round(26 * scale); ++row)
-                for (int col = selector.Left + (int)Math.Round(13 * scale); col < selector.Left + (int)Math.Round(154 * scale); ++col)
-                    Require(keys.GetPixel(col, row).ToArgb() == pointer.GetPixel(col, row).ToArgb(),
-                        "Category count changed or was covered after reopening with the pointer.");
-        }
-        Key(0x1b);
-        Until(() => Find("category-all") == null, "The pointer-opened menu did not close.");
-    }
-
-    void CategoryFilters() {
-        string[] names = { "Doujinshi", "Manga", "Artist CG", "Game CG", "Western", "Non-H", "Image Set", "Cosplay", "Asian Porn", "Misc" };
-        int[] bits = { 2, 4, 8, 16, 512, 256, 32, 64, 128, 1 };
-        const string all = "Category \u00b7 All";
-        const string manga = "Category \u00b7 Manga";
-        const string pair = "Category \u00b7 Selected: 2";
-        Control("pick-category", all);
-        Control("pick-site", "All sources");
-        Require(Find("category-4") == null, "The closed dropdown must not expose category controls.");
+    void KindFilters() {
+        Key('3', true);
+        Control("site-retry", "");
         foreach (var size in new[] { new Size(640, 360), new Size(1366, 768) }) {
             Resize(size.Width, size.Height);
+            bool narrow = size.Width < 1000;
+            if (narrow) Invoke("narrow-filters", "");
             Until(delegate {
                 var client = Client();
-                var bounds = new Rectangle(Point.Empty, client.Size);
-                var field = Named("Search by title, artist or tag", ControlType.Edit);
-                var picker = Find("pick-category");
-                if (field == null || picker == null) return false;
+                var field = Field();
+                var kind = Find("kind-4");
+                if (field == null || kind == null) return false;
                 var input = ClientBounds(field, client);
-                var menu = ClientBounds(picker, client);
-                return input.Width >= 32 && menu.Width >= 32 && bounds.Contains(input) && bounds.Contains(menu) &&
-                    menu.Bottom > input.Top && menu.Top < input.Bottom && !menu.IntersectsWith(input);
-            }, "Category control must sit beside Discover search at " + size.Width);
-            ExpandCategories(all, true);
-            Control("category-all", "All \u00b7 Selected");
-            for (int i = 0; i < bits.Length; ++i) Control("category-" + bits[i], names[i]);
-            Snapshot("category-options-" + size.Width, 1);
-            ExpandCategories(all, false);
-            Require(Find("category-4") == null, "The collapsed category menu is still accessible.");
+                var word = ClientBounds(kind, client);
+                return input.Width >= 32 && word.Width >= 32 && input.Left >= 0 && input.Right <= client.Width &&
+                    word.Left >= 0 && word.Right <= client.Width && !word.IntersectsWith(input);
+            }, "Kind filters must sit under the site query line at " + size.Width);
+            Snapshot("kind-options-" + size.Width, 8);
+            if (narrow) Invoke("narrow-done", "");
         }
-        var originalSearch = ClientBounds(Control("search-now", "Search"), Client());
-        EnterOnButton("pick-category", all);
-        EnterOnButton("category-4", "Manga");
-        Control("pick-category", manga);
-        ToggleCategory("category-2", "Doujinshi", false);
-        Control("pick-category", pair);
-        Control("category-4", "Manga \u00b7 Selected");
-        Control("category-2", "Doujinshi \u00b7 Selected");
-        Require(ClientBounds(Control("search-now", "Search"), Client()) == originalSearch,
-            "Adding categories moved the Search button.");
-        Snapshot("category-multiple", 1);
-        Key(0x1b);
-        Until(() => Find("category-2") == null, "Category selection did not close.");
-        Control("pick-site", "All sources");
-        EnterOnButton("pick-site", "All sources");
-        Invoke("scope-Some(Ex)", "ExHentai");
-        Control("pick-site", "ExHentai");
-        Control("pick-category", pair);
-        Invoke("search-now", "Search");
-        Control("sign-in-Ex", "ExHentai");
-        Require(Find("sign-in-Eh") == null && Find("sign-in-Nh") == null, "Search switched sources.");
-        Snapshot("category-signed-out", 1);
-        EnterOnButton("pick-site", "ExHentai");
-        Invoke("scope-Some(Nh)", "nhentai");
-        Control("pick-site", "nhentai");
-        Until(() => Find("sign-in-Ex") == null, "A stale result survived the source change.");
-        ReopenCategoriesWithPointer(pair);
-        ExpandCategories(pair, true);
-        ToggleCategory("category-2", "Doujinshi \u00b7 Selected", true);
-        Control("pick-category", manga);
-        ToggleCategory("category-4", "Manga \u00b7 Selected", true);
-        Control("pick-category", all);
-        ToggleCategory("category-1", "Misc", false);
-        Control("pick-category", "Category \u00b7 Misc");
-        ToggleCategory("category-all", "All", false);
-        Control("pick-category", all);
-        Control("pick-site", "nhentai");
-        ToggleCategory("category-8", "Artist CG", false);
-        Control("pick-category", "Category \u00b7 Artist CG");
+        var query = ClientBounds(Field(), Client());
+        Require(Find("kind-1") == null, "A closed menu must not expose its kinds.");
+        EnterOnButton("kind-4", "Manga");
+        Toggled("kind-4", true);
+        Flip("kind-2", false);
+        Toggled("kind-4", true);
+        Require(ClientBounds(Field(), Client()) == query, "Choosing kinds moved the query line.");
+        Snapshot("kind-multiple", 8);
+        Flip("kind-2", true);
+        Flip("kind-4", true);
+        Click("more-kinds");
+        Control("kind-1", "Misc");
+        Require(!child.WaitForExit(650), "Koma exited while hovering over the open menu.");
+        Snapshot("kind-pointer", 8);
+        Invoke("kind-1", "Misc");
+        Control("more-kinds", "1 chosen");
         Key('F', true);
-        Until(() => Find("category-all") == null, "Ctrl+F left the category menu open.");
-        Control("pick-category", "Category \u00b7 Artist CG");
-        Invoke("reset", "Clear filters and results");
-        Control("pick-category", all);
-        Control("pick-site", "All sources");
+        Until(() => Find("kind-512") == null, "Ctrl+F left the kind menu open.");
+        Invoke("more-kinds", "1 chosen");
+        Invoke("kind-1", "Misc");
+        Key(0x1b);
+        Until(() => Find("kind-1") == null, "Escape did not close the kind menu.");
+        Key('2', true);
+        Control("site-sign-in", "");
+        Require(Find("site-retry") == null, "The nhentai failure followed to ExHentai.");
+        Snapshot("signed-out", 1);
+        Key('3', true);
+        Control("site-retry", "");
+        Until(() => Find("site-sign-in") == null, "A stale page survived the change of site.");
     }
 
     void SettingsAndReader(string book) {
-        Invoke("home", "Simple Home \u00b7 Off");
-        Control("home", "Simple Home \u00b7 On");
-        Invoke("settings-Accounts", "Sources");
-        Control("once-Eh", "Sign in for this session");
-        Control("remember-Eh", "Remember on this PC");
-        Control("once-Nh", "Sign in for this session");
-        Control("remember-Nh", "Remember on this PC");
+        Key('9', true);
+        Invoke("settings-Library", "");
+        Flip("simple-home", false);
+        Invoke("settings-Accounts", "");
+        Control("sign-in-Ex", "Sign in");
+        Control("stay-Ex", "Stay signed in");
+        Control("sign-in-Nh", "Sign in");
+        Control("stay-Nh", "Stay signed in");
         Snapshot("sign-in-entry", 7);
-        Key('3', true);
-        Control("grid-" + book, "Far Shore");
+        Key('4', true);
+        Card(book, "Far Shore");
         FilterLibrary(book);
         Key('K', true);
         Control("command-Home", "Home");
@@ -345,63 +328,66 @@ sealed class DesktopTest : IDisposable {
         Control("command-Home", "Home");
         Key(0x28);
         Key(0x0d);
-        Control("search-now", "Search");
-        CategoryFilters();
-        Key('3', true);
-        Control("grid-" + book, "Far Shore");
-        Key('B', true);
-        Control("rail-toggle", "Expand navigation");
-        Snapshot("collapsed", 2, Sky[0], true);
-        Key('B', true);
-        Control("rail-toggle", "Collapse navigation");
-        foreach (int w in new[] { 640, 960, 1279, 1280 }) {
+        Control("site-sign-in", "");
+        KindFilters();
+        Key('4', true);
+        Card(book, "Far Shore");
+        foreach (int w in new[] { 640, 999, 1000, 1440 }) {
             Resize(w, w == 640 ? 360 : 720);
-            Control("rail-toggle", w < 960 ? "Expand navigation" : "Collapse navigation");
             Snapshot("library-" + w, 2, -1, true);
         }
-        Invoke("view-Gallery", "Gallery");
-        Control("gallery-next", "Next book");
-        Resize(640,360);
-        Until(delegate {
-            var next = Find("gallery-next");
-            var details = Find("featured-details");
-            if (next == null || details == null) return false;
-            var client = Client();
-            var bounds = new Rectangle(0,0,client.Width,client.Height);
-            return bounds.Contains(ClientBounds(next,client)) && bounds.Contains(ClientBounds(details,client));
-        }, "The compact gallery hid the filmstrip or details button.");
-        Snapshot("compact-gallery", 2, Sky[0], true);
-        Resize(1366,768);
-        Invoke("view-Grid", "Grid");
-        Control("grid-" + book, "Far Shore");
+        Card(book, "Far Shore");
         MaximizeLibrary();
-        Resize(1920, 1080);
+        var largest = Largest();
+        Resize(largest.Width, largest.Height);
         Key(0x24);
         Key(0x0d);
         Control("detail-read", "Read");
         Control("detail-copy", "Copy to Downloads");
         Snapshot("details", 2, Sky[0]);
+        foreach (var size in new[] { new Size(640, 360), largest }) {
+            Resize(size.Width, size.Height);
+            Until(delegate {
+                var previous = Find("strip-previous");
+                var next = Find("strip-next");
+                if (previous == null || next == null) return false;
+                var client = Client();
+                var bounds = new Rectangle(0, 0, client.Width, client.Height);
+                return bounds.Contains(ClientBounds(previous, client)) && bounds.Contains(ClientBounds(next, client));
+            }, "The covers strip under the opened book is clipped at " + size.Width);
+        }
+        Snapshot("covers-strip", 2, Sky[0]);
+        Invoke("strip-previous", "Previous book");
+        Until(() => Find("detail-read") != null && Named("Quiet Bay", ControlType.Button) != null, "Previous book did not turn.");
+        Invoke("strip-next", "Next book");
+        Control("detail-read", "Read");
         Key(0x1b);
-        Control("grid-" + book, "Far Shore");
+        Card(book, "Far Shore");
         Key(0x20);
         Page(1, "reader");
+        WholePage();
         Key(0x27);
         Page(2, "next-page");
+        Invoke("reader-left", "");
+        Page(1, "turned-back-by-button");
+        Invoke("reader-right", "");
+        Page(2, "turned-on-by-button");
         Resize(1366, 768);
         Page(2, "reader-1366");
-        Resize(959, 720);
-        Page(2, "reader-959");
+        WholePage();
+        Resize(999, 720);
+        Page(2, "reader-999");
         Resize(640, 360);
         Page(2, "reader-640");
         Resize(1366, 768);
         Key(0x1b);
-        Control("detail-read", "Resume");
+        Control("detail-read", "Read on from");
     }
 
     void Reconnect(string pages) {
         ShelfTitle("Coast");
         Key(0x0d);
-        Control("detail-cover-retry", "Retry cover");
+        Control("detail-cover-retry", "Try again");
         Key(0x0d);
         Key(0x24);
         Control("retry-page-1", "Retry page 1");
@@ -409,9 +395,8 @@ sealed class DesktopTest : IDisposable {
         Key('U');
         Page(1, "restored-first-page");
         Key(0x1b);
-        Control("detail-read", "Resume");
-        Until(() => Find("detail-cover-retry") == null && Find("preview-retry-2") == null &&
-            Find("preview-retry-3") == null && Find("preview-retry-4") == null,
+        Control("detail-read", "Read on from");
+        Until(() => Find("detail-cover-retry") == null,
             "A reconnected book left failed artwork on the details page.");
         Key(0x1b);
         ShelfTitle("Coast");
@@ -421,12 +406,12 @@ sealed class DesktopTest : IDisposable {
     void Recovery(string pages) {
         ShelfTitle("Coast");
         Key(0x20);
-        Control("reader-jump", "1 / 4");
+        At(1);
         WaitForArt(Sky[0]);
         using (var blocked = new PendingPage(Path.Combine(pages, "2.png"))) {
             Key(0x27);
             blocked.WaitForRead();
-            Control("reader-jump", "2 / 4");
+            At(2);
             Require(Find("retry-page-2") == null, "Pending read reported as a failure.");
             Snapshot("loading");
         }
@@ -435,7 +420,7 @@ sealed class DesktopTest : IDisposable {
         var valid = File.ReadAllBytes(third);
         File.WriteAllBytes(third, new byte[] { 0 });
         Key(0x27);
-        Control("reader-jump", "3 / 4");
+        At(3);
         Control("retry-page-3", "Retry page 3");
         Snapshot("error");
         File.WriteAllBytes(third, valid);
@@ -515,8 +500,7 @@ sealed class DesktopTest : IDisposable {
     }
 
     void Measure(string book) {
-        Control("nav-2", "Library, 5000 ");
-        Control("grid-" + book, "Far Shore");
+        Card(book, "Far Shore");
         startup.Stop();
         var launch = startup.Elapsed.TotalMilliseconds;
         Resize(1366, 768);
@@ -526,9 +510,9 @@ sealed class DesktopTest : IDisposable {
         var clock = new Stopwatch();
         for (int i = 0; i < 10; ++i) {
             Key('1', true);
-            Control("featured-details", "Details");
-            Key('3', true);
-            Control("grid-" + book, "Far Shore");
+            Control("home-section-0", "");
+            Key('4', true);
+            Card(book, "Far Shore");
             Key(0x24);
             Until(() => VisibleTitle("Far Shore"), "Home did not return to the first book.");
             clock.Restart();
@@ -554,24 +538,24 @@ sealed class DesktopTest : IDisposable {
             Key(0x24);
             clock.Restart();
             Key(0x20);
-            Control("reader-jump", "1 / 4");
+            At(1);
             var open = clock.Elapsed.TotalMilliseconds;
             WaitForArt(Sky[0]);
             var openImage = clock.Elapsed.TotalMilliseconds;
             Key(0x27);
-            Control("reader-jump", "2 / 4");
+            At(2);
             WaitForArt(Sky[1]);
             clock.Restart();
             Key(0x25);
-            Control("reader-jump", "1 / 4");
+            At(1);
             var turn = clock.Elapsed.TotalMilliseconds;
             worstTurn = Math.Max(worstTurn, turn);
             WaitForArt(Sky[0]);
             var turnImage = clock.Elapsed.TotalMilliseconds;
             Key(0x1b);
-            Control("detail-read", "Resume");
+            Control("detail-read", "Read on from");
             Key(0x1b);
-            Control("grid-" + book, "Far Shore");
+            Card(book, "Far Shore");
             child.Refresh();
             cycles.Add(new {
                 cycle = i + 1, scrollMs = scroll, filterFeedbackMs = filter, filteredImageObservedMs = filterImage, openFeedbackMs = open,
@@ -593,8 +577,22 @@ sealed class DesktopTest : IDisposable {
         }));
     }
 
+    // The bars stay on screen in this profile, so the 600 by 900 page has to fit between them.
+    void WholePage() {
+        int expected = 0, shown = 0;
+        Until(delegate {
+            expected = (int)Math.Round((height - 192 * GetDpiForWindow(window) / 96.0) * 600 / 900);
+            using (var image = Capture(Client())) {
+                if (image == null) return false;
+                shown = 0;
+                for (int x = 0; x < image.Width; ++x) if (!Near(image.GetPixel(x, image.Height / 2), 0x0a0b0f)) ++shown;
+            }
+            return Math.Abs(shown - expected) <= 4;
+        }, "The reader's bars cover the page: ", () => shown + " px wide instead of " + expected);
+    }
+
     void Page(int n, string name) {
-        Control("reader-jump", n + " / 4");
+        At(n);
         Snapshot(name, -1, Sky[n - 1]);
     }
 
@@ -640,7 +638,7 @@ sealed class DesktopTest : IDisposable {
         }
         books.InsertRange(0, extra);
         var library = new {
-            schema = 1, entries = books, startup = 2, manual_theme = true, dark = night, reduced_motion = true, clipboard = false,
+            schema = 2, entries = books, startup = 2, sort = "Recent", manual_theme = true, dark = night, reduced_motion = true, clipboard = false,
             history = new[] { paths[0] }, favorites = new[] { paths[1] }, later = new[] { paths[2] },
             progress = new Dictionary<string, int> { { paths[0], 3 } }, reader = new { immersive = false, flow = "Single" },
             connection = new { proxy = "Http", endpoint = proxy, retries = 0 }
@@ -699,7 +697,21 @@ sealed class DesktopTest : IDisposable {
             Require(!child.HasExited, "Koma exited before: " + message);
             try { if (condition()) return; } catch (ElementNotAvailableException) { }
         } while (watch.ElapsedMilliseconds < 12000 && !child.WaitForExit(theme == "budget" ? 1 : 35));
+        Record();
         throw new TimeoutException(reason == null ? message : message + reason());
+    }
+
+    void Record() {
+        try {
+            using (var image = Capture(Client()))
+                if (image != null) image.Save(Path.Combine(output, "failed.png"), ImageFormat.Png);
+            Console.WriteLine("Client {0}, {1} dpi. Controls:", Client(), GetDpiForWindow(window));
+            foreach (AutomationElement element in AutomationElement.FromHandle(window).FindAll(TreeScope.Descendants, Condition.TrueCondition)) {
+                var shown = element.Current;
+                if (shown.AutomationId != "" || shown.Name != "")
+                    Console.WriteLine("  {0} | {1} | {2}{3}", shown.AutomationId, shown.Name, shown.BoundingRectangle, shown.HasKeyboardFocus ? " | focus" : "");
+            }
+        } catch (Exception error) { Console.WriteLine("The failed view could not be recorded: " + error.Message); }
     }
 
     AutomationElement Find(string id) {
@@ -714,7 +726,7 @@ sealed class DesktopTest : IDisposable {
         Until(delegate {
             element = Find(id);
             return element != null && element.Current.Name.StartsWith(text, StringComparison.Ordinal);
-        }, "Missing control: " + text);
+        }, "Missing control: " + id + " " + text);
         return element;
     }
 
@@ -739,7 +751,7 @@ sealed class DesktopTest : IDisposable {
     void FocusFilter() {
         Key('F', true);
         Until(delegate {
-            var field = Named("Filter by title, artist or tag", ControlType.Edit);
+            var field = Field();
             return field != null && field.Current.HasKeyboardFocus;
         }, "Ctrl+F did not focus the local library filter.");
     }
@@ -751,8 +763,8 @@ sealed class DesktopTest : IDisposable {
             CheckWindow();
             Require(PostMessage(window, 0x102, (IntPtr)(int)letter, (IntPtr)1), "Local search input failed.");
         }
-        Until(() => Find("grid-" + book) != null && Named("Quiet Bay", ControlType.Button) == null,
-            "The filter did not narrow the Library to Far Shore.");
+        Card(book, "Far Shore");
+        Until(() => Named("Quiet Bay", ControlType.Button) == null, "The filter did not narrow the Library to Far Shore.");
         Key(0x0d);
         Snapshot("library-filtered", 2, Sky[0]);
         Key('F', true);
@@ -761,9 +773,22 @@ sealed class DesktopTest : IDisposable {
         ShelfTitle("Quiet Bay");
         Key(0x1b);
         Until(delegate {
-            var field = Named("Filter by title, artist or tag", ControlType.Edit);
+            var field = Field();
             return field != null && !field.Current.HasKeyboardFocus;
         }, "Escape did not leave the filter.");
+    }
+
+    AutomationElement Field() {
+        CheckWindow();
+        return AutomationElement.FromHandle(window).FindFirst(TreeScope.Descendants,
+            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit));
+    }
+
+    void At(int page) {
+        Until(delegate {
+            var seek = Find("reader-seek");
+            return seek != null && ((RangeValuePattern)seek.GetCurrentPattern(RangeValuePattern.Pattern)).Current.Value == page;
+        }, "The reader is not on page " + page);
     }
 
     void Key(int key, bool control = false) {
@@ -816,6 +841,17 @@ sealed class DesktopTest : IDisposable {
         Until(() => !IsZoomed(window) && Client().Size == previous, "Library did not restore its size.");
     }
 
+    // Windows keeps a window within its screen, so a smaller screen gets a smaller large window.
+    Size Largest() {
+        double scale = GetDpiForWindow(window) / 96.0;
+        var client = Client();
+        Rect outer;
+        Require(GetWindowRect(window, out outer), "Window bounds unavailable.");
+        int wide = GetSystemMetrics(59) - (outer.Right - outer.Left - client.Width);
+        int high = GetSystemMetrics(60) - (outer.Bottom - outer.Top - client.Height);
+        return new Size(Math.Min(1920, (int)(wide / scale)), Math.Min(1080, (int)(high / scale)));
+    }
+
     void Resize(int logicalWidth, int logicalHeight) {
         CheckWindow();
         double scale = GetDpiForWindow(window) / 96.0;
@@ -849,85 +885,57 @@ sealed class DesktopTest : IDisposable {
             (int)Math.Round(r.Width), (int)Math.Round(r.Height));
     }
 
-    static int IconInk(Bitmap image, Rectangle button, double scale, bool night) {
-        bool compact = button.Width < 80 * scale;
-        double center = compact ? button.Width / 2.0 + 5.5 * scale : 29 * scale;
-        int left = button.Left + (int)Math.Ceiling(center - 9 * scale);
-        int top = button.Top + (int)Math.Ceiling(button.Height / 2.0 - 9 * scale);
-        int side = (int)Math.Floor(18 * scale);
-        var icon = new Rectangle(left, top, side, side);
-        if (!button.Contains(icon)) return 0;
-        int ink = 0, minX = icon.Right, maxX = icon.Left, minY = icon.Bottom, maxY = icon.Top;
-        for (int y = icon.Top; y < icon.Bottom; ++y) {
-            for (int x = icon.Left; x < icon.Right; ++x) {
+    static int Ink(Bitmap image, Rectangle area, int color) {
+        int hits = 0;
+        for (int y = area.Top; y < area.Bottom; ++y)
+            for (int x = area.Left; x < area.Right; ++x) {
                 var pixel = image.GetPixel(x, y);
-                int lightness = (pixel.R + 2 * pixel.G + pixel.B) / 4;
-                if (night ? lightness < 96 : lightness > 160) continue;
-                ++ink;
-                minX = Math.Min(minX, x);
-                minY = Math.Min(minY, y);
-                maxX = Math.Max(maxX, x);
-                maxY = Math.Max(maxY, y);
+                if (Math.Abs(pixel.R - (color >> 16)) <= 40 && Math.Abs(pixel.G - ((color >> 8) & 255)) <= 40 &&
+                    Math.Abs(pixel.B - (color & 255)) <= 40) ++hits;
             }
-        }
-        if (maxX - minX + 1 < 8 * scale || maxY - minY + 1 < 8 * scale || ink > side * side * 0.8) return 0;
-        return ink;
+        return hits;
     }
 
-    void Snapshot(string name, int tab = -1, int illustration = -1, bool checkRail = false) {
+    void Snapshot(string name, int tab = -1, int illustration = -1, bool checkPlaces = false) {
         string filename = theme + "-" + name + ".png";
-        if (tab >= 0) Control("nav-" + tab, Tabs[tab]);
-        var iconInk = new Dictionary<string, int>();
-        string missingIcon = null;
+        if (tab >= 0) Control("nav-" + tab, PlaceNames[Array.IndexOf(Places, tab)]);
         Until(delegate {
             CheckWindow();
             var client = Client();
             var bounds = new Rectangle(0, 0, width, height);
             if (client.Size != bounds.Size) return false;
             if (name == "sign-in-entry") {
-                Require(Find("forget-Eh") == null && Find("forget-Nh") == null &&
-                    Find("once-Eh") != null && Find("once-Nh") != null, "Signed-out entry no longer available.");
+                Require(Find("sign-out-Ex") == null && Find("sign-out-Nh") == null &&
+                    Find("sign-in-Ex") != null && Find("sign-in-Nh") != null, "Signed-out entry no longer available.");
             }
             using (var image = Capture(client)) {
                 if (image == null || image.Size != bounds.Size || Client() != client) return false;
                 if (tab >= 0) {
-                    var nav = Find("nav-" + tab);
-                    if (nav == null) return false;
-                    var selected = ClientBounds(nav, client);
-                    if (!bounds.Contains(selected) || selected.Width < 32 || selected.Height < 32) return false;
-                    bool night = theme == "first" ? Count(image, selected, 0x1b2a3d) > Count(image, selected, 0xd6e5fb) : dark;
-                    if (Count(image, selected, night ? 0x1b2a3d : 0xd6e5fb) < selected.Width * selected.Height / 64) return false;
-                    if (Count(image, bounds, night ? 0x141a23 : 0xf8f9ff) < 100) return false;
+                    bool night = theme == "first" ? Count(image, bounds, 0x0d0e13) > Count(image, bounds, 0xf3f3f9) : dark;
+                    if (Count(image, bounds, night ? 0x0d0e13 : 0xf3f3f9) < 100) return false;
                     double scale = GetDpiForWindow(window) / 96.0;
-                    for (int index = 0; index < Tabs.Length; ++index) {
-                        if (index != tab && !checkRail) continue;
-                        var item = index == tab ? nav : Find("nav-" + index);
+                    foreach (int place in Places) {
+                        if (place != tab && !checkPlaces) continue;
+                        var item = Find("nav-" + place);
                         if (item == null) return false;
                         var area = ClientBounds(item, client);
-                        if (area.IsEmpty || !bounds.Contains(area)) return false;
-                        int pixels = IconInk(image, area, scale, night);
-                        if (pixels < 18 * scale * scale) {
-                            missingIcon = Tabs[index];
-                            return false;
-                        }
-                        iconInk[Tabs[index]] = pixels;
+                        if (area.IsEmpty || !bounds.Contains(area) || area.Height < 24 || area.Bottom > 68 * scale) return false;
+                        if (place == tab && Ink(image, area, night ? 0xf2f2fa : 0x191927) < 18 * scale * scale) return false;
                     }
-                    missingIcon = null;
-                } else if (name == "palette" && Count(image, bounds, dark ? 0x18202b : 0xeff4ff) < 500) return false;
+                } else if (name == "palette" && Count(image, bounds, dark ? 0x181922 : 0xffffff) < 500) return false;
                 if (name == "loading" || name == "error") {
                     var panel = new Rectangle(width / 2 - 90, height / 2 - 60, 180, 120);
-                    int fill = Count(image, panel, dark ? 0x18202b : 0xeff4ff);
-                    if (fill < 600 || fill == 1350) return false;
+                    int ground = Count(image, panel, 0x0a0b0f);
+                    if (ground == 0 || ground == 1350) return false;
                 }
                 if (illustration >= 0 && Count(image, bounds, illustration) < (tab == -1 ? 600 : 60)) return false;
                 CheckWindow();
                 image.Save(Path.Combine(output, filename), ImageFormat.Png);
-                Evidence.Add(new { filename, width, height, dpi = GetDpiForWindow(window), iconInk });
+                Evidence.Add(new { filename, width, height, dpi = GetDpiForWindow(window) });
                 Console.WriteLine("{0}: {1}x{2}", filename, width, height);
                 return true;
             }
-        }, "Wrong view, pixels or client bounds: " + filename,
-            () => missingIcon == null ? "" : "; missing or low-contrast icon: " + missingIcon);
+        }, "Wrong view, pixels or client bounds: " + filename);
     }
 
     static IDirect3DDevice CreateDevice() {
@@ -1007,6 +1015,7 @@ sealed class DesktopTest : IDisposable {
     [DllImport("kernel32.dll", ExactSpelling=true)] static extern IntPtr GetProcAddress(IntPtr module, string name);
     [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
     [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr context);
+    [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
     [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr h);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr SendMessageTimeout(IntPtr h, uint msg, IntPtr type, IntPtr dpi, uint flags, uint timeout, out IntPtr result);
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out Rect r);

@@ -124,29 +124,31 @@ pub enum ReaderCommand {
     ZoomIn,
     ZoomOut,
     ResetZoom,
+    Sharpen,
 }
 
 impl ReaderCommand {
-    pub const ALL: [(Self, &'static str, &'static str); 19] = [
+    pub const ALL: [(Self, &'static str, &'static str); 20] = [
         (Self::Previous, "Previous page", ""),
         (Self::Next, "Next page", ""),
         (Self::Left, "Turn left", ""),
         (Self::Right, "Turn right", ""),
         (Self::PreviousBook, "Previous book", "["),
         (Self::NextBook, "Next book", "]"),
-        (Self::Reverse, "Reverse direction", "r"),
-        (Self::Spread, "Spread", "s"),
-        (Self::Fit, "Fit", "f"),
+        (Self::Reverse, "Change direction", "r"),
+        (Self::Spread, "Two pages", "s"),
+        (Self::Fit, "Change fit", "f"),
         (Self::Jump, "Go to page", "g"),
-        (Self::Strip, "Thumbnails", "t"),
+        (Self::Strip, "All pages", "t"),
         (Self::Options, "Reading options", "m"),
-        (Self::Tools, "Page actions", "o"),
-        (Self::Controls, "Show or hide controls", "i"),
-        (Self::Play, "Automatic reading", "p"),
-        (Self::Retry, "Retry image", "u"),
+        (Self::Tools, "This page", "o"),
+        (Self::Controls, "Hide controls", "i"),
+        (Self::Play, "Turn by itself", "p"),
+        (Self::Retry, "Load this page again", "u"),
         (Self::ZoomIn, "Zoom in", "="),
         (Self::ZoomOut, "Zoom out", "-"),
         (Self::ResetZoom, "Reset zoom", "0"),
+        (Self::Sharpen, "Make this picture sharper", "e"),
     ];
 }
 
@@ -324,6 +326,14 @@ impl ReaderOptions {
 pub fn page_stops(page: usize, total: usize) -> Vec<usize> {
     let start = page.saturating_sub(4).min(total.saturating_sub(8)).max(1);
     (start..=start.saturating_add(8).min(total)).collect()
+}
+
+pub fn strip_pages(page: usize, total: usize, count: usize) -> std::ops::RangeInclusive<usize> {
+    let count = count.clamp(1, total.max(1));
+    let start = page
+        .saturating_sub((count / 2).saturating_sub(1))
+        .clamp(1, total.max(1) + 1 - count);
+    start..=(start + count - 1).min(total)
 }
 
 pub fn read_number(text: &str, total: usize) -> Option<usize> {

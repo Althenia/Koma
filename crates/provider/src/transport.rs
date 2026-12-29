@@ -3,7 +3,9 @@ use anyhow::{anyhow, bail};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::{
     collections::{HashMap, VecDeque},
+    fs::File,
     hash::{BuildHasher, RandomState},
+    io::{BufReader, Read, Write},
     sync::{Arc, LazyLock, Mutex},
     time::Instant,
 };
@@ -94,11 +96,33 @@ pub(super) fn scope(site: Site) -> Result<u64> {
     Ok(STATE.hash_one(account::header(site, &token)))
 }
 
+pub(super) const FORUM_HOST: &str = "e-hentai.org";
+
+pub(super) fn host(site: Site, path: &str) -> &'static str {
+    match (site, path.split('?').next().unwrap_or_default()) {
+        (Site::Ex, "/api.php") => "api.e-hentai.org",
+        (
+            Site::Ex,
+            "/toplist.php" | "/home.php" | "/exchange.php" | "/hathperks.php" | "/news.php"
+            | "/mytags" | "/stats.php",
+        ) => FORUM_HOST,
+        _ => site.host(),
+    }
+}
+
+fn open_to_guests(site: Site, path: &str) -> bool {
+    let page = path.split('?').next().unwrap_or_default();
+    match site {
+        Site::Ex => matches!(page, "/api.php" | "/toplist.php" | "/stats.php"),
+        _ => !path.starts_with("/api/v2/favorites"),
+    }
+}
+
 fn credentials(site: Site) -> Result<Value> {
     connection::check_read()?;
     ensure!(site != Site::Local, "Local books have no remote source");
     let token = session(site)?;
-    if site == Site::Ex || !token.is_null() {
+    if !token.is_null() {
         ensure!(
             account::header(site, &token).is_some(),
             "Sign in to {}",
@@ -117,13 +141,27 @@ fn send(client: &Agent, req: Request<Vec<u8>>) -> Result<Response<ureq::Body>, u
     }
 }
 
+fn untrusted(e: &ureq::Error) -> bool {
+    match e {
+        ureq::Error::Tls(_) => true,
+        #[cfg(not(target_os = "macos"))]
+        ureq::Error::NativeTls(_) => true,
+        #[cfg(target_os = "macos")]
+        ureq::Error::Rustls(_) => true,
+        // A refused certificate reaches ureq as an I/O error of the handshake.
+        #[cfg(target_os = "macos")]
+        ureq::Error::Io(e) => e.kind() == std::io::ErrorKind::InvalidData,
+        _ => false,
+    }
+}
+
 fn reason(e: ureq::Error) -> anyhow::Error {
     match e {
         ureq::Error::Timeout(_) => anyhow!("Connection timed out. Retry."),
         ureq::Error::InvalidProxyUrl | ureq::Error::ConnectProxyFailed(_) => {
             anyhow!("Proxy connection failed. Check the address and proxy sign-in.")
         }
-        ureq::Error::Tls(_) | ureq::Error::NativeTls(_) => {
+        e if untrusted(&e) => {
             anyhow!("TLS verification failed. Check your connection and system clock.")
         }
         _ => anyhow!("Connection failed. Check your connection and retry."),
@@ -302,9 +340,7 @@ fn exchange(
         429 => bail!("HTTP 429. Too many requests. Retry later."),
         509 => bail!("Image quota exceeded. Retry later."),
         404 | 410 | 500..=599 if image => bail!(Unavailable),
-        404 if matches!(purpose, Purpose::Provider(Site::Eh | Site::Ex))
-            && url.path().starts_with("/g/") =>
-        {
+        404 if matches!(purpose, Purpose::Provider(Site::Ex)) && url.path().starts_with("/g/") => {
             let mut response = res;
             let raw = response
                 .body_mut()
@@ -331,20 +367,12 @@ pub(super) fn fetch(site: Site, path: &str, body: Option<&Value>) -> Result<Stri
             && !path.contains(['\\', '\r', '\n', '#']),
         "Invalid provider path"
     );
-    let host = if site == Site::Eh && path == "/api.php" {
-        "api.e-hentai.org"
-    } else {
-        site.host()
-    };
+    let host = host(site, path);
     let url = Url::parse(&format!("https://{host}{path}"))?;
     for retry in [false, true] {
         let token = credentials(site)?;
         let auth = account::header(site, &token);
-        if retry
-            || path.starts_with("/watched")
-            || path.starts_with("/favorites.php")
-            || path.starts_with("/api/v2/favorites")
-        {
+        if retry || !open_to_guests(site, path) {
             ensure!(auth.is_some(), "Sign in to {}", site.name());
         }
         let mut res = exchange(&url, body, auth, Purpose::Provider(site))?;
@@ -360,11 +388,13 @@ pub(super) fn fetch(site: Site, path: &str, body: Option<&Value>) -> Result<Stri
             .body_mut()
             .with_config()
             .limit(6_000_000)
+            .lossy_utf8(true)
             .read_to_string()
             .context("Cannot read provider response")?;
         connection::check_read()?;
-        if site == Site::Ex && (raw.trim().is_empty() || raw.starts_with("GIF8")) {
-            bail!("ExHentai access denied. Check your sign-in.");
+        if host == Site::Ex.host() && account::closed(&raw) {
+            account::lose_access(&token)?;
+            bail!("ExHentai doesn't open for this account. Check your sign-in.");
         }
         return Ok(raw);
     }
@@ -400,7 +430,41 @@ fn secure_url(raw: &str) -> Result<Url> {
     Ok(url)
 }
 
+pub(super) trait Store: Read + Write + Seek {
+    fn clear(&mut self) -> std::io::Result<()>;
+}
+
+impl Store for File {
+    fn clear(&mut self) -> std::io::Result<()> {
+        self.set_len(0)?;
+        self.rewind()
+    }
+}
+
+impl Store for Cursor<Vec<u8>> {
+    fn clear(&mut self) -> std::io::Result<()> {
+        self.get_mut().clear();
+        self.rewind()
+    }
+}
+
+pub(super) fn in_memory(load: impl FnOnce(&mut dyn Store) -> Result<()>) -> Result<Vec<u8>> {
+    let mut picture = Cursor::new(Vec::new());
+    load(&mut picture)?;
+    Ok(picture.into_inner())
+}
+
+pub(super) fn receive(body: &mut ureq::Body, out: &mut dyn Store) -> Result<u64> {
+    out.clear()?;
+    let mut source = body.with_config().limit(MAX_IMAGE_BYTES).reader();
+    Ok(std::io::copy(&mut source, out)?)
+}
+
 pub(super) fn media(url: &str) -> Result<Vec<u8>> {
+    in_memory(|out| media_into(url, out))
+}
+
+pub(super) fn media_into(url: &str, out: &mut dyn Store) -> Result<()> {
     let parsed = secure_url(url)?;
     let host = parsed.host_str().context("Missing host")?;
     ensure!(
@@ -425,13 +489,9 @@ pub(super) fn media(url: &str) -> Result<Vec<u8>> {
     );
     let mut res = exchange(&parsed, None, None, Purpose::Image)?;
     ensure!(res.status().is_success(), "HTTP 401. Sign in again.");
-    let data = res
-        .body_mut()
-        .with_config()
-        .limit(MAX_IMAGE_BYTES)
-        .read_to_vec()
-        .context("Cannot read image")?;
-    ensure!(!data.is_empty(), "Empty image. Retry.");
-    validate_image(&data).map_err(|_| anyhow!(Unavailable))?;
-    Ok(data)
+    let size = receive(res.body_mut(), out).context("Cannot read image")?;
+    ensure!(size > 0, "Empty image. Retry.");
+    out.rewind()?;
+    validate_picture(BufReader::new(out)).map_err(|_| anyhow!(Unavailable))?;
+    Ok(())
 }

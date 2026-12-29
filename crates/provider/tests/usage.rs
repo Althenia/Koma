@@ -2,20 +2,18 @@ use koma_domain::Site;
 use koma_provider::usage::*;
 
 #[test]
-fn profile_choices_are_host_specific_and_show_only_returned_settings() {
+fn profile_choices_show_only_returned_settings() {
     let raw = r#"<form id=profile_form><select><option value=1>Default</option><option value=7 selected>Desk &amp; tablet</option></select></form><div class=optouter><label><input type=radio checked> Minimal+</label></div><input id=tl_1 checked><div id=tssel><div><label><input checked>Medium</label></div></div><div id=trsel><div><label><input checked>6</label></div></div>"#;
-    for host in [Site::Eh, Site::Ex] {
-        let settings = Profiles::parse(host, raw).unwrap();
-        assert_eq!(settings.site, host);
-        assert_eq!(settings.active, 7);
-        assert_eq!(settings.names[1], (7, "Desk & tablet".to_owned()));
-        assert_eq!(settings.layout.as_deref(), Some("Minimal+"));
-        assert_eq!(settings.japanese, Some(true));
-        assert_eq!(settings.thumbnail.as_deref(), Some("Medium"));
-        assert_eq!(settings.rows, Some(6));
-        assert!(Profiles::parse(host, &raw.replace("value=7", "value=1")).is_err());
-        assert!(Profiles::parse(host, &raw.replace(" selected", "")).is_err());
-    }
+    let settings = Profiles::parse(Site::Ex, raw).unwrap();
+    assert_eq!(settings.site, Site::Ex);
+    assert_eq!(settings.active, 7);
+    assert_eq!(settings.names[1], (7, "Desk & tablet".to_owned()));
+    assert_eq!(settings.layout.as_deref(), Some("Minimal+"));
+    assert_eq!(settings.japanese, Some(true));
+    assert_eq!(settings.thumbnail.as_deref(), Some("Medium"));
+    assert_eq!(settings.rows, Some(6));
+    assert!(Profiles::parse(Site::Ex, &raw.replace("value=7", "value=1")).is_err());
+    assert!(Profiles::parse(Site::Ex, &raw.replace(" selected", "")).is_err());
     assert!(Profiles::parse(Site::Nh, raw).is_err());
     assert!(Profiles::parse(Site::Local, raw).is_err());
     assert!(Profiles::parse(Site::Ex, "Access denied").is_err());
@@ -23,24 +21,23 @@ fn profile_choices_are_host_specific_and_show_only_returned_settings() {
 
 #[test]
 fn applying_an_advertised_profile_changes_only_that_members_site_cookie() {
-    let offered=Profiles::parse(Site::Eh,"<form id=profile_form><select><option value=1 selected>Default</option><option value=7>Desktop</option></select></form>").unwrap();
+    let offered=Profiles::parse(Site::Ex,"<form id=profile_form><select><option value=1 selected>Default</option><option value=7>Desktop</option></select></form>").unwrap();
     let member = "ipb_member_id=42";
     let mut choices = ProfileChoices::default();
     assert!(choices.select(&offered, 42, 8).is_err());
-    assert_eq!(choices.cookie(Site::Eh, member.into()), member);
+    assert_eq!(choices.cookie(Site::Ex, member.into()), member);
     choices.select(&offered, 42, 7).unwrap();
     assert_eq!(
-        choices.cookie(Site::Eh, member.into()),
+        choices.cookie(Site::Ex, member.into()),
         "ipb_member_id=42; sp=7"
     );
-    assert_eq!(choices.cookie(Site::Ex, member.into()), member);
     assert_eq!(
-        choices.cookie(Site::Eh, "ipb_member_id=43".into()),
+        choices.cookie(Site::Ex, "ipb_member_id=43".into()),
         "ipb_member_id=43"
     );
     assert_eq!(choices.cookie(Site::Nh, member.into()), member);
     choices.clear();
-    assert_eq!(choices.cookie(Site::Eh, member.into()), member);
+    assert_eq!(choices.cookie(Site::Ex, member.into()), member);
 }
 
 #[test]

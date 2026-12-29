@@ -76,6 +76,45 @@ impl ReadingMode {
             (false, false, _) => Self::Single,
         }
     }
+    pub fn flow(self) -> PageFlow {
+        if self.continuous() {
+            PageFlow::Scroll
+        } else if self.spread() {
+            PageFlow::Two
+        } else {
+            PageFlow::One
+        }
+    }
+    pub fn direction(self) -> Direction {
+        if self == Self::Vertical {
+            Direction::Down
+        } else if self.rtl() {
+            Direction::RightToLeft
+        } else {
+            Direction::LeftToRight
+        }
+    }
+    pub fn with_flow(self, flow: PageFlow, saved_rtl: bool, fit: ReaderFit) -> Self {
+        let rtl = if self == Self::Vertical {
+            saved_rtl
+        } else {
+            self.rtl()
+        };
+        match flow {
+            PageFlow::Scroll if self.continuous() => self,
+            PageFlow::Scroll => Self::Vertical,
+            _ => Self::paged(flow == PageFlow::Two, rtl, fit),
+        }
+    }
+    pub fn with_direction(self, direction: Direction, fit: ReaderFit) -> Self {
+        let rtl = direction == Direction::RightToLeft;
+        match direction {
+            Direction::Down => Self::Vertical,
+            _ if self.continuous() && rtl => Self::HorizontalRtl,
+            _ if self.continuous() => Self::Horizontal,
+            _ => Self::paged(self.spread(), rtl, fit),
+        }
+    }
     pub fn reverse(self) -> Self {
         match self {
             Self::Vertical | Self::Horizontal => Self::HorizontalRtl,
@@ -118,6 +157,20 @@ impl ReadingMode {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageFlow {
+    One,
+    Two,
+    Scroll,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Direction {
+    RightToLeft,
+    LeftToRight,
+    Down,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TurnBy {
     Image,
@@ -138,6 +191,7 @@ pub struct ReaderOptions {
     pub auto_webtoon: bool,
     pub turn_by: TurnBy,
     pub auto_scroll: bool,
+    pub turn_by_itself: bool,
     pub seconds: u8,
     pub space: u8,
     pub brightness: u8,
@@ -193,6 +247,7 @@ impl Default for ReaderOptions {
             auto_webtoon: false,
             turn_by: TurnBy::Image,
             auto_scroll: false,
+            turn_by_itself: false,
             seconds: 5,
             space: 4,
             brightness: 100,

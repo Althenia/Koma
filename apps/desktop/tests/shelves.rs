@@ -1,6 +1,7 @@
 use koma_desktop::profile::Profile;
 use koma_domain::{
-    Gallery, Layout, Library, LibraryView, LocalOrder, Query, Site, SortOrder, Tag, toggle,
+    CardTags, Gallery, Layout, Library, LibraryView, LocalOrder, Narrow, Query, ShelfBar,
+    ShelfScroll, Site, SortOrder, toggle,
 };
 
 fn book(n: usize) -> Gallery {
@@ -41,10 +42,14 @@ fn one_entry_independent_flags_history_and_removal_leave_the_archive_alone() {
     let mut saved = Profile::load(&path).unwrap();
     assert_eq!(saved.history, [a.url.clone(), b.url.clone()]);
     assert_eq!(saved.progress[&a.url], 7);
+    assert_eq!(saved.opened, lib.opened);
+    assert_eq!(saved.opened.len(), 2);
     saved.forget_history(&a.url);
     assert_eq!(saved.history, std::slice::from_ref(&b.url));
+    assert!(!saved.opened.contains_key(&a.url));
+    assert_eq!(saved.progress[&a.url], 7);
     saved.clear_history();
-    assert!(saved.history.is_empty());
+    assert!(saved.history.is_empty() && saved.opened.is_empty());
     assert_eq!(saved.entries.len(), 2);
     assert_eq!(saved.progress[&a.url], 7);
     assert_eq!(saved.favorites, std::slice::from_ref(&a.url));
@@ -55,124 +60,37 @@ fn one_entry_independent_flags_history_and_removal_leave_the_archive_alone() {
     assert_eq!(saved.progress.len(), 1);
     assert_eq!(saved.progress[&b.url], 4);
     assert!(saved.favorites.is_empty() && saved.later.is_empty() && saved.history.is_empty());
+    assert!(saved.opened.is_empty());
     assert_eq!(std::fs::read(archive).unwrap(), b"PK");
 }
 
 #[test]
-fn history_retries_a_missing_record_in_place_and_clamps_after_removal() {
-    let mut lib = Library::default();
-    for n in 0..51 {
-        lib.read(&book(n), 3);
-    }
-    lib.history.push(book(50).url);
-    lib.entries.remove(0);
-    let q = Query::default();
-    let first = lib.history_page(&q, 0);
-    assert_eq!(
-        (first.pages, first.items.len(), first.unavailable),
-        (2, 50, 0)
-    );
-    let last = lib.history_page(&q, 1);
-    assert_eq!(last.unavailable, 1);
-    assert!(last.items.is_empty());
-    lib.keep(&book(0));
-    let retry = lib.history_page(&q, 1);
-    assert_eq!(retry.unavailable, 0);
-    assert_eq!(retry.items.len(), 1);
-    assert_eq!(lib.entries[retry.items[0]].title, "Book 00");
-    assert_eq!(lib.history_page(&q, 1).items, retry.items);
-    lib.forget_history(&book(0).url);
-    assert_eq!(lib.history_page(&q, 1).page, 0);
-    lib.sort = SortOrder::TitleAsc;
-    let filtered = lib.history_page(
-        &Query {
-            text: "Book 03".into(),
-            ..Default::default()
-        },
-        1,
-    );
-    assert_eq!(filtered.items.len(), 1);
-    assert_eq!(lib.entries[filtered.items[0]].title, "Book 03");
-}
-
-#[test]
-fn local_groups_follow_order_and_filter_without_mixing_remote_books() {
-    let mut lib = Library::default();
-    for (n, group) in ["amber", "blue", "blue", "amber", "blue", "cyan"]
-        .into_iter()
-        .enumerate()
-    {
-        let mut g = book(n);
-        g.tags = vec![
-            Tag::new("group", group),
-            Tag::new("language", "English"),
-            Tag::new("artist", "Pine"),
-        ];
-        if n == 3 {
-            g.site = Site::Nh;
-        }
-        lib.keep(&g);
-    }
-    let mut q = Query::default();
-    let groups = |lib: &Library, q: &Query| {
-        lib.local_groups(q)
-            .into_iter()
-            .map(|g| (g.name, g.count))
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(
-        groups(&lib, &q),
-        [("cyan".into(), 1), ("blue".into(), 3), ("amber".into(), 1)]
-    );
-    lib.shelf_options.local_order = LocalOrder::Name;
-    assert_eq!(groups(&lib, &q)[0].0, "amber");
-    lib.shelf_options.local_order = LocalOrder::MostBooks;
-    assert_eq!(groups(&lib, &q)[0].0, "blue");
-    q.text = "book pine".into();
-    q.add(Tag::new("language", "English"), false);
-    q.add(Tag::new("group", "blue"), true);
-    q.source = Some(Site::Local);
-    assert_eq!(groups(&lib, &q).len(), 2);
-    assert_eq!(
-        lib.filtered(LibraryView::Library, &q, SortOrder::Recent)
-            .len(),
-        2
-    );
-    q.source = Some(Site::Nh);
-    assert!(groups(&lib, &q).is_empty());
-    assert_eq!(
-        lib.filtered(LibraryView::Library, &Query::default(), SortOrder::Recent)
-            .len(),
-        6
-    );
-}
-
-#[test]
-fn aspect_split_and_shelf_overrides_restore_without_moving_the_reader() {
+fn view_choices_and_shelf_overrides_restore_after_a_restart() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("library.json");
     let mut lib = Library::default();
     lib.read(&book(2), 7);
     lib.layout = Layout::List;
     lib.layouts.insert(2, Layout::Waterfall);
+    lib.card_tags = CardTags::All;
+    lib.whole_covers = true;
     let options = &mut lib.shelf_options;
-    options.follow_aspect = true;
-    options.wide_split = true;
-    options.tall_split = false;
-    options.split_percent = 45;
+    options.beside = true;
     options.waterfall_columns = 5;
-    options.return_top = true;
+    options.return_top = false;
     options.prefetch = true;
+    options.local_order = LocalOrder::MostBooks;
+    options.site_order = SortOrder::PagesDesc;
     Profile::save(&path, &lib).unwrap();
     let mut saved = Profile::load(&path).unwrap();
     let options = &saved.shelf_options;
-    assert_eq!(options.split_width(1032., true), Some(450.));
-    assert_eq!(options.split_width(1032., false), None);
-    assert_eq!(options.split_width(552., true), None);
-    assert_eq!(options.split_width(1032., true), Some(450.));
+    assert!(options.beside && options.prefetch && !options.return_top);
     assert_eq!(options.columns(8), 5);
     assert_eq!(options.columns(2), 2);
-    assert!(options.return_top && options.prefetch);
+    assert_eq!(options.local_order, LocalOrder::MostBooks);
+    assert_eq!(options.site_order, SortOrder::PagesDesc);
+    assert_eq!(saved.card_tags, CardTags::All);
+    assert!(saved.whole_covers);
     assert_eq!(saved.view_mode(2), Layout::Waterfall);
     assert_eq!(saved.view_mode(4), Layout::List);
     saved.layouts.remove(&2);
@@ -181,7 +99,49 @@ fn aspect_split_and_shelf_overrides_restore_without_moving_the_reader() {
 }
 
 #[test]
-fn sorting_history_keeps_matching_books_and_never_reorders_saved_history() {
+fn a_library_from_the_last_version_keeps_its_views_and_split() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("library.json");
+    std::fs::write(
+        &path,
+        br#"{"layout":"Flat","layouts":{"2":"Gallery","4":"List","5":"Grid"},"shelf_options":{"split":true,"bar":"Always","split_percent":40,"follow_aspect":true,"tall_split":true,"wide_split":false},"maintenance":{"gallery_limit":100}}"#,
+    )
+    .unwrap();
+    let lib = Profile::load(&path).unwrap();
+    assert_eq!(lib.view_mode(0), Layout::List);
+    assert_eq!(lib.view_mode(2), Layout::Covers);
+    assert_eq!(lib.view_mode(4), Layout::Detailed);
+    assert_eq!(lib.view_mode(5), Layout::Gallery);
+    assert!(lib.shelf_options.beside);
+    assert_eq!(lib.shelf_options.bar, ShelfBar::Always);
+    assert_eq!(lib.maintenance.gallery_limit, Some(100));
+    assert_eq!(lib.shelf_options.list_width((1600., 900.)), None);
+    assert_eq!(lib.shelf_options.list_width((1200., 1600.)), Some(480.));
+}
+
+#[test]
+fn a_book_beside_the_list_follows_the_window_and_keeps_both_sides_usable() {
+    let mut options = Library::default().shelf_options;
+    assert_eq!(options.list_width((1440., 900.)), None);
+    options.beside = true;
+    assert_eq!(options.list_width((1440., 900.)), Some(648.));
+    assert_eq!(options.list_width((1199., 900.)), None);
+    for (percent, width) in [(0, 416.), (25, 416.), (60, 720.), (75, 784.), (100, 784.)] {
+        options.split_percent = percent;
+        assert_eq!(options.list_width((1200., 900.)), Some(width), "{percent}");
+    }
+    options.split_percent = 45;
+    options.follow_aspect = true;
+    assert_eq!(options.list_width((1440., 900.)), Some(648.));
+    assert_eq!(options.list_width((900., 1440.)), None);
+    options.tall_split = true;
+    assert_eq!(options.list_width((900., 1440.)), Some(416.));
+    options.wide_split = false;
+    assert_eq!(options.list_width((1440., 900.)), None);
+}
+
+#[test]
+fn sorting_keeps_every_book_and_never_reorders_saved_history() {
     let mut lib = Library::default();
     for (n, (title, pages)) in [("Zebra", 20), ("Apple", 10), ("apple", 10), ("Apple", 10)]
         .into_iter()
@@ -193,45 +153,50 @@ fn sorting_history_keeps_matching_books_and_never_reorders_saved_history() {
         lib.read(&entry, 1);
     }
     let original = lib.history.clone();
+    let shelf = |query: &Query, order| {
+        lib.shelf(
+            LibraryView::History,
+            query,
+            &Narrow::default(),
+            order,
+            &|_| false,
+        )
+    };
     let all = Query::default();
-    lib.sort = SortOrder::TitleAsc;
-    assert_eq!(lib.history_page(&all, 0).items, [3, 2, 1, 0]);
-    lib.sort = SortOrder::PagesDesc;
-    assert_eq!(lib.history_page(&all, 0).items, [0, 3, 1, 2]);
-    lib.sort = SortOrder::Recent;
+    assert_eq!(shelf(&all, SortOrder::Recent), [3, 2, 1, 0]);
+    assert_eq!(shelf(&all, SortOrder::Opened), [3, 2, 1, 0]);
+    assert_eq!(shelf(&all, SortOrder::TitleAsc), [3, 2, 1, 0]);
+    assert_eq!(shelf(&all, SortOrder::PagesDesc), [0, 3, 1, 2]);
     let missing = Query {
         text: "missing".into(),
         ..Default::default()
     };
-    assert!(lib.history_page(&missing, 0).items.is_empty());
-    assert_eq!(lib.history_page(&all, 0).items, [3, 2, 1, 0]);
+    assert!(shelf(&missing, SortOrder::Recent).is_empty());
     assert_eq!(lib.history, original);
 }
 
 #[test]
-fn shelf_bar_hides_only_in_the_chosen_direction_and_restores_after_restart() {
-    use koma_domain::{ShelfBar, ShelfScroll};
+fn the_top_bar_hides_only_in_the_chosen_direction_and_restores_after_a_restart() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("library.json");
     std::fs::write(&path, br#"{"tab_order":[5,2,0]}"#).unwrap();
-    let mut library = Profile::load(&path).unwrap();
-    assert_eq!(library.shelf_options.bar, ShelfBar::Off);
-    for (bar, initially, down, up) in [
-        (ShelfBar::Off, false, false, false),
-        (ShelfBar::Always, true, true, true),
-        (ShelfBar::HideDown, true, false, true),
-        (ShelfBar::HideUp, true, true, false),
+    let mut lib = Profile::load(&path).unwrap();
+    assert_eq!(lib.shelf_options.bar, ShelfBar::Off);
+    for (name, bar, down, up) in [
+        ("Off", ShelfBar::Off, true, true),
+        ("Always", ShelfBar::Always, true, true),
+        ("HideDown", ShelfBar::HideDown, false, true),
+        ("HideUp", ShelfBar::HideUp, true, false),
     ] {
-        library.shelf_options.bar = bar;
-        Profile::save(&path, &library).unwrap();
-        let saved = Profile::load(&path).unwrap();
-        assert_eq!(saved.tab_order, [5, 2, 0]);
-        let mode = saved.shelf_options.bar;
+        let old = format!(r#"{{"shelf_options":{{"bar":"{name}"}}}}"#);
+        std::fs::write(&path, old).unwrap();
+        assert_eq!(Profile::load(&path).unwrap().shelf_options.bar, bar);
+        lib.shelf_options.bar = bar;
+        Profile::save(&path, &lib).unwrap();
+        let mode = Profile::load(&path).unwrap().shelf_options.bar;
         assert_eq!(mode, bar);
-        assert_eq!(mode.visible_after(None), initially);
+        assert!(mode.visible_after(None));
         assert_eq!(mode.visible_after(Some(ShelfScroll::Down)), down);
         assert_eq!(mode.visible_after(Some(ShelfScroll::Up)), up);
-        assert_eq!(mode.visible_after(Some(ShelfScroll::Down)), down);
-        assert_eq!(mode.visible_after(None), initially);
     }
 }

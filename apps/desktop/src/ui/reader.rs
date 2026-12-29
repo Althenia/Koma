@@ -6,6 +6,8 @@ mod controls;
 mod detail;
 mod enhance;
 mod export;
+mod pages;
+mod preferences;
 #[cfg(windows)]
 mod share;
 mod tools;
@@ -14,12 +16,11 @@ mod tools;
 enum Panel {
     #[default]
     Closed,
-    Jump,
     Tools,
     Options,
-    Strip,
-    Guide,
-    Bindings,
+    Pages,
+    Keys,
+    Sharper,
     Inspect,
 }
 
@@ -37,18 +38,19 @@ pub(super) struct Reader {
     sr: enhance::Upscaler,
     panel: Panel,
     controls: bool,
-    prior_controls: bool,
-    prior_footer: bool,
     hide: Option<Task<()>>,
     automatic: bool,
     tick: Option<Task<()>>,
     seek: Option<usize>,
     seek_focus: FocusHandle,
+    hover: Option<usize>,
+    moved: Option<Instant>,
     drag: Option<Drag>,
     preview: usize,
-    strip: usize,
-    prefetched_to: usize,
     selected: usize,
+    menu_at: Point<Pixels>,
+    pages_scroll: UniformListScrollHandle,
+    keys_open: bool,
     tools_epoch: u64,
     capture: Option<ReaderCommand>,
     side_press: Option<usize>,
@@ -78,18 +80,19 @@ impl Reader {
             sr: Default::default(),
             panel: Panel::Closed,
             controls: true,
-            prior_controls: true,
-            prior_footer: true,
             hide: None,
             automatic: false,
             tick: None,
             seek: None,
             seek_focus: cx.focus_handle(),
+            hover: None,
+            moved: None,
             drag: None,
             preview: 1,
-            strip: 1,
-            prefetched_to: 0,
             selected: 1,
+            menu_at: Point::default(),
+            pages_scroll: UniformListScrollHandle::new(),
+            keys_open: false,
             tools_epoch: 0,
             capture: None,
             side_press: None,
@@ -117,7 +120,6 @@ impl Reader {
         self.pan = (0., 0.);
         self.offset = 0.;
         self.wheel = 0.;
-        self.prefetched_to = 0;
         self.tap = None;
         self.tick = None;
     }
@@ -169,8 +171,14 @@ impl Desk {
         self.reader.side_press = None;
         self.reader.capture = None;
         self.reader.seek = None;
+        self.reader.hover = None;
     }
-    pub(super) fn leave_reader(&mut self) {
+    pub(super) fn leave_reader(&mut self, cx: &mut App) {
+        self.clear_enhanced(cx);
+        self.keep_pages("", &[], cx);
+        self.reset_reader();
+    }
+    fn reset_reader(&mut self) {
         self.reader.sr.pages.cancel();
         self.suspend_reader();
         self.reader.scrolled = None;
@@ -181,6 +189,8 @@ impl Desk {
         }
         self.reader.toggle_controls(true);
         self.reader.panel = Panel::Closed;
+        self.reader.tools_epoch = self.reader.tools_epoch.wrapping_add(1);
+        self.reader.keys_open = false;
         self.reader.confirm = None;
         self.reader.notice.clear();
     }
@@ -190,16 +200,20 @@ impl Desk {
             return;
         }
         if self.page == 0 || self.active.as_ref().is_none_or(|item| item.url != g.url) {
-            self.leave_reader();
+            self.reset_reader();
             self.reader.zoom = 1.;
             if self.active.as_ref().is_none_or(|item| item.url != g.url) {
                 self.revealed = None;
             }
             self.reader.webtoon = self.lib.reader.webtoon(&g);
+            if self.page == 0 {
+                self.reader.play(self.lib.reader.turn_by_itself);
+            }
         } else if self.lib.reader.animate_turn(self.motion) && !self.mode().continuous() {
             self.reader.turned = Some(Instant::now());
         }
         self.reader.sr.pages.cancel();
+        self.reader.notice.clear();
         self.page = p.clamp(1, g.pages);
         self.reader.reset_position();
         if self.image_policy(&g, self.page) == ImageAccess::Open {
@@ -274,36 +288,32 @@ impl Desk {
             return;
         };
         let p = self.lib.progress.get(&next.url).copied().unwrap_or(1);
-        self.leave_reader();
+        self.leave_reader(cx);
         self.open_reader(next, p, w, cx);
     }
     pub(super) fn close_reader_panel(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.reader.panel == Panel::Closed {
-            return false;
-        }
-        self.reader.side_press = None;
         if self.reader.capture.take().is_some() {
+            self.reader.side_press = None;
             self.reader.notice.clear();
             cx.notify();
             return true;
         }
+        if self.reader.panel == Panel::Closed {
+            return false;
+        }
+        self.reader.side_press = None;
         #[cfg(windows)]
         {
             self.reader.share = None;
         }
         self.reader.panel = Panel::Closed;
-        self.reader.toggle_controls(self.reader.prior_controls);
-        self.reader.footer = self.reader.prior_footer;
+        self.reader.hide = None;
         self.reader.notice.clear();
         w.focus(&self.focus, cx);
         cx.notify();
         true
     }
     fn open_panel(&mut self, panel: Panel, w: &mut Window, cx: &mut Context<Self>) {
-        if self.reader.panel == Panel::Closed {
-            self.reader.prior_controls = self.reader.controls;
-            self.reader.prior_footer = self.reader.footer;
-        }
         self.reader.tap = None;
         self.reader.drag = None;
         self.reader.side_press = None;
@@ -315,12 +325,17 @@ impl Desk {
             self.reader.tools_epoch = self.reader.tools_epoch.wrapping_add(1);
             self.reader.selected = self.page;
         }
-        self.reader.toggle_controls(false);
+        self.reader.hide = None;
+        self.reader.hover = None;
         self.reader.panel = panel;
-        self.reader.play(false);
+        if panel == Panel::Options {
+            self.reader.tick = None;
+        } else {
+            self.reader.play(false);
+        }
         self.reader.notice.clear();
-        if panel == Panel::Strip {
-            self.reader.strip = self.page.saturating_sub(1) / 4 * 4 + 1;
+        if panel == Panel::Pages {
+            self.reveal_page();
         }
         w.focus(&self.focus, cx);
     }
@@ -339,7 +354,7 @@ impl Desk {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.reader_visible() {
+        if !self.reader_visible() || self.layer.is_some() {
             return false;
         }
         let Some(total) = self
@@ -351,12 +366,18 @@ impl Desk {
             return false;
         };
         let key = e.keystroke.key.as_str();
-        if e.keystroke.modifiers.control
-            || e.keystroke.modifiers.platform
-            || e.keystroke.modifiers.alt
-            || self.reader.panel != Panel::Closed
-        {
+        if e.keystroke.modifiers.alt || self.reader.panel != Panel::Closed {
             return false;
+        }
+        if e.keystroke.modifiers.control || e.keystroke.modifiers.platform {
+            self.reader.selected = self.page;
+            match key {
+                "c" => self.copy_picture(cx),
+                "s" => self.save_picture(cx),
+                _ => return false,
+            }
+            cx.notify();
+            return true;
         }
         if self.reader.seek_focus.is_focused(w) && matches!(key, "left" | "right" | "up" | "down") {
             return false;
@@ -372,7 +393,7 @@ impl Desk {
             }
             "home" => self.goto_page(1),
             "end" => self.goto_page(total),
-            "f10" if e.keystroke.modifiers.shift => self.open_panel(Panel::Tools, w, cx),
+            "f10" if e.keystroke.modifiers.shift => self.open_page_menu(None, w, cx),
             _ => {
                 let Some(command) = self.lib.reader.command(key) else {
                     return false;
@@ -389,7 +410,11 @@ impl Desk {
             return;
         }
         self.reader.keep_awake(self.lib.reader.keep_awake);
-        if self.reader.panel != Panel::Closed || self.palette || self.reader.seek.is_some() {
+        if self.reader.panel != Panel::Closed
+            || self.layer.is_some()
+            || self.palette
+            || self.reader.seek.is_some()
+        {
             return;
         }
         if (self.reader.controls || self.reader.footer)
@@ -401,9 +426,18 @@ impl Desk {
                 timer.await;
                 let _ = view.update_in(cx, |s, w, cx| {
                     s.reader.hide = None;
+                    if s.reader
+                        .moved
+                        .is_some_and(|at| at.elapsed() < Duration::from_secs(3))
+                    {
+                        s.reader.moved = None;
+                        cx.notify();
+                        return;
+                    }
                     if s.reader_visible()
                         && !s.palette
                         && s.reader.panel == Panel::Closed
+                        && s.layer.is_none()
                         && s.reader.seek.is_none()
                         && s.focus.is_focused(w)
                         && s.lib.reader.immersive

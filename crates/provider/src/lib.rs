@@ -2,16 +2,19 @@ use anyhow::{Context, Result, ensure};
 use koma_domain::*;
 use scraper::{Html, Selector};
 use serde_json::Value;
-use std::{io::Cursor, path::Path, time::Duration};
-use ureq::{
-    Agent,
-    tls::{RootCerts, TlsConfig, TlsProvider},
+use std::{
+    io::{BufRead, Cursor, Seek},
+    path::Path,
+    time::Duration,
 };
+use ureq::Agent;
 use url::Url;
 
 pub mod account;
 pub mod sources;
 pub mod usage;
+#[cfg(target_os = "macos")]
+pub mod vault;
 
 const MAX_IMAGE_BYTES: u64 = 40_000_000;
 const MAX_IMAGE_DIMENSION: u32 = 16_384;
@@ -21,7 +24,11 @@ pub mod connection;
 use connection::agent;
 
 fn validate_image(bytes: &[u8]) -> Result<image::ImageFormat> {
-    let reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
+    validate_picture(Cursor::new(bytes))
+}
+
+fn validate_picture(source: impl BufRead + Seek) -> Result<image::ImageFormat> {
+    let reader = image::ImageReader::new(source).with_guessed_format()?;
     let format = reader.format().context("Unsupported image format")?;
     let (w, h) = reader.into_dimensions()?;
     ensure!(
@@ -49,7 +56,9 @@ mod nhentai;
 mod transport;
 pub use discovery::*;
 pub use gallery::{gallery_link, metadata, open_link, original_page, page, page_link};
-use transport::{media, request};
+#[cfg(test)]
+use transport::media;
+use transport::request;
 pub mod advanced;
 pub mod community;
 #[cfg(test)]
@@ -66,14 +75,14 @@ mod tests {
 
     #[test]
     fn listing() {
-        let r = discovery::eh(
-            Site::Eh,
-            &Html::parse_document(r#"<table><tr><td><img data-src="https://ehgt.org/example"><a href="https://e-hentai.org/g/42/test/"><div class="glink">Coast</div></a><div title="other:full color">color</div><div>12 pages</div></td></tr></table>"#),
+        let r = discovery::forum_rows(
+            Site::Ex.host(),
+            &Html::parse_document(r#"<table><tr><td><img data-src="https://ehgt.org/example"><a href="https://exhentai.org/g/42/test/"><div class="glink">Coast</div></a><div title="other:full color">color</div><div>12 pages</div></td></tr></table>"#),
         )
         .unwrap();
         assert_eq!(r[0].pages, 12);
         assert_eq!(r[0].tags[0].name, "full color");
-        assert!(discovery::eh(Site::Ex, &Html::parse_document("Login")).is_err())
+        assert!(discovery::forum_rows(Site::Ex.host(), &Html::parse_document("Login")).is_err())
     }
 
     #[test]
@@ -114,8 +123,8 @@ mod tests {
         let webp_bytes = webp.into_inner();
 
         let g1 = Gallery {
-            site: Site::Eh,
-            url: "https://e-hentai.org/g/101/abc/".into(),
+            site: Site::Ex,
+            url: "https://exhentai.org/g/101/abc/".into(),
             title: "Same Title".into(),
             cover: String::new(),
             pages: 2,
@@ -208,12 +217,7 @@ mod tests {
             account::header(Site::Ex, &ex_tok),
             Some(("Cookie", "ipb_member_id=1; ipb_pass_hash=x".into()))
         );
-        assert_eq!(account::header(Site::Eh, &nh_tok), None);
         assert_eq!(account::header(Site::Ex, &nh_tok), None);
-        assert_eq!(
-            account::header(Site::Eh, &ex_tok),
-            Some(("Cookie", "ipb_member_id=1; ipb_pass_hash=x".into()))
-        );
         let forum_only = serde_json::json!({"cookie":"ipb_member_id=1; ipb_pass_hash=x"});
         assert_eq!(account::header(Site::Nh, &forum_only), None);
         assert_eq!(account::header(Site::Local, &forum_only), None);

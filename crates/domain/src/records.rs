@@ -1,13 +1,19 @@
 mod sync;
-use crate::{Gallery, Library, Query, QuickSearch, Site};
+use crate::{
+    CoverChoice, Gallery, Library, LocalBook, Looked, Query, QuickSearch, Site,
+    exhentai::{
+        exhentai_link, join_book, join_books, join_queries, join_quick_searches, join_rules,
+        move_to_exhentai,
+    },
+};
 use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     fs,
     io::Write,
-    path::{Path, PathBuf},
-    sync::LazyLock,
+    path::{Component, Path, PathBuf},
+    sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError},
     time::SystemTime,
 };
 pub use sync::{FolderReport, SnapshotFile, SnapshotState, SyncHealth};
@@ -91,6 +97,8 @@ pub struct BlockCondition {
 #[derive(Clone, Debug, Serialize)]
 pub struct BlockRule {
     pub enabled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub site: Option<Site>,
     conditions: Vec<BlockCondition>,
     #[serde(skip)]
     expressions: Vec<Option<Regex>>,
@@ -103,26 +111,30 @@ impl<'de> Deserialize<'de> for BlockRule {
         enum SavedRule {
             Group {
                 enabled: bool,
+                #[serde(default)]
+                site: Option<Site>,
                 conditions: Vec<BlockCondition>,
             },
             Conditions(Vec<BlockCondition>),
         }
-        let (enabled, conditions) = match SavedRule::deserialize(deserializer)? {
+        let (enabled, site, conditions) = match SavedRule::deserialize(deserializer)? {
             SavedRule::Group {
                 enabled,
+                site,
                 conditions,
-            } => (enabled, conditions),
-            SavedRule::Conditions(conditions) => (true, conditions),
+            } => (enabled, site, conditions),
+            SavedRule::Conditions(conditions) => (true, None, conditions),
         };
         let mut rule = Self::try_from(conditions).map_err(serde::de::Error::custom)?;
         rule.enabled = enabled;
+        rule.site = site;
         Ok(rule)
     }
 }
 
 impl PartialEq for BlockRule {
     fn eq(&self, other: &Self) -> bool {
-        self.enabled == other.enabled && self.conditions == other.conditions
+        self.enabled == other.enabled && self.same_as(other)
     }
 }
 
@@ -141,6 +153,11 @@ impl TryFrom<Vec<BlockCondition>> for BlockRule {
                 return Err("Keep gallery and comment conditions in separate rules.");
             }
             c.value = c.value.trim().to_owned();
+            if c.field == BlockField::Gallery
+                && let Some(link) = exhentai_link(&c.value)
+            {
+                c.value = link;
+            }
             let text = &c.value;
             if text.is_empty() || text.len() > 1024 {
                 return Err("Enter an expression of 1 to 1,024 bytes.");
@@ -183,6 +200,7 @@ impl TryFrom<Vec<BlockCondition>> for BlockRule {
         }
         Ok(Self {
             enabled: true,
+            site: None,
             conditions,
             expressions,
         })
@@ -194,8 +212,17 @@ impl BlockRule {
         &self.conditions
     }
 
+    pub fn same_as(&self, other: &Self) -> bool {
+        self.site == other.site && self.conditions == other.conditions
+    }
+
     fn matches(&self, target: Target<'_>) -> bool {
+        let site = match target {
+            Target::Book(g) => g.site,
+            Target::Comment { site, .. } => site,
+        };
         if !self.enabled
+            || self.site.is_some_and(|only| only != site)
             || self.conditions[0].field.is_comment() != matches!(target, Target::Comment { .. })
         {
             return false;
@@ -253,6 +280,7 @@ impl BlockRule {
 enum Target<'a> {
     Book(&'a Gallery),
     Comment {
+        site: Site,
         id: Option<u64>,
         user: &'a str,
         body: &'a str,
@@ -265,11 +293,71 @@ enum Target<'a> {
 pub struct Blocking {
     pub built_in: bool,
     pub rules: Vec<BlockRule>,
+    #[serde(default, skip_serializing_if = "Tally::is_empty")]
+    hidden: Tally,
+}
+
+#[derive(Clone, Default, Debug)]
+struct Tally(Arc<Mutex<(u64, BTreeSet<String>)>>);
+
+impl Tally {
+    fn is_empty(&self) -> bool {
+        self.today().1.is_empty()
+    }
+
+    fn today(&self) -> MutexGuard<'_, (u64, BTreeSet<String>)> {
+        let day = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs() / 86_400);
+        let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if held.0 != day {
+            *held = (day, BTreeSet::new());
+        }
+        held
+    }
+}
+
+impl PartialEq for Tally {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Serialize for Tally {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.today().serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for Tally {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(Self(Arc::new(Mutex::new(Deserialize::deserialize(
+            deserializer,
+        )?))))
+    }
 }
 
 impl Blocking {
     pub fn gallery(&self, g: &Gallery) -> bool {
-        self.rules.iter().any(|rule| rule.matches(Target::Book(g)))
+        let hidden = self.rules.iter().any(|rule| rule.matches(Target::Book(g)));
+        if hidden {
+            let mut today = self.hidden.today();
+            if !today.1.contains(&g.url) {
+                today.1.insert(g.url.clone());
+            }
+        }
+        hidden
+    }
+
+    pub fn hidden_today(&self) -> usize {
+        self.hidden.today().1.len()
+    }
+
+    fn portable(&self) -> Self {
+        Self {
+            hidden: Tally::default(),
+            ..self.clone()
+        }
     }
 
     pub fn comment(&self, user: &str, body: &str, score: i32) -> bool {
@@ -277,7 +365,7 @@ impl Blocking {
     }
 
     pub fn comment_by(&self, id: Option<u64>, user: &str, body: &str, score: i32) -> bool {
-        self.comment_on(Site::Eh, id, user, body, Some(score))
+        self.comment_on(Site::Ex, id, user, body, Some(score))
     }
 
     pub fn comment_on(
@@ -289,10 +377,11 @@ impl Blocking {
         score: Option<i32>,
     ) -> bool {
         (self.built_in
-            && matches!(site, Site::Eh | Site::Ex)
+            && site == Site::Ex
             && (id == Some(6249738) || (id.is_none() && user == "峡谷轮椅人")))
             || self.rules.iter().any(|rule| {
                 rule.matches(Target::Comment {
+                    site,
                     id,
                     user,
                     body,
@@ -314,7 +403,7 @@ fn gallery_id(site: Site, url: &str) -> Option<&str> {
     let path = rest.strip_suffix('/').unwrap_or(rest);
     let id = match site {
         Site::Nh => path,
-        Site::Eh | Site::Ex => {
+        Site::Ex => {
             let (id, key) = path.split_once('/')?;
             if key.is_empty()
                 || key.len() > 64
@@ -333,7 +422,9 @@ fn gallery_id(site: Site, url: &str) -> Option<&str> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RecordType {
+    Books,
     Positions,
+    Favorites,
     Searches,
     Rules,
     SearchHistory,
@@ -341,8 +432,10 @@ pub enum RecordType {
 }
 
 impl RecordType {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 7] = [
+        Self::Books,
         Self::Positions,
+        Self::Favorites,
         Self::Searches,
         Self::Rules,
         Self::SearchHistory,
@@ -351,16 +444,42 @@ impl RecordType {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Positions => "Reading positions",
+            Self::Books => "Books",
+            Self::Positions => "Places in books",
+            Self::Favorites => "Favorites and read later",
             Self::Searches => "Quick searches",
-            Self::Rules => "Block rules",
+            Self::Rules => "Blocked",
             Self::SearchHistory => "Search history",
-            Self::GalleryHistory => "Gallery history",
+            Self::GalleryHistory => "Reading history",
         }
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OnThisComputer {
+    covers: HashMap<String, CoverChoice>,
+    local_books: HashMap<String, LocalBook>,
+    looked: HashMap<String, Looked>,
+    picture_limit: u64,
+}
+
+impl OnThisComputer {
+    fn valid(&self) -> bool {
+        let inside = |name: &String| {
+            Path::new(name)
+                .components()
+                .all(|part| matches!(part, Component::Normal(_)))
+        };
+        self.covers.values().all(|cover| cover.page > 0)
+            && self
+                .local_books
+                .values()
+                .all(|book| book.folders.iter().chain(&book.left_out).all(inside))
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Snapshot {
     version: u32,
@@ -369,7 +488,13 @@ pub struct Snapshot {
     #[serde(skip)]
     share_code: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    on_this_computer: Option<OnThisComputer>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    books: Option<Vec<Gallery>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     positions: Option<Vec<(Gallery, usize)>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    favorites: Option<(Vec<Gallery>, Vec<Gallery>)>,
     #[serde(skip_serializing_if = "Option::is_none")]
     searches: Option<Vec<Query>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -417,7 +542,7 @@ impl RecordReview {
     }
 }
 
-pub const SNAPSHOT_LIMIT: usize = 16 * 1024 * 1024;
+pub const SNAPSHOT_LIMIT: usize = 64 * 1024 * 1024;
 
 fn portable_tag(tag: &crate::Tag) -> bool {
     !matches!(
@@ -437,13 +562,24 @@ fn safe_cover(g: &Gallery) -> bool {
             && !g.cover.contains("..")
 }
 
+fn local_book(g: &Gallery) -> bool {
+    !g.title.trim().is_empty()
+        && !g.url.is_empty()
+        && !g.cover.is_empty()
+        && (1..=1_000_000).contains(&g.pages)
+}
+
+fn check_size(bytes: &[u8]) -> Result<(), &'static str> {
+    if bytes.len() > SNAPSHOT_LIMIT {
+        return Err("Snapshot exceeds 64 MiB. Select fewer types.");
+    }
+    Ok(())
+}
+
 fn check_content(bytes: &[u8]) -> Result<(), &'static str> {
     static PRIVATE: LazyLock<regex::bytes::Regex> = LazyLock::new(|| {
         regex::bytes::Regex::new(r#"(?i)(?:\b(?:authorization|cookie|set-cookie|password|passwd|secret|api[_-]?key|access[_-]?token|refresh[_-]?token|token|ipb_pass_hash|ipb_member_id|igneous|cf_clearance|session[_-]?id|csrftoken|auth[_-]?token)(?:\\?\x22)?\s*[:=]|\bbearer\s+\S+|https?://[^\s/\x22]+@)"#).expect("fixed credential pattern")
     });
-    if bytes.len() > SNAPSHOT_LIMIT {
-        return Err("Snapshot exceeds 16 MiB. Select fewer types.");
-    }
     if PRIVATE.is_match(bytes) {
         return Err("Remove possible sign-in data before exchanging records.");
     }
@@ -452,38 +588,65 @@ fn check_content(bytes: &[u8]) -> Result<(), &'static str> {
 
 impl Snapshot {
     pub fn export(lib: &Library, types: &[RecordType]) -> Result<Vec<u8>, &'static str> {
+        Self::collect(lib, types, false).encode()
+    }
+
+    fn collect(lib: &Library, types: &[RecordType], with_local: bool) -> Self {
         use RecordType::*;
+        let carried = |g: &&Gallery| g.site != Site::Local || with_local && local_book(g);
         let books: HashMap<_, _> = lib
             .entries
             .iter()
-            .filter(|g| g.site != Site::Local)
+            .filter(carried)
             .map(|g| (g.url.as_str(), g))
             .collect();
         let portable = |g: &Gallery| {
             let mut g = g.clone();
+            if g.site == Site::Local {
+                return g;
+            }
             g.tags.retain(portable_tag);
             if !safe_cover(&g) {
                 g.cover.clear();
             }
             g
         };
-        let snapshot = Self {
+        let listed = |urls: &[String]| -> Vec<Gallery> {
+            urls.iter()
+                .filter_map(|url| books.get(url.as_str()).map(|g| portable(g)))
+                .collect()
+        };
+        Self {
             version: 1,
             origin: None,
             share_code: None,
+            on_this_computer: (with_local && types.contains(&Books)).then(|| OnThisComputer {
+                covers: lib.covers.clone(),
+                local_books: lib.local_books.clone(),
+                looked: lib.looked.clone(),
+                picture_limit: lib.picture_limit,
+            }),
             quick_searches: (types.contains(&Searches) && !lib.quick_searches.is_empty())
                 .then(|| lib.quick_searches.clone()),
             positions: types.contains(&Positions).then(|| {
                 let mut items = lib
                     .progress
                     .iter()
-                    .filter_map(|(url, p)| Some((portable(books.get(url.as_str())?), *p)))
+                    .filter_map(|(url, p)| Some((*books.get(url.as_str())?, *p)))
+                    .filter(|(g, p)| g.site != Site::Local || (1..=g.pages).contains(p))
+                    .map(|(g, p)| (portable(g), p))
                     .collect::<Vec<_>>();
                 items.sort_unstable_by(|a, b| a.0.url.cmp(&b.0.url));
                 items
             }),
             searches: types.contains(&Searches).then(|| lib.searches.clone()),
-            rules: types.contains(&Rules).then(|| lib.blocking.clone()),
+            rules: types.contains(&Rules).then(|| lib.blocking.portable()),
+            books: types
+                .contains(&Books)
+                .then(|| lib.entries.iter().filter(carried).map(&portable).collect()),
+            favorites: types
+                .contains(&Favorites)
+                .then(|| (listed(&lib.favorites), listed(&lib.later))),
             search_history: types
                 .contains(&SearchHistory)
                 .then(|| lib.search_history.clone()),
@@ -493,24 +656,109 @@ impl Snapshot {
                     .filter_map(|url| books.get(url.as_str()).map(|g| portable(g)))
                     .collect()
             }),
-        };
-        snapshot.encode()
+        }
     }
 
     fn encode(&self) -> Result<Vec<u8>, &'static str> {
         self.validate()?;
+        self.check_private()?;
         let bytes = serde_json::to_vec(self).map_err(|_| "Could not encode records.")?;
-        check_content(&bytes)?;
+        check_size(&bytes)?;
         Ok(bytes)
     }
 
+    fn check_private(&self) -> Result<(), &'static str> {
+        let mut exposed = Self {
+            origin: None,
+            on_this_computer: None,
+            ..self.clone()
+        };
+        for book in exposed.books_mut() {
+            book.title.clear();
+            if book.site == Site::Local {
+                book.url.clear();
+                book.cover.clear();
+            }
+        }
+        check_content(&serde_json::to_vec(&exposed).map_err(|_| "Invalid snapshot.")?)
+    }
+
     pub fn decode(bytes: &[u8]) -> Result<Self, &'static str> {
-        check_content(bytes)?;
-        let snapshot: Self = serde_json::from_slice(bytes)
-            .map_err(|_| "Invalid Koma snapshot. Choose another backup.")?;
+        check_size(bytes)?;
+        let unreadable = "Invalid Koma snapshot. Choose another backup.";
+        let mut saved = serde_json::from_slice(bytes).map_err(|_| unreadable)?;
+        let moved = move_to_exhentai(&mut saved);
+        let mut snapshot: Self = serde_json::from_value(saved).map_err(|_| unreadable)?;
+        if moved {
+            snapshot.join_duplicates();
+        }
         snapshot.validate()?;
-        check_content(&serde_json::to_vec(&snapshot).map_err(|_| "Invalid snapshot.")?)?;
+        snapshot.check_private()?;
         Ok(snapshot)
+    }
+
+    fn join_duplicates(&mut self) {
+        if let Some(positions) = &mut self.positions {
+            let mut joined: Vec<(Gallery, usize)> = Vec::with_capacity(positions.len());
+            let mut places = HashMap::new();
+            for (book, page) in positions.drain(..) {
+                let at = *places.entry(book.url.clone()).or_insert(joined.len());
+                match joined.get_mut(at) {
+                    Some((kept, furthest)) => {
+                        join_book(kept, book);
+                        *furthest = page.max(*furthest);
+                    }
+                    None => joined.push((book, page)),
+                }
+            }
+            *positions = joined;
+        }
+        let (favorites, later) = self.favorites.as_mut().map(|(a, b)| (a, b)).unzip();
+        for list in [
+            self.gallery_history.as_mut(),
+            self.books.as_mut(),
+            favorites,
+            later,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            join_books(list);
+        }
+        let mut pages: HashMap<String, usize> = HashMap::new();
+        for book in self.books_mut() {
+            let most = pages.entry(book.url.clone()).or_default();
+            *most = book.pages.max(*most);
+        }
+        for book in self.books_mut() {
+            book.pages = pages[&book.url];
+        }
+        for queries in [&mut self.searches, &mut self.search_history]
+            .into_iter()
+            .flatten()
+        {
+            join_queries(queries);
+        }
+        if let Some(searches) = &mut self.quick_searches {
+            join_quick_searches(searches);
+        }
+        if let Some(blocking) = &mut self.rules {
+            join_rules(&mut blocking.rules);
+        }
+    }
+
+    fn books_mut(&mut self) -> impl Iterator<Item = &mut Gallery> {
+        self.positions
+            .iter_mut()
+            .flatten()
+            .map(|(book, _)| book)
+            .chain(self.gallery_history.iter_mut().flatten())
+            .chain(self.books.iter_mut().flatten())
+            .chain(
+                self.favorites
+                    .iter_mut()
+                    .flat_map(|(a, b)| a.iter_mut().chain(b)),
+            )
     }
 
     fn validate(&self) -> Result<(), &'static str> {
@@ -550,13 +798,23 @@ impl Snapshot {
         if let Some(blocking) = &self.rules {
             let mut groups = HashSet::new();
             for rule in &blocking.rules {
-                if !groups.insert(rule.conditions()) {
+                if !groups.insert((rule.site, rule.conditions())) {
                     return Err("Duplicate block rule.");
                 }
             }
         }
+        if self
+            .on_this_computer
+            .as_ref()
+            .is_some_and(|here| self.books.is_none() || !here.valid())
+        {
+            return Err("Invalid details of local books.");
+        }
         let mut seen = HashMap::new();
         let valid = |g: &Gallery| {
+            if g.site == Site::Local {
+                return local_book(g);
+            }
             !g.title.trim().is_empty()
                 && (1..=1_000_000).contains(&g.pages)
                 && gallery_id(g.site, &g.url).is_some()
@@ -566,6 +824,13 @@ impl Snapshot {
         for (g, n) in self.positions.iter().flatten() {
             if !valid(g) || !(1..=g.pages).contains(n) || seen.insert(&g.url, g.pages).is_some() {
                 return Err("Invalid or repeated reading position.");
+            }
+        }
+        let kept = self.favorites.iter().flat_map(|(a, b)| [a, b]);
+        for list in self.books.iter().chain(kept) {
+            let mut listed = HashSet::new();
+            if !list.iter().all(|g| valid(g) && listed.insert(&g.url)) {
+                return Err("Invalid or repeated book.");
             }
         }
         let mut history = HashSet::new();
@@ -589,6 +854,8 @@ impl Snapshot {
 
     pub fn count(&self, t: RecordType) -> Option<usize> {
         match t {
+            RecordType::Books => self.books.as_ref().map(Vec::len),
+            RecordType::Favorites => self.favorites.as_ref().map(|(a, b)| a.len() + b.len()),
             RecordType::Positions => self.positions.as_ref().map(Vec::len),
             RecordType::Searches => self
                 .searches
@@ -597,6 +864,51 @@ impl Snapshot {
             RecordType::Rules => self.rules.as_ref().map(|r| r.rules.len()),
             RecordType::SearchHistory => self.search_history.as_ref().map(Vec::len),
             RecordType::GalleryHistory => self.gallery_history.as_ref().map(Vec::len),
+        }
+    }
+
+    pub fn differing(&self, lib: &Library, t: RecordType) -> usize {
+        let owned: HashSet<&str> = lib.entries.iter().map(|g| g.url.as_str()).collect();
+        let missing = |list: Option<&Vec<Gallery>>, here: &[String]| {
+            let here: HashSet<&String> = here.iter().collect();
+            list.into_iter()
+                .flatten()
+                .filter(|g| !here.contains(&g.url))
+                .count()
+        };
+        match t {
+            RecordType::Books => self
+                .books
+                .iter()
+                .flatten()
+                .filter(|g| !owned.contains(g.url.as_str()))
+                .count(),
+            RecordType::Positions => self
+                .positions
+                .iter()
+                .flatten()
+                .filter(|(g, n)| lib.progress.get(&g.url) != Some(n))
+                .count(),
+            RecordType::Favorites => self.favorites.as_ref().map_or(0, |(a, b)| {
+                missing(Some(a), &lib.favorites) + missing(Some(b), &lib.later)
+            }),
+            RecordType::Searches => {
+                let simple = self.searches.iter().flatten();
+                let quick = self.quick_searches.iter().flatten();
+                simple.filter(|q| !lib.searches.contains(q)).count()
+                    + quick.filter(|q| !lib.quick_searches.contains(q)).count()
+            }
+            RecordType::Rules => self.rules.as_ref().map_or(0, |blocking| {
+                let new = |rule: &&BlockRule| !lib.blocking.rules.contains(rule);
+                blocking.rules.iter().filter(new).count()
+            }),
+            RecordType::SearchHistory => self
+                .search_history
+                .iter()
+                .flatten()
+                .filter(|q| !lib.search_history.contains(q))
+                .count(),
+            RecordType::GalleryHistory => missing(self.gallery_history.as_ref(), &lib.history),
         }
     }
 
@@ -644,9 +956,12 @@ impl Snapshot {
                 review.built_in = Some(rules.built_in);
             }
             for rule in &rules.rules {
-                if lib.blocking.rules.iter().any(|existing| {
-                    existing.conditions == rule.conditions && existing.enabled != rule.enabled
-                }) {
+                if lib
+                    .blocking
+                    .rules
+                    .iter()
+                    .any(|existing| existing.same_as(rule) && existing.enabled != rule.enabled)
+                {
                     review
                         .rule_changes
                         .push((rule.conditions.clone(), rule.enabled));
@@ -717,6 +1032,28 @@ impl Snapshot {
             lib.quick_searches = merged.quick_searches;
         }
         let mut known: HashSet<String> = lib.entries.iter().map(|g| g.url.clone()).collect();
+        if types.contains(&RecordType::Books)
+            && let Some(here) = &self.on_this_computer
+        {
+            for (url, local) in &here.local_books {
+                if !known.contains(url) {
+                    lib.local_books.insert(url.clone(), local.clone());
+                }
+            }
+            for (url, cover) in &here.covers {
+                if incoming || !lib.covers.contains_key(url) {
+                    lib.covers.insert(url.clone(), *cover);
+                }
+            }
+            for (root, looked) in &here.looked {
+                if !lib.looked.contains_key(root) {
+                    lib.remember_root(root, *looked);
+                }
+            }
+            if incoming || lib.picture_limit == Library::default().picture_limit {
+                lib.picture_limit = here.picture_limit;
+            }
+        }
         if types.contains(&RecordType::Positions) {
             for (g, n) in self.positions.iter().flatten() {
                 if known.insert(g.url.clone()) {
@@ -724,6 +1061,28 @@ impl Snapshot {
                 }
                 if incoming || !lib.progress.contains_key(&g.url) {
                     lib.progress.insert(g.url.clone(), *n);
+                }
+            }
+        }
+        if types.contains(&RecordType::Books) {
+            for g in self.books.iter().flatten() {
+                if known.insert(g.url.clone()) {
+                    lib.entries.push(g.clone());
+                }
+            }
+        }
+        if types.contains(&RecordType::Favorites)
+            && let Some((saved, later)) = &self.favorites
+        {
+            for (list, here) in [(saved, &mut lib.favorites), (later, &mut lib.later)] {
+                let mut listed: HashSet<String> = here.iter().cloned().collect();
+                for g in list {
+                    if known.insert(g.url.clone()) {
+                        lib.entries.push(g.clone());
+                    }
+                    if listed.insert(g.url.clone()) {
+                        here.push(g.url.clone());
+                    }
                 }
             }
         }
@@ -770,11 +1129,7 @@ impl Snapshot {
                 lib.blocking.built_in = blocking.built_in;
             }
             for r in &blocking.rules {
-                if let Some(existing) = lib
-                    .blocking
-                    .rules
-                    .iter_mut()
-                    .find(|other| other.conditions == r.conditions)
+                if let Some(existing) = lib.blocking.rules.iter_mut().find(|other| other.same_as(r))
                 {
                     if incoming {
                         existing.enabled = r.enabled;
@@ -786,6 +1141,20 @@ impl Snapshot {
         }
         Ok(())
     }
+}
+
+pub fn snapshot_title(code: &str) -> Option<String> {
+    let millis = u64::from_str_radix(code.get(1..17)?, 16).ok()?;
+    let moment = time::OffsetDateTime::from_unix_timestamp((millis / 1000) as i64).ok()?;
+    let offset = time::UtcOffset::local_offset_at(moment).unwrap_or(time::UtcOffset::UTC);
+    let moment = moment.to_offset(offset);
+    Some(format!(
+        "{} {}, {:02}:{:02}",
+        moment.day(),
+        moment.month(),
+        moment.hour(),
+        moment.minute()
+    ))
 }
 
 pub struct SnapshotFolder(PathBuf);
@@ -830,6 +1199,10 @@ impl SnapshotFolder {
         self.write(&Snapshot::export(lib, types)?)
     }
 
+    pub fn back_up(&self, lib: &Library) -> Result<String, &'static str> {
+        self.write(&Snapshot::collect(lib, &RecordType::ALL, true).encode()?)
+    }
+
     pub fn save_selected(
         &self,
         snapshot: &Snapshot,
@@ -841,6 +1214,21 @@ impl SnapshotFolder {
             version: snapshot.version,
             origin: None,
             share_code: None,
+            on_this_computer: snapshot
+                .on_this_computer
+                .as_ref()
+                .filter(|_| types.contains(&Books))
+                .cloned(),
+            books: snapshot
+                .books
+                .as_ref()
+                .filter(|_| types.contains(&Books))
+                .cloned(),
+            favorites: snapshot
+                .favorites
+                .as_ref()
+                .filter(|_| types.contains(&Favorites))
+                .cloned(),
             positions: snapshot
                 .positions
                 .as_ref()
@@ -893,7 +1281,7 @@ impl SnapshotFolder {
         if review.history_overflow > 0 {
             types.push(RecordType::SearchHistory);
         }
-        self.publish(lib, &types)
+        self.write(&Snapshot::collect(lib, &types, true).encode()?)
     }
 
     fn write(&self, bytes: &[u8]) -> Result<String, &'static str> {

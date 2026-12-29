@@ -1,6 +1,9 @@
 #ifndef MyAppVersion
   #error Build with scripts/windows.ps1
 #endif
+#ifndef MyAppNumbers
+  #error Build with scripts/windows.ps1
+#endif
 #ifndef MyOutputBaseFilename
   #define MyOutputBaseFilename "Koma-Setup-" + MyAppVersion + "-x64"
 #endif
@@ -33,12 +36,13 @@ UninstallDisplayName=Koma {#MyAppVersion} (x64)
 UninstallDisplayIcon={app}\Koma.exe
 CloseApplications=yes
 RestartApplications=no
-VersionInfoVersion={#MyAppVersion}.0
-VersionInfoTextVersion={#MyAppVersion}.0
+VersionInfoVersion={#MyAppNumbers}.0
+VersionInfoTextVersion={#MyAppNumbers}.0
 VersionInfoCompany=Althenia
 VersionInfoDescription=Koma Windows x64 Installer ({#MyAppCommit})
 VersionInfoProductName=Koma
-VersionInfoProductVersion={#MyAppVersion}
+VersionInfoProductVersion={#MyAppNumbers}
+VersionInfoProductTextVersion={#MyAppVersion}
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -94,39 +98,62 @@ begin
     (CompareText(RemoveBackslashUnlessRoot(PreviousDir), ExpandConstant('{app}')) = 0);
 end;
 
-function ParsePart(var S: String): Integer;
+function NextPart(var S: String; Separator: String): String;
 var
   P: Integer;
-  Part: String;
 begin
-  P := Pos('.', S);
+  P := Pos(Separator, S);
   if P > 0 then begin
-    Part := Copy(S, 1, P - 1);
+    Result := Copy(S, 1, P - 1);
     Delete(S, 1, P);
   end else begin
-    Part := S;
+    Result := S;
     S := '';
   end;
-  Result := StrToIntDef(Part, 0);
+end;
+
+function ComparePart(A, B: String): Integer;
+var
+  NumberA, NumberB: Integer;
+begin
+  NumberA := StrToIntDef(A, -1);
+  NumberB := StrToIntDef(B, -1);
+  if (NumberA >= 0) and (NumberB >= 0) then
+    Result := NumberA - NumberB
+  else if NumberA >= 0 then
+    Result := -1
+  else if NumberB >= 0 then
+    Result := 1
+  else
+    Result := CompareStr(A, B);
 end;
 
 function CompareSemVer(A, B: String): Integer;
 var
-  I, VA, VB: Integer;
+  I: Integer;
+  MainA, MainB: String;
 begin
-  for I := 1 to 3 do begin
-    VA := ParsePart(A);
-    VB := ParsePart(B);
-    if VA < VB then begin
-      Result := -1;
-      Exit;
-    end;
-    if VA > VB then begin
-      Result := 1;
-      Exit;
-    end;
-  end;
   Result := 0;
+  MainA := NextPart(A, '-');
+  MainB := NextPart(B, '-');
+  for I := 1 to 3 do begin
+    Result := ComparePart(NextPart(MainA, '.'), NextPart(MainB, '.'));
+    if Result <> 0 then
+      Exit;
+  end;
+  if (A = '') and (B <> '') then
+    Result := 1
+  else if (A <> '') and (B = '') then
+    Result := -1
+  else
+    while (Result = 0) and ((A <> '') or (B <> '')) do begin
+      if A = '' then
+        Result := -1
+      else if B = '' then
+        Result := 1
+      else
+        Result := ComparePart(NextPart(A, '.'), NextPart(B, '.'));
+    end;
 end;
 
 function HasRuntime(RootKey: Integer; Path: String): Boolean;

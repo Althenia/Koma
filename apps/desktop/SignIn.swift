@@ -7,6 +7,11 @@ private let ehURL = "https://e-hentai.org/"
 private let exURL = "https://exhentai.org/"
 private let forumsURL = "https://forums.e-hentai.org/"
 private let nhURL = "https://nhentai.net/"
+private let exOpensScript = "!!document.querySelector('input[name=f_search], .glink')"
+private let exOpens = "ExHentai opens for this account."
+private let proxyRefused =
+    "This window can't sign in through a proxy that asks for a password. Use another network and try again."
+private let exClosed = "ExHentai does not open for this account."
 private let allowedRoutesPattern =
     #"^https://(?:e-hentai\.org/(?:uconfig|home)\.php|exhentai\.org/uconfig\.php|nhentai\.net/g/[1-9][0-9]{0,19}/|(?:(?:alt|www)\.)?hentaiverse\.org/(?:\?s=Battle&(?:ss=ba&)?encounter=[a-zA-Z0-9_-]{1,256})?)$"#
 
@@ -45,6 +50,28 @@ private func readDestination() -> URL? {
         bytes.append(ch)
     }
     return nil
+}
+
+/// A store that leaves nothing on disk. Where the system knows the setting, macOS
+/// also stops looking up proxy passwords in the Keychain by itself.
+@MainActor
+private func privateStore() -> WKWebsiteDataStore {
+    let allocate = NSSelectorFromString("alloc")
+    let prepare = Selector(("initNonPersistentConfiguration"))
+    let create = Selector(("_initWithConfiguration:"))
+    guard let kind = NSClassFromString("_WKWebsiteDataStoreConfiguration") as? NSObject.Type,
+          kind.instancesRespond(to: prepare),
+          kind.instancesRespond(to: Selector(("setPreventsSystemHTTPProxyAuthentication:"))),
+          WKWebsiteDataStore.instancesRespond(to: create),
+          let settings = kind.perform(allocate)?.takeUnretainedValue()
+              .perform(prepare)?.takeRetainedValue() as? NSObject
+    else {
+        return .nonPersistent()
+    }
+    settings.setValue(true, forKey: "preventsSystemHTTPProxyAuthentication")
+    let store = (WKWebsiteDataStore.self as NSObject.Type).perform(allocate)?
+        .takeUnretainedValue().perform(create, with: settings)?.takeRetainedValue()
+    return store as? WKWebsiteDataStore ?? .nonPersistent()
 }
 
 private func isDnsHost(_ host: String) -> Bool {
@@ -120,9 +147,11 @@ private final class SignInController: NSObject, NSApplicationDelegate, NSWindowD
     private var cancelButton: NSButton!
     private var forumSession: [String: Any]?
     private var visitingEx = false
+    private var refusedProxy = false
     private var closing = false
     private var exitCode: Int32 = 1
     private var outputData: Data?
+    private let webCryptoKey = Data((0..<16).map { _ in UInt8.random(in: .min ... .max) })
 
     init(nh: Bool, remember: Bool, dark: Bool, destination: URL?) {
         self.nh = nh
@@ -131,7 +160,7 @@ private final class SignInController: NSObject, NSApplicationDelegate, NSWindowD
         if destination != nil {
             self.lifetime = "Private view"
         } else {
-            self.lifetime = remember ? "Remember in macOS Keychain" : "This session only"
+            self.lifetime = remember ? "Remember on this Mac" : "This session only"
         }
         super.init()
     }
@@ -193,11 +222,11 @@ private final class SignInController: NSObject, NSApplicationDelegate, NSWindowD
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let bg = rgbColor(dark ? 0x18202b : 0xeff4ff)
-        let ink = rgbColor(dark ? 0xdce6f8 : 0x0b1c30)
-        let rule = rgbColor(dark ? 0x728198 : 0x647387)
-        let primary = rgbColor(dark ? 0x6bdba8 : 0x006948)
-        let onPrimary = rgbColor(dark ? 0x0b0e13 : 0xffffff)
+        let bg = rgbColor(dark ? 0x0d0e13 : 0xf3f3f9)
+        let ink = rgbColor(dark ? 0xf2f2fa : 0x191927)
+        let rule = rgbColor(dark ? 0x8e91a6 : 0x5f6177)
+        let primary = rgbColor(dark ? 0x73e3bd : 0x06614a)
+        let onPrimary = rgbColor(dark ? 0x0d0e13 : 0xffffff)
 
         let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
         let width = min(930.0, screen.width)
@@ -221,7 +250,7 @@ private final class SignInController: NSObject, NSApplicationDelegate, NSWindowD
         if let destination, let host = destination.host {
             window.title = "Koma  |  \(host)"
         } else {
-            window.title = "Koma  |  " + (nh ? "nhentai sign-in" : "E-Hentai and ExHentai sign-in")
+            window.title = "Koma  |  " + (nh ? "nhentai sign-in" : "ExHentai sign-in")
         }
         window.delegate = self
         window.onEscape = { [weak self] in self?.closeWindow() }
@@ -257,7 +286,11 @@ private final class SignInController: NSObject, NSApplicationDelegate, NSWindowD
         header.addSubview(statusLabel)
 
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
+        config.websiteDataStore = privateStore()
+        let setDelegate = Selector(("set_delegate:"))
+        if config.websiteDataStore.responds(to: setDelegate) {
+            config.websiteDataStore.perform(setDelegate, with: self)
+        }
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         if nh && destination == nil {
             let scriptSource = """
@@ -460,7 +493,7 @@ private final class SignInController: NSObject, NSApplicationDelegate, NSWindowD
     }
 
     private func setFinishLabel(_ text: String) {
-        let onPrimary = rgbColor(dark ? 0x0b0e13 : 0xffffff)
+        let onPrimary = rgbColor(dark ? 0x0d0e13 : 0xffffff)
         finishButton.title = text
         finishButton.attributedTitle = NSAttributedString(
             string: text,
@@ -683,11 +716,28 @@ private final class SignInController: NSObject, NSApplicationDelegate, NSWindowD
         let method = challenge.protectionSpace.authenticationMethod
         if method == NSURLAuthenticationMethodServerTrust {
             completionHandler(.performDefaultHandling, nil)
+        } else if challenge.protectionSpace.isProxy() {
+            refusedProxy = true
+            completionHandler(.cancelAuthenticationChallenge, nil)
+            showRefusedProxy()
         } else if destination != nil {
             completionHandler(.cancelAuthenticationChallenge, nil)
         } else {
-            completionHandler(.performDefaultHandling, nil)
+            // Default handling would look for a password or certificate in the Keychain.
+            completionHandler(.useCredential, nil)
         }
+    }
+
+    // Without a key from here, WebKit keeps one for web cryptography in the Keychain.
+    // Newer systems ask the data store's delegate, older ones the navigation delegate.
+    @objc(webCryptoMasterKey:)
+    func webCryptoMasterKey(_ answer: @escaping (Data) -> Void) {
+        answer(webCryptoKey)
+    }
+
+    @objc(_webCryptoMasterKeyForWebView:)
+    func webCryptoMasterKey(for webView: WKWebView) -> Data {
+        webCryptoKey
     }
 
     @available(macOS 12.0, *)
@@ -708,11 +758,13 @@ private final class SignInController: NSObject, NSApplicationDelegate, NSWindowD
             reloadButton.isEnabled = true
             return
         }
-        if forumSession != nil {
-            visitingEx = false
-            finishButton.isEnabled = true
-            statusLabel.stringValue =
-                "You can use E-Hentai even if ExHentai denies access. Koma checks each site separately."
+        if forumSession != nil && webView.url?.host == "exhentai.org" {
+            webView.evaluateJavaScript(exOpensScript) { [weak self] found, _ in
+                guard let self, !self.closing else { return }
+                self.visitingEx = false
+                self.finishButton.isEnabled = true
+                self.statusLabel.stringValue = found as? Bool == true ? exOpens : exClosed
+            }
         }
     }
 
@@ -728,8 +780,25 @@ private final class SignInController: NSObject, NSApplicationDelegate, NSWindowD
         handleLoadFailure(error)
     }
 
+    private func showRefusedProxy() {
+        guard !closing else { return }
+        if destination != nil {
+            backButton.isEnabled = webView.canGoBack
+            reloadButton.isEnabled = true
+        } else if forumSession != nil {
+            visitingEx = false
+            finishButton.isEnabled = true
+        }
+        statusLabel.stringValue = proxyRefused
+    }
+
     private func handleLoadFailure(_ error: Error) {
         guard !closing else { return }
+        if refusedProxy {
+            refusedProxy = false
+            showRefusedProxy()
+            return
+        }
         let nsError = error as NSError
         if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled {
             return
@@ -741,8 +810,7 @@ private final class SignInController: NSObject, NSApplicationDelegate, NSWindowD
         } else if forumSession != nil {
             visitingEx = false
             finishButton.isEnabled = true
-            statusLabel.stringValue =
-                "You can use E-Hentai even if ExHentai denies access. Koma checks each site separately."
+            statusLabel.stringValue = "Could not reach ExHentai. Koma checks it again after you finish."
         } else {
             statusLabel.stringValue =
                 "Could not open the provider. Reload the page or cancel and try again."

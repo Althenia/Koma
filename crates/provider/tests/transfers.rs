@@ -145,7 +145,7 @@ fn pause_keeps_verified_pages_and_groups_across_a_manual_restart() -> Result<()>
     let archive = zip::ZipArchive::new(fs::File::open(path)?)?;
     assert_eq!(
         archive.file_names().collect::<Vec<_>>(),
-        ["0001.png", "0002.jpg", "0003.png"]
+        ["0001.png", "0002.jpg", "0003.png", "ComicInfo.xml"]
     );
     let cover = read_page(&g, 0, dir.path())?;
     assert_eq!(image::guess_format(&cover)?, ImageFormat::Png);

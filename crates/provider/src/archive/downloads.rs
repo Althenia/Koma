@@ -81,8 +81,24 @@ pub fn run_download_with(
     mut fetch: impl FnMut(usize, bool) -> Result<Vec<u8>>,
     progress: impl FnMut(usize),
 ) -> TransferState {
+    download(
+        job,
+        control,
+        reuse,
+        |n, original, out| Ok(out.write_all(&fetch(n, original)?)?),
+        progress,
+    )
+}
+
+fn download(
+    job: &TransferRecord,
+    control: &TransferControl,
+    reuse: &[Option<usize>],
+    mut fetch: impl FnMut(usize, bool, &mut File) -> Result<()>,
+    progress: impl FnMut(usize),
+) -> TransferState {
     let mut previous = None;
-    let get = move |n: usize| -> Result<Vec<u8>> {
+    let get = move |n: usize, out: &mut File| -> Result<()> {
         let mut copy = None;
         if let Some(repair) = job.plan.repair
             && repair != n
@@ -108,21 +124,22 @@ pub fn run_download_with(
                 )
             };
             match read() {
-                Ok(bytes) => return Ok(bytes),
+                Ok(bytes) => return Ok(out.write_all(&bytes)?),
                 Err(e) if job.plan.repair.is_some() => return Err(e),
                 Err(_) => {}
             }
         }
         ensure!(control.reserve_image(), "Transfer stopped");
-        let bytes = limited(job.plan.timeout, || fetch(n, job.plan.original))?;
-        ensure!(!bytes.is_empty(), "Empty image. Retry this page.");
-        if job.plan.original
-            && matches!(job.gallery.site, Site::Eh | Site::Ex)
-            && image::guess_format(&bytes).is_err()
+        limited(job.plan.timeout, || fetch(n, job.plan.original, out))?;
+        out.rewind()?;
+        let mut start = Vec::new();
+        out.take(65_536).read_to_end(&mut start)?;
+        ensure!(!start.is_empty(), "Empty image. Retry this page.");
+        if job.plan.original && job.gallery.site == Site::Ex && image::guess_format(&start).is_err()
         {
-            return crate::gallery::original_bytes(bytes);
+            return Err(crate::gallery::refusal(&start));
         }
-        Ok(bytes)
+        Ok(())
     };
     transfer(job, control, get, progress, true)
         .unwrap_or_else(|error| TransferState::Failed(format!("{error:#}")))
@@ -256,6 +273,14 @@ pub fn run_download(
     control: &TransferControl,
     progress: impl FnMut(usize),
 ) -> TransferState {
+    crate::connection::until(control.stopped(), || fetch_book(job, control, progress))
+}
+
+fn fetch_book(
+    job: &TransferRecord,
+    control: &TransferControl,
+    progress: impl FnMut(usize),
+) -> TransferState {
     let reuse = if let Some(old) = &job.plan.previous {
         matches(
             lookup(old, job, control),
@@ -265,15 +290,15 @@ pub fn run_download(
     } else {
         vec![]
     };
-    run_download_with(
+    download(
         job,
         control,
         &reuse,
-        |n, original| {
-            if original && job.gallery.site != Site::Nh {
-                crate::original_page(&job.gallery, n)
+        |n, original, out| {
+            if original {
+                crate::gallery::original_into(&job.gallery, n, out)
             } else {
-                page(&job.gallery, n)
+                crate::gallery::page_into(&job.gallery, n, out)
             }
         },
         progress,

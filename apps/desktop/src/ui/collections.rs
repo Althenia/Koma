@@ -1,1601 +1,1127 @@
-mod browse;
+mod card;
+mod filters;
 mod home;
-mod menu;
-mod style;
+mod strip;
+mod view;
 
 use super::*;
 use ButtonKind::*;
-use std::{cell::Cell, rc::Rc, sync::OnceLock};
+use koma_desktop::{
+    frame::{BAR, grouped},
+    locale::Locale,
+    wall::{self, LEAD, Measure, Plan, Spec, Tile},
+};
+use std::{cell::RefCell, rc::Rc};
+
+pub(super) const FOLDERS: usize = 10;
+const HISTORY: usize = 4;
+const DIVIDER: f32 = 12.;
+const OVERSCAN: f32 = 120.;
+
+#[derive(Default)]
+pub(super) struct Collections {
+    narrow: Narrow,
+    reading: bool,
+    held: bool,
+    hold: Option<Task<()>>,
+    dragged: Option<f32>,
+}
+
+impl Collections {
+    pub(super) fn show_all(&mut self) {
+        self.narrow = Narrow::default();
+        self.reading = false;
+    }
+}
+
+#[derive(Clone, PartialEq)]
+struct Asked {
+    view: LibraryView,
+    query: Query,
+    narrow: Narrow,
+    order: SortOrder,
+    news: Vec<usize>,
+}
+
+struct Opened {
+    url: String,
+    index: Option<usize>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Planned {
+    spec: Spec,
+    locale: Locale,
+    open: Option<(usize, f32)>,
+}
 
 #[derive(Default)]
 pub(super) struct Shelf {
     pub(super) dirty: bool,
-    pub(super) scroll: UniformListScrollHandle,
-    home: ScrollHandle,
-    direction: Option<ShelfScroll>,
-    bar_focus: Option<FocusHandle>,
-    sections: HashMap<usize, Vec<usize>>,
-    home_count: usize,
-    from_home: bool,
-    local: Option<browse::LocalBrowser>,
-    has_local: bool,
-    history: HistoryPage,
-    overlay: Option<menu::Overlay>,
-    press: Option<Task<()>>,
-    preview: Option<Layout>,
-    drag: Option<f32>,
-    panel_width: f32,
-    tags: bool,
-    mode: Option<Layout>,
     pub(super) items: Vec<usize>,
-    pub(super) columns: usize,
-    pub(super) selected: usize,
-    highlight: bool,
-    flow: Vec<Vec<Tile>>,
-    extent: f32,
-    cell_width: f32,
-    anchor: Option<usize>,
-}
-#[derive(Clone, Copy)]
-struct Tile {
-    index: usize,
-    top: f32,
-    height: f32,
+    pub(super) scroll: ScrollHandle,
+    selected: usize,
+    marked: bool,
+    asked: Option<Asked>,
+    changed: bool,
+    facets: Rc<Facets>,
+    days: Vec<(Day, usize)>,
+    missing: usize,
+    books: Vec<Gallery>,
+    sections: Vec<home::Section>,
+    reading: usize,
+    plan: Rc<Plan>,
+    planned: Option<Planned>,
+    tag_lines: RefCell<Vec<Option<usize>>>,
+    opened: Option<Opened>,
+    before: Option<f32>,
+    kept: Option<f32>,
+    direction: Option<ShelfScroll>,
+    scrolls: bool,
 }
 
 impl Shelf {
-    pub(super) fn top_index(&self) -> usize {
-        let columns = self.columns.max(1);
-        let rows = self.items.len().div_ceil(columns);
-        if rows == 0 {
-            return 0;
-        }
-        let state = self.scroll.0.borrow();
-        let y = -f32::from(state.base_handle.offset().y);
-        match self.mode {
-            Some(Layout::Gallery) => self.selected,
-            Some(Layout::Waterfall) => self
-                .flow
-                .iter()
-                .filter_map(|lane| {
-                    let i = lane.partition_point(|tile| tile.top <= y);
-                    lane.get(i.saturating_sub(1))
-                        .filter(|tile| tile.top + tile.height + 128. > y)
-                        .map(|tile| tile.index / columns)
-                })
-                .min()
-                .unwrap_or(0),
-            _ => {
-                if let Some(request) = state.deferred_scroll_to_item {
-                    return request.item_index.min(rows - 1);
-                }
-                let height = state
-                    .last_item_size
-                    .map_or(0., |size| f32::from(size.contents.height) / rows as f32);
-                if height > 0. {
-                    ((y / height).floor() as usize).min(rows - 1)
-                } else {
-                    0
-                }
-            }
-        }
-    }
-    fn current_item(&self) -> usize {
-        if self.mode == Some(Layout::Gallery) {
-            return self.selected;
-        }
-        let state = self.scroll.0.borrow();
-        let y = -f32::from(state.base_handle.offset().y);
-        let top = self.top_index();
-        if self.mode == Some(Layout::Waterfall) {
-            let bottom = y + f32::from(state.base_handle.bounds().size.height);
-            if self.highlight
-                && self
-                    .flow
-                    .iter()
-                    .flatten()
-                    .any(|tile| tile.index == self.selected && tile.top >= y && tile.top < bottom)
-            {
-                return self.selected;
-            }
-            return self
-                .flow
-                .iter()
-                .filter_map(|lane| {
-                    lane.get(lane.partition_point(|tile| tile.top + tile.height < y))
-                })
-                .map(|tile| tile.index)
-                .min()
-                .unwrap_or_default();
-        }
-        let columns = self.columns.max(1);
-        let rows = self.items.len().div_ceil(columns);
-        let visible = state.last_item_size.map_or(1, |size| {
-            (f32::from(size.item.height) * rows as f32 / f32::from(size.contents.height).max(1.))
-                .ceil() as usize
-        });
-        if self.highlight && (top..top + visible).contains(&(self.selected / columns)) {
-            self.selected
-        } else {
-            top * columns
-        }
-    }
     pub(super) fn reset(&mut self) {
-        self.direction = None;
-        self.history = HistoryPage::default();
-        self.press = None;
-        self.overlay = None;
-        self.preview = None;
-        self.mode = None;
-        self.items.clear();
-        self.dirty = true;
-        self.highlight = false;
-        self.selected = 0;
-        self.anchor = None;
-        self.scroll = UniformListScrollHandle::new();
-        self.home = ScrollHandle::new();
+        *self = Self {
+            dirty: true,
+            facets: self.facets.clone(),
+            ..Self::default()
+        };
     }
-    pub(super) fn jump(&mut self, index: usize) {
-        self.selected = index.min(self.items.len().saturating_sub(1));
-        self.highlight = true;
-        if self.mode == Some(Layout::Waterfall) {
-            if let Some(tile) = self
-                .flow
-                .iter()
-                .flatten()
-                .find(|tile| tile.index == self.selected)
-            {
-                self.scroll
-                    .0
-                    .borrow()
-                    .base_handle
-                    .set_offset(point(px(0.), px(-tile.top)));
-            }
-        } else if self.mode == Some(Layout::Gallery) {
-            self.scroll
-                .0
-                .borrow()
-                .base_handle
-                .set_offset(Point::default());
-        } else if self.selected == 0 {
-            self.scroll.scroll_to_item_strict(0, ScrollStrategy::Top);
-        } else {
-            self.scroll
-                .scroll_to_item(self.selected / self.columns.max(1), ScrollStrategy::Nearest);
+
+    fn y(&self) -> f32 {
+        (-f32::from(self.scroll.offset().y)).max(0.)
+    }
+
+    fn scroll_to(&self, y: f32) {
+        self.scroll.set_offset(point(px(0.), px(-y)));
+    }
+
+    pub(super) fn select(&mut self, index: usize) {
+        self.selected = index;
+        self.marked = true;
+        let view = f32::from(self.scroll.bounds().size.height);
+        if view > 0. {
+            self.scroll_to(self.plan.reveal(index, self.y(), view));
         }
     }
 }
 
-fn site_short(site: Site) -> &'static str {
-    match site {
-        Site::Eh => "EH",
-        Site::Ex => "ExH",
-        Site::Nh => "NH",
-        Site::Local => "LOC",
+fn this_device() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "This Mac"
+    } else {
+        "This PC"
     }
 }
 
-fn sort_items(items: &mut [usize], data: &[Gallery], order: SortOrder) {
-    match order {
-        SortOrder::Recent => {}
-        SortOrder::TitleAsc => items.sort_by_cached_key(|i| data[*i].title.to_lowercase()),
-        SortOrder::PagesDesc => items.sort_by(|a, b| {
-            data[*b]
-                .pages
-                .cmp(&data[*a].pages)
-                .then_with(|| data[*a].title.cmp(&data[*b].title))
-        }),
-    }
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs() as i64)
 }
 
 impl Desk {
-    pub(super) fn first_visit(&self, cx: &Context<Self>) -> AnyElement {
-        static DAY: OnceLock<Arc<Image>> = OnceLock::new();
-        static NIGHT: OnceLock<Arc<Image>> = OnceLock::new();
-        let picture = if self.lib.dark {
-            art(include_bytes!("../../assets/desk-dark.png"), &NIGHT)
-        } else {
-            art(include_bytes!("../../assets/desk.png"), &DAY)
-        };
-        let compact = self.viewport.1 < 480.;
-        let width = if compact {
-            154.
-        } else {
-            (self.viewport.1 * 0.36).min(320.)
-        };
-        let group = column()
-            .items_center()
-            .gap(px(if compact { 12. } else { 20. }))
-            .child(mark(self.lib.dark, 104., false))
-            .child(heading(
-                self.tr("Find your first book"),
-                if compact { 24. } else { 32. },
-            ))
-            .child(
-                row()
-                    .flex_wrap()
-                    .justify_center()
-                    .child(self.button(
-                        cx,
-                        "begin-discover",
-                        Primary,
-                        "Discover galleries",
-                        |s, w, c| {
-                            s.navigate(1);
-                            s.input.focus_handle(c).focus(w, c);
-                        },
-                    ))
-                    .child(self.button(cx, "begin-sources", Quiet, "Set up sources", Self::setup)),
-            );
-        column()
-            .id("first-visit")
-            .size_full()
-            .overflow_y_scroll()
-            .child(
-                div()
-                    .min_h_full()
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .when(!compact || self.available < 505., |d| d.flex_col())
-                    .gap(px(16.))
-                    .pb(px(if compact { 12. } else { 56. }))
-                    .child(
-                        img(picture)
-                            .flex_shrink_0()
-                            .w(px(width))
-                            .h(px(width * 0.76))
-                            .object_fit(ObjectFit::Contain),
-                    )
-                    .child(group),
-            )
-            .into_any_element()
-    }
-    pub(super) fn set_layout(&mut self, mode: Layout) {
-        self.lib.layouts.insert(self.tab, mode);
-        self.search_tools = discover::Tools::Closed;
-        self.save();
-    }
-    fn cycle_sort(&mut self) {
-        self.lib.sort = self.lib.sort.next();
-        for shelf in &mut self.shelves {
-            shelf.dirty = true;
+    /// Shows the bar again as soon as focus is in it or the page has nothing to scroll.
+    pub(super) fn settle_bar(&mut self, w: &Window, cx: &App) {
+        let inside = self.bar_focus.contains_focused(w, cx);
+        let shelf = &mut self.shelves[self.tab];
+        if inside || !shelf.scrolls {
+            shelf.direction = None;
         }
-        if !self.dashboard() {
-            self.shelves[self.tab].reset();
-        }
-        self.save();
+        self.bar_away =
+            self.page == 0 && !self.lib.shelf_options.bar.visible_after(shelf.direction);
     }
-    pub(super) fn view_options(&self, cx: &Context<Self>) -> AnyElement {
-        column()
-            .gap_2()
-            .child(self.style_picker(cx))
-            .child(
-                row()
-                    .flex_wrap()
-                    .child(self.button(
-                        cx,
-                        "mode-sort",
-                        Secondary,
-                        self.lib.sort.label(),
-                        |s, _, _| s.cycle_sort(),
-                    ))
-                    .child(self.button(
-                        cx,
-                        "mode-density",
-                        Secondary,
-                        format!("Covers · {}", self.lib.density.label()),
-                        |s, _, _| {
-                            s.lib.density = s.lib.density.next();
-                            s.invalidate();
-                            s.save();
-                        },
-                    ))
-                    .child(self.button(
-                        cx,
-                        "mode-tags",
-                        if self.lib.show_tags {
-                            Selected
-                        } else {
-                            Secondary
-                        },
-                        "Show tags",
-                        |s, _, _| {
-                            s.lib.show_tags = !s.lib.show_tags;
-                            s.invalidate();
-                            s.save();
-                        },
-                    ))
-                    .child(self.button(
-                        cx,
-                        "mode-side",
-                        Secondary,
-                        if self.lib.right_cover {
-                            "Cover · Right"
-                        } else {
-                            "Cover · Left"
-                        },
-                        |s, _, _| {
-                            s.lib.right_cover = !s.lib.right_cover;
-                            s.save();
-                        },
-                    ))
-                    .child(self.button(
-                        cx,
-                        "mode-hide-title",
-                        if self.lib.hide_titles {
-                            Selected
-                        } else {
-                            Secondary
-                        },
-                        "Hide titles",
-                        |s, _, _| {
-                            s.lib.hide_titles = !s.lib.hide_titles;
-                            s.invalidate();
-                            s.save();
-                        },
-                    )),
-            )
-            .into_any_element()
+
+    pub(super) fn before_page(&mut self) {
+        self.shelves[self.tab].scrolls = false;
     }
-    fn collection_info(&self, cx: &Context<Self>) -> AnyElement {
-        let t = self.theme();
-        let total = self.shelves[self.tab].items.len();
-        let mut strip = row().w_full().flex_shrink_0().gap_1().child(meta(
-            format!("{total} {}", if total == 1 { "book" } else { "books" }),
-            t,
-        ));
-        if self.available >= 488. {
-            strip =
-                strip.child(
-                    self.button(cx, "sort", Quiet, self.lib.sort.label(), |s, _, _| {
-                        s.cycle_sort()
-                    }),
-                );
+
+    pub(super) fn after_page(&self, w: &mut Window, cx: &Context<Self>) {
+        if self.bar_away && !self.shelves[self.tab].scrolls {
+            cx.on_next_frame(w, |_, _, c| c.notify());
         }
-        strip = strip.child(div().flex_1());
-        let mut switcher = row()
-            .gap(px(2.))
-            .p(px(2.))
-            .rounded(px(6.))
-            .bg(rgb(t.surface_1))
-            .border_1()
-            .border_color(rgb(t.rule));
-        for mode in [
-            Layout::List,
-            Layout::Gallery,
-            Layout::Grid,
-            Layout::Waterfall,
-        ] {
-            let selected = self.shelf_layout() == mode;
-            let id = format!("view-{mode:?}");
-            switcher = switcher.child(
-                self.trigger(id, mode.label(), cx, move |s, _, _| s.set_layout(mode))
-                    .h(px(28.))
-                    .min_w(px(28.))
-                    .px(px(6.))
-                    .gap_1()
-                    .flex()
-                    .justify_center()
-                    .items_center()
-                    .aria_selected(selected)
-                    .rounded(px(4.))
-                    .text_color(rgb(if selected { t.ink } else { t.muted }))
-                    .hover(move |h| h.bg(rgb(t.surface_2)).text_color(rgb(t.ink)))
-                    .when(selected, |d| {
-                        d.bg(rgb(t.selection)).font_weight(FontWeight::SEMIBOLD)
-                    })
-                    .child(
-                        shell::layout_icon(mode)
-                            .draw(15., if selected { t.primary } else { t.muted }),
-                    )
-                    .when(self.available >= 740., |d| d.child(self.tr(mode.label()))),
-            );
-        }
-        strip = strip.child(switcher);
-        strip.into_any_element()
     }
-    fn data(&self) -> &[Gallery] {
-        if self.tab == 1 {
-            self.catalog.items()
+
+    pub(super) fn show_bar(&mut self, tab: usize) {
+        self.shelves[tab].direction = None;
+    }
+
+    fn turn_bar(&mut self, direction: ShelfScroll, w: &mut Window, cx: &mut Context<Self>) {
+        let mode = self.lib.shelf_options.bar;
+        let shelf = &mut self.shelves[self.tab];
+        // Without the bar the list is taller, and it still has to scroll to bring the bar back.
+        if f32::from(shelf.scroll.max_offset().y) <= BAR {
+            return;
+        }
+        let shown = mode.visible_after(shelf.direction);
+        shelf.direction = Some(direction);
+        if mode.visible_after(shelf.direction) != shown {
+            if shown && self.bar_focus.contains_focused(w, cx) {
+                self.focus.focus(w, cx);
+            }
+            cx.notify();
+        }
+    }
+
+    fn home_rows(&self) -> bool {
+        self.tab == 0 && !self.lib.simple_home
+    }
+
+    fn shelf_view(&self) -> LibraryView {
+        match self.tab {
+            0 => LibraryView::Reading,
+            2 if self.collections.reading => LibraryView::Reading,
+            HISTORY => LibraryView::History,
+            5 => LibraryView::Favorites,
+            6 => LibraryView::Later,
+            _ => LibraryView::Library,
+        }
+    }
+
+    fn shelf_books(&self) -> &[Gallery] {
+        if self.home_rows() {
+            &self.shelves[0].books
+        } else if let Some(site) = self.place().site() {
+            self.site_books(site)
         } else {
             &self.lib.entries
         }
     }
+
     fn book_at(&self, index: usize) -> Option<&Gallery> {
-        self.data().get(*self.shelves[self.tab].items.get(index)?)
+        let shelf = &self.shelves[self.tab];
+        self.shelf_books().get(*shelf.items.get(index)?)
     }
-    fn position(&self, g: &Gallery) -> usize {
+
+    fn page_of(&self, g: &Gallery) -> usize {
         self.lib
             .progress
             .get(&g.url)
-            .copied()
-            .unwrap_or(0)
-            .min(g.pages)
+            .map_or(0, |page| (*page).min(g.pages))
     }
-    fn book_title(&self, g: &Gallery) -> String {
-        if self.lib.hide_titles {
-            g.artist().unwrap_or(g.site.name()).to_owned()
+
+    fn count_text(&self, n: usize, one: &'static str, other: &'static str) -> String {
+        self.tr(if n == 1 { one } else { other })
+            .replace("{n}", &grouped(n))
+    }
+
+    fn visit(&mut self, tab: usize, w: &mut Window, cx: &mut Context<Self>) {
+        self.navigate(tab, cx);
+        self.focus.focus(w, cx);
+    }
+
+    fn shelf_order(&self) -> SortOrder {
+        if self.place().site().is_some() {
+            self.lib.shelf_options.site_order
         } else {
-            g.title.clone()
+            self.lib.sort
         }
     }
-    fn prepare_shelf(&mut self) {
-        let mode = self.shelf_layout();
-        let target = match self.lib.density {
-            Density::Small => 116.,
-            Density::Medium => 152.,
-            Density::Large => 208.,
-        };
-        let cols = if matches!(mode, Layout::Flat | Layout::List | Layout::Gallery) {
-            1
+
+    pub(super) fn set_layout(&mut self, mode: Layout) {
+        self.lib.layouts.insert(self.tab, mode);
+        self.save();
+    }
+
+    fn asked(&self) -> Asked {
+        let site = self.place().site().is_some();
+        let mut narrow = if self.place() == Place::Library {
+            self.collections.narrow.clone()
         } else {
-            let fitting = theme::columns(self.available, target);
-            if mode == Layout::Waterfall {
-                self.lib.shelf_options.columns(fitting)
-            } else {
-                fitting
-            }
+            Narrow::default()
         };
-        let width = ((self.available + theme::GUTTER) / cols as f32 - theme::GUTTER)
-            .floor()
-            .min(320.);
-        let shelf = &mut self.shelves[self.tab];
-        shelf.panel_width = self.available;
-        let refresh = shelf.dirty || shelf.mode.is_none();
-        let changed = shelf.mode != Some(mode)
-            || shelf.columns != cols
-            || shelf.cell_width != width
-            || shelf.tags != self.lib.show_tags;
-        if !refresh && !changed {
+        if self.tab != FOLDERS {
+            narrow.folder = None;
+        }
+        Asked {
+            view: self.shelf_view(),
+            query: if site || self.tab == 0 {
+                Query::default()
+            } else {
+                self.query.clone()
+            },
+            narrow,
+            order: match self.tab {
+                0 | HISTORY => SortOrder::Recent,
+                _ => self.shelf_order(),
+            },
+            news: if self.home_rows() {
+                self.news_counts()
+            } else {
+                vec![]
+            },
+        }
+    }
+
+    fn refresh_shelf(&mut self) {
+        let asked = self.asked();
+        let shelf = &self.shelves[self.tab];
+        if !shelf.dirty && shelf.asked.as_ref() == Some(&asked) {
             return;
         }
-        if changed && shelf.mode.is_some() && shelf.anchor.is_none() {
-            shelf.anchor = Some(shelf.current_item());
-        }
-        if refresh && self.tab == 2 {
-            shelf.has_local = self
-                .lib
-                .entries
-                .iter()
-                .any(|g| g.site == Site::Local && !self.lib.blocking.gallery(g));
-            if let Some(local) = &mut shelf.local
-                && local.selected.is_none()
-            {
-                local.groups = self.lib.local_groups(&self.query);
+        if self.home_rows() {
+            self.gather_home(&asked);
+        } else if self.place().site().is_some() {
+            let books = self.shelf_books();
+            let mut items: Vec<_> = (0..books.len())
+                .filter(|index| !self.lib.blocking.gallery(&books[*index]))
+                .collect();
+            match asked.order {
+                SortOrder::Recent => (),
+                SortOrder::Opened => items.sort_by_key(|index| {
+                    std::cmp::Reverse(self.lib.opened.get(&books[*index].url).copied())
+                }),
+                SortOrder::TitleAsc => {
+                    items.sort_by_cached_key(|index| books[*index].title.to_lowercase())
+                }
+                SortOrder::PagesDesc => {
+                    items.sort_by_key(|index| std::cmp::Reverse(books[*index].pages))
+                }
             }
-        }
-        let items = if refresh {
-            if self.tab == 1 {
-                let data = self.catalog.items();
-                let mut indices: Vec<_> = data
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, g)| !self.lib.blocking.gallery(g))
-                    .map(|(i, _)| i)
-                    .collect();
-                sort_items(&mut indices, data, self.lib.sort);
-                indices
-            } else if self.tab == 4 {
-                shelf.history = self.lib.history_page(&self.query, shelf.history.page);
-                std::mem::take(&mut shelf.history.items)
-                    .into_iter()
-                    .filter(|i| {
-                        self.lib
-                            .entries
-                            .get(*i)
-                            .is_some_and(|g| self.matches_shelf_language(g))
-                    })
-                    .collect()
-            } else if shelf.browsing_groups() {
-                Vec::new()
-            } else {
-                let group = shelf
-                    .local
-                    .as_ref()
-                    .and_then(|browser| browser.selected.clone());
-                let view = match self.tab {
-                    0 => LibraryView::Home,
-                    5 => LibraryView::Favorites,
-                    6 => LibraryView::Later,
-                    _ => LibraryView::Library,
-                };
-                let by_url: HashMap<_, _> = self
-                    .lib
-                    .entries
-                    .iter()
-                    .enumerate()
-                    .map(|(i, g)| (g.url.as_str(), i))
-                    .collect();
-                self.lib
-                    .filtered(view, &self.query, self.lib.sort)
-                    .into_iter()
-                    .filter(|g| self.matches_shelf_language(g))
-                    .filter(|g| {
-                        group
-                            .as_deref()
-                            .is_none_or(|name| g.local_group() == Some(name))
-                    })
-                    .filter_map(|g| by_url.get(g.url.as_str()).copied())
-                    .collect()
-            }
+            self.shelves[self.tab].items = items;
         } else {
-            std::mem::take(&mut self.shelves[self.tab].items)
-        };
-        let mut lanes = Vec::new();
-        let mut extent = 0f32;
-        if mode == Layout::Waterfall {
-            lanes = vec![vec![]; cols];
-            let mut heights = vec![0f32; cols];
-            for (index, i) in items.iter().copied().enumerate() {
-                let Some(g) = self.data().get(i) else {
-                    continue;
-                };
-                let (lane, top) = heights
-                    .iter()
-                    .copied()
-                    .enumerate()
-                    .min_by(|a, b| a.1.total_cmp(&b.1))
-                    .unwrap_or((0, 0.));
-                let ratio = self
-                    .image_size(g, 0)
-                    .filter(|(w, _)| *w != 0)
-                    .map_or(1.5, |(w, h)| (h as f32 / w as f32).clamp(0.5, 2.2));
-                let height = (width * ratio).round();
-                lanes[lane].push(Tile { index, top, height });
-                let label = if self.lib.hide_titles {
-                    g.artist().unwrap_or(g.site.name())
-                } else {
-                    g.title.as_str()
-                };
-                let title_height = if label.chars().count() as f32 * 8. > width {
-                    40.
-                } else {
-                    20.
-                };
-                heights[lane] =
-                    top + height + title_height + 64. + if self.lib.show_tags { 28. } else { 0. };
-                extent = extent.max(heights[lane]);
-            }
+            self.gather_library(&asked);
         }
         let shelf = &mut self.shelves[self.tab];
-        if changed {
-            shelf.scroll = UniformListScrollHandle::new();
-        }
-        shelf.dirty = false;
-        shelf.mode = Some(mode);
-        shelf.tags = self.lib.show_tags;
-        shelf.items = items;
-        shelf.columns = cols;
-        shelf.cell_width = width;
-        shelf.flow = lanes;
-        shelf.extent = extent;
         shelf.selected = shelf.selected.min(shelf.items.len().saturating_sub(1));
-        if !shelf.items.is_empty()
-            && let Some(i) = shelf.anchor.take()
+        shelf.asked = Some(asked);
+        shelf.dirty = false;
+        shelf.changed = true;
+        shelf.opened = None;
+    }
+
+    fn gather_library(&mut self, asked: &Asked) {
+        let on_disk = |g: &Gallery| self.offline(g);
+        let facets = if self.place() == Place::Library {
+            self.lib
+                .facets(asked.view, &asked.query, &asked.narrow, &on_disk)
+        } else {
+            Facets::default()
+        };
+        let items = if self.tab == FOLDERS && asked.narrow.folder.is_none() {
+            vec![]
+        } else {
+            self.lib.shelf(
+                asked.view,
+                &asked.query,
+                &asked.narrow,
+                asked.order,
+                &on_disk,
+            )
+        };
+        let mut days: Vec<(Day, usize)> = vec![];
+        let mut missing = 0;
+        if self.tab == HISTORY {
+            let now = unix_now();
+            for index in &items {
+                let at = self.lib.opened.get(&self.lib.entries[*index].url).copied();
+                let day = Day::of(at, now, self.lib.maintenance.utc);
+                match days.last_mut() {
+                    Some((last, books)) if *last == day => *books += 1,
+                    _ => days.push((day, 1)),
+                }
+            }
+            missing = self.lib.missing_history();
+        }
+        let shelf = &mut self.shelves[self.tab];
+        shelf.facets = Rc::new(facets);
+        shelf.items = items;
+        shelf.days = days;
+        shelf.missing = missing;
+    }
+
+    fn cover_ratio(&self, g: &Gallery) -> f32 {
+        self.image_size(g, 0)
+            .filter(|(width, _)| *width > 0)
+            .map_or(1.5, |(width, height)| {
+                (height as f32 / width as f32).clamp(0.5, 2.2)
+            })
+    }
+
+    fn tag_lines(&self, g: &Gallery, width: f32, tags: CardTags) -> usize {
+        match tags {
+            CardTags::None => 0,
+            CardTags::OneLine => usize::from(card::ordered_tags(g).next().is_some()),
+            CardTags::All => wall::text_lines(
+                card::ordered_tags(g).map(|tag| {
+                    self.tag_label(tag)
+                        .chars()
+                        .map(|c| if c.is_ascii() { 7.4 } else { 13.5 })
+                        .sum::<f32>()
+                        + 9.
+                }),
+                width,
+            ),
+        }
+    }
+
+    fn measure(&self, index: usize, width: f32, tags: CardTags) -> Measure {
+        let Some(g) = self.book_at(index) else {
+            return Measure {
+                ratio: 1.5,
+                tag_lines: 0,
+            };
+        };
+        let known = self.shelves[self.tab]
+            .tag_lines
+            .borrow()
+            .get(index)
+            .copied()
+            .flatten();
+        let tag_lines = known.unwrap_or_else(|| {
+            let lines = self.tag_lines(g, width, tags);
+            if let Some(kept) = self.shelves[self.tab].tag_lines.borrow_mut().get_mut(index) {
+                *kept = Some(lines);
+            }
+            lines
+        });
+        Measure {
+            ratio: self.cover_ratio(g),
+            tag_lines,
+        }
+    }
+
+    fn open_index(&mut self) -> Option<usize> {
+        let Some(url) = self.active.as_ref().map(|g| g.url.clone()) else {
+            self.shelves[self.tab].opened = None;
+            return None;
+        };
+        if let Some(opened) = &self.shelves[self.tab].opened
+            && opened.url == url
         {
-            shelf.jump(i);
-            if !matches!(mode, Layout::Waterfall | Layout::Gallery) {
-                shelf
-                    .scroll
-                    .scroll_to_item_strict(shelf.selected / cols, ScrollStrategy::Top);
-            }
+            return opened.index;
+        }
+        let holds = |index: &usize| self.book_at(*index).is_some_and(|g| g.url == url);
+        let shelf = &self.shelves[self.tab];
+        let index = Some(shelf.selected)
+            .filter(holds)
+            .or_else(|| (0..shelf.items.len()).find(holds));
+        let shelf = &mut self.shelves[self.tab];
+        if let Some(index) = index {
+            shelf.selected = index;
+        }
+        shelf.opened = Some(Opened { url, index });
+        index
+    }
+
+    fn wall_spec(&self) -> Spec {
+        let layout = self.lib.view_mode(self.tab);
+        let pad = self.pad();
+        Spec {
+            layout,
+            left: pad,
+            width: (self.available - 2. * pad).max(1.),
+            cover: wall::cover_width(self.place().site().is_some(), self.lib.density, layout),
+            columns: self.lib.shelf_options.waterfall_columns,
+            titles: !self.lib.hide_titles,
+            tags: self.lib.card_tags,
+            days: self.tab == HISTORY,
+            lead: if self.active.is_some() { LEAD } else { 4. },
         }
     }
-    fn empty_shelf(&self, cx: &Context<Self>) -> AnyElement {
-        let t = self.theme();
-        let has_books = match self.tab {
-            4 => !self.lib.history.is_empty(),
-            5 => !self.lib.favorites.is_empty(),
-            6 => !self.lib.later.is_empty(),
-            _ => !self.lib.entries.is_empty(),
+
+    fn cover_shapes_changed(&self, spec: &Spec) -> bool {
+        if spec.layout != Layout::Waterfall {
+            return false;
+        }
+        let shelf = &self.shelves[self.tab];
+        let y = shelf.y();
+        shelf.plan.visible(y, y + self.viewport.1).any(|tile| {
+            self.book_at(tile.index)
+                .is_some_and(|g| (tile.width * self.cover_ratio(g) - tile.cover).abs() > 0.5)
+        })
+    }
+
+    fn plan_shelf(&mut self, open: Option<(usize, f32)>) {
+        let spec = self.wall_spec();
+        let planned = Planned {
+            spec,
+            locale: Locale::from_code(&self.lib.locale),
+            open,
         };
-        let filtered = has_books
-            && (!self.query.is_empty()
-                || self.query.source.is_some()
-                || self.shelves[self.tab].local.is_some());
-        let mut out = column()
-            .id("empty-shelf")
-            .size_full()
-            .gap_3()
-            .overflow_y_scroll()
-            .pt_3();
-        if self.tab == 1 {
-            let searching = Site::ALL
-                .iter()
-                .any(|s| matches!(self.catalog.state(*s), Some(SourceState::Loading)));
-            let started = Site::ALL.iter().any(|s| self.catalog.state(*s).is_some());
-            let label = if self.catalog.no_hits() {
-                "No results"
-            } else if searching {
-                "Searching…"
-            } else if !self.catalog.items().is_empty() {
-                "Results hidden by your rules"
-            } else if started {
-                "Check source status"
+        let shelf = &self.shelves[self.tab];
+        let changed = shelf.changed;
+        if !changed && shelf.planned == Some(planned) && !self.cover_shapes_changed(&spec) {
+            return;
+        }
+        let known = shelf
+            .planned
+            .is_some_and(|old| old.spec == spec && old.locale == planned.locale);
+        if changed || !known {
+            *shelf.tag_lines.borrow_mut() = vec![None; shelf.items.len()];
+        }
+        let plan = if self.home_rows() {
+            let sections: Vec<_> = shelf.sections.iter().map(home::Section::space).collect();
+            wall::home(
+                spec.left,
+                spec.width,
+                self.narrow(),
+                shelf.reading,
+                &sections,
+                open,
+            )
+        } else {
+            let groups: Vec<_> = if spec.days {
+                shelf.days.iter().map(|(_, books)| *books).collect()
             } else {
-                "Browse galleries"
+                vec![shelf.items.len()]
             };
-            out = out.child(heading(self.tr(label), 18.));
-            if !started {
-                out=out.child(self.feeds(cx)).child(meta("Type a title or choose a tag. Use ↑ ↓, Enter to include and Shift+Enter to exclude.",t));
-                if !self.lib.searches.is_empty() {
-                    out = out.child(self.saved_panel(cx));
+            let tags = if spec.layout == Layout::Detailed {
+                CardTags::All
+            } else {
+                spec.tags
+            };
+            wall::wall(&spec, &groups, open, |index, width| {
+                self.measure(index, width, tags)
+            })
+        };
+        let view = self.viewport.1 - BAR - if self.tab == 0 { 0. } else { 48. };
+        let strip = self.strip_height();
+        let shelf = &mut self.shelves[self.tab];
+        let y = shelf.y();
+        let kept = shelf.kept.take();
+        let was = shelf.planned.and_then(|planned| planned.open);
+        let anchor = shelf
+            .plan
+            .first_at(y)
+            .filter(|_| !changed)
+            .map(|tile| (tile.index, tile.top - y));
+        shelf.plan = Rc::new(plan);
+        shelf.planned = Some(planned);
+        shelf.changed = false;
+        match (was.map(|(index, _)| index), open.map(|(index, _)| index)) {
+            (None, Some(_)) => {
+                shelf.before = Some(y);
+                if let Some(y) = shelf.plan.opening(view, strip) {
+                    shelf.scroll_to(y);
                 }
-            } else if Site::ALL
-                .into_iter()
-                .any(|site| self.catalog.has_more(site))
-            {
-                let mut choices = row().flex_wrap();
-                for site in Site::ALL
-                    .into_iter()
-                    .filter(|site| self.catalog.has_more(*site))
+            }
+            (Some(old), Some(new)) if old != new => {
+                let end = shelf.plan.band.map(|band| band.top + band.height);
+                let beside = kept.zip(end).map(|(below, end)| (end - below).max(0.));
+                if let Some(y) = beside.or_else(|| shelf.plan.opening(view, strip)) {
+                    shelf.scroll_to(y);
+                }
+            }
+            (Some(_), None) => {
+                if let Some(y) = shelf.before.take() {
+                    shelf.scroll_to(y);
+                }
+            }
+            _ => {
+                if let Some((index, above)) = anchor
+                    && y > 0.
+                    && let Some(tile) = shelf.plan.tile(index)
                 {
-                    choices = choices.child(self.button(
-                        cx,
-                        format!("empty-next-{site:?}"),
-                        Secondary,
-                        format!("{} · {}", self.tr("More"), site.name()),
-                        move |s, _, _| {
-                            if let Some(request) = s.catalog.more(site) {
-                                s.send_request(request);
-                            }
-                        },
-                    ));
+                    shelf.scroll_to((tile.top - above).max(0.));
                 }
-                out = out.child(choices);
-            } else if !searching {
-                out = out.child(meta(
-                    "Change the terms or source, or clear the filters to start again.",
-                    t,
-                ));
             }
-        } else if self.tab == 4 && self.shelves[4].history.unavailable > 0 {
-            out = out
-                .child(heading("History page unavailable", 18.))
-                .child(meta(
-                    "These books are missing from Library. Restore them and retry this page.",
-                    t,
-                ));
-        } else {
-            let label = if filtered {
-                "No matching books"
-            } else {
-                match self.tab {
-                    4 => "No reading history",
-                    5 => "No favorites yet",
-                    6 => "Nothing saved for later",
-                    _ => "No books here yet",
-                }
-            };
-            out = out
-                .child(heading(self.tr(label), 24.))
-                .child(meta(
-                    if filtered {
-                        "Clear your filters or find a new book in Discover."
-                    } else {
-                        match self.tab {
-                            4 => "Open a page to keep your place here.",
-                            5 => "Use Favorite on a book to keep it here.",
-                            6 => "Choose Read later on a book to save it for another day.",
-                            _ => "Find a gallery or open a local folder or archive.",
-                        }
-                    },
-                    t,
-                ))
-                .child(
-                    row()
-                        .flex_wrap()
-                        .child(self.button(
-                            cx,
-                            "explore-books",
-                            Primary,
-                            "Discover galleries",
-                            |s, w, c| {
-                                s.navigate(1);
-                                s.input.focus_handle(c).focus(w, c);
-                            },
-                        ))
-                        .child(self.button(
-                            cx,
-                            "import-books",
-                            Quiet,
-                            "Add local books",
-                            |s, _, _| {
-                                s.navigate(7);
-                                s.settings.section = settings::Section::Storage;
-                            },
-                        )),
-                );
         }
-        out.into_any_element()
     }
-    fn dashboard(&self) -> bool {
-        self.tab == 0
-            && !self.lib.simple_home
-            && self.query.is_empty()
-            && self.query.source.is_none()
-    }
-    pub(super) fn render_collection(
-        &mut self,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        if self.search_tools != discover::Tools::View {
-            self.shelves[self.tab].preview = None;
+
+    pub(super) fn wall(&mut self, w: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let whole = self.available;
+        let split = self
+            .active
+            .as_ref()
+            .and_then(|_| self.lib.shelf_options.list_width(self.viewport));
+        let beside = split.is_some();
+        self.available = split.unwrap_or(whole);
+        self.refresh_shelf();
+        let index = self.open_index();
+        if self.active.is_some() && index.is_none() && !beside {
+            return self.lone_band(w, cx);
         }
-        if self.dashboard() {
-            self.prepare_home(None);
+        let open = index
+            .filter(|_| !beside)
+            .map(|index| (index, self.band_height() + self.strip_height()));
+        self.plan_shelf(open);
+        if open.is_some() && self.shelves[self.tab].plan.band.is_none() {
+            return self.lone_band(w, cx);
+        }
+        let list = if self.shelves[self.tab].items.is_empty() {
+            self.empty_wall(cx)
         } else {
-            self.prepare_shelf();
-        }
-        let mut out = column()
-            .relative()
-            .size_full()
-            .gap(px(8.))
-            .overflow_hidden()
-            .capture_any_mouse_up(cx.listener(|s, _, _, _| {
-                s.shelves[s.tab].press = None;
-            }))
-            .on_mouse_up_out(
-                MouseButton::Left,
-                cx.listener(|s, _, _, _| s.shelves[s.tab].press = None),
-            );
-        if self.active.is_none() {
-            let mut tools = row()
-                .w_full()
-                .flex_shrink_0()
-                .gap_1()
-                .child(div().min_w_0().flex_1().child(self.toolbar(cx)));
-            if self.lib.shelf_options.return_top {
-                tools = tools.child(self.icon_button(
-                    cx,
-                    "shelf-top",
-                    Icon::Up,
-                    "Return to top",
-                    |s, _, _| s.return_top(),
-                ));
-            }
-            out = out.child(tools);
-            if self.tab == 1 {
-                out = out
-                    .child(self.render_advanced(cx))
-                    .children(self.source_status(cx));
-            }
-            out = out.children(self.browse_controls(cx));
-        }
-        let body = if self.dashboard() {
-            self.home(cx)
-        } else if let Some(groups) = self.group_rows(cx) {
-            groups
-        } else if self.shelves[self.tab].items.is_empty() {
-            self.empty_shelf(cx)
-        } else {
-            if self.viewport.1 >= 510. {
-                out = out.child(self.collection_info(cx));
-            }
-            self.shelf_body(cx)
+            self.wall_body(w, cx)
         };
-        out.child(body)
-            .children(self.shelf_navigation(cx))
-            .children(self.shelf_overlay(cx))
+        if !beside {
+            return list;
+        }
+        let list_width = self.available;
+        self.available = whole - list_width;
+        let band = self.lone_band(w, cx);
+        let band_width = self.available;
+        self.available = whole;
+        div()
+            .relative()
+            .flex()
+            .size_full()
+            .min_h_0()
+            .on_mouse_move(cx.listener(move |s, e: &MouseMoveEvent, _, c| {
+                if let Some(origin) = s.collections.dragged
+                    && e.dragging()
+                {
+                    s.share_list((f32::from(e.position.x) - origin) / whole * 100.);
+                    c.notify();
+                }
+            }))
+            .capture_any_mouse_up(cx.listener(Self::finish_sharing))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::finish_sharing))
+            .child(div().w(px(list_width)).h_full().flex_shrink_0().child(list))
+            .child(div().w(px(band_width)).h_full().flex_shrink_0().child(band))
+            .child(self.divider(list_width, whole, cx))
             .into_any_element()
     }
-    fn prefetch(&self, indices: impl Iterator<Item = usize>) {
-        if !self.lib.shelf_options.prefetch || self.lib.no_images || self.lib.hide_covers {
-            return;
-        }
-        for g in indices.take(4).filter_map(|i| self.book_at(i)) {
-            self.image(g, 0);
+
+    fn share_list(&mut self, percent: f32) {
+        self.lib.shelf_options.split_percent = percent.round().clamp(25., 75.) as u8;
+    }
+
+    fn finish_sharing(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.collections.dragged.take().is_some() {
+            self.save();
+            cx.notify();
         }
     }
-    fn shelf_navigation(&mut self, cx: &Context<Self>) -> Option<AnyElement> {
-        if self.active.is_some() {
-            return None;
-        }
-        let shelf = &mut self.shelves[self.tab];
-        if !self.lib.shelf_options.bar.visible_after(shelf.direction) {
-            return None;
-        }
-        let focus = shelf.bar_focus.get_or_insert_with(|| cx.focus_handle());
-        let mut bar = row()
-            .id("shelf-navigation")
-            .role(Role::Navigation)
-            .aria_label("Bottom navigation")
-            .track_focus(focus)
-            .tab_stop(false)
-            .w_full()
-            .h(px(40.))
-            .flex_shrink_0()
-            .gap_1()
-            .justify_center();
+
+    fn divider(&self, list_width: f32, whole: f32, cx: &Context<Self>) -> AnyElement {
         let t = self.theme();
-        let show_names = self.available >= 896.;
-        for tab in self.ordered_tabs().into_iter().chain([7]) {
-            let (name, icon) = NAV[tab];
-            let name = self.tr(name);
-            let selected = self.tab == tab;
-            let item = self
-                .trigger(
-                    format!("bottom-nav-{tab}"),
-                    format!("{name} · Ctrl+{}", tab + 1),
-                    cx,
-                    move |s, w, c| {
-                        if s.tab != tab {
-                            s.navigate(tab);
-                        }
-                        s.focus.focus(w, c);
-                    },
-                )
-                .aria_selected(selected)
-                .aria_keyshortcuts(format!("Control+{}", tab + 1))
-                .flex()
-                .items_center()
-                .justify_center()
-                .gap_1()
-                .h(px(40.))
-                .min_w(px(32.))
-                .flex_1()
-                .max_w(px(if show_names { 144. } else { 64. }))
-                .rounded(px(6.))
-                .text_color(rgb(t.muted))
-                .when(selected, |d| {
-                    d.bg(rgb(t.selection))
-                        .text_color(rgb(t.ink))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(div().w(px(3.)).h(px(18.)).rounded_full().bg(rgb(t.primary)))
-                })
-                .hover(move |d| d.bg(rgb(t.surface_2)).text_color(rgb(t.ink)))
-                .child(icon.draw(16., if selected { t.primary } else { t.muted }))
-                .when(show_names, |d| {
-                    d.child(div().min_w_0().truncate().child(name))
-                });
-            bar = bar.child(item);
-        }
-        Some(bar.into_any_element())
+        let percent = (list_width / whole * 100.).round();
+        div()
+            .id("split-divider")
+            .accessibility_id("split-divider")
+            .role(Role::Slider)
+            .aria_label(self.tr("List width"))
+            .aria_numeric_value(f64::from(percent))
+            .aria_min_numeric_value(25.)
+            .aria_max_numeric_value(75.)
+            .aria_orientation(Orientation::Horizontal)
+            .focusable()
+            .tab_stop(true)
+            .absolute()
+            .left(px(list_width - DIVIDER / 2.))
+            .top_0()
+            .w(px(DIVIDER))
+            .h_full()
+            .cursor_col_resize()
+            .border_2()
+            .border_color(transparent_black())
+            .focus_visible(move |d| d.border_color(rgb(t.accent)))
+            .hover(move |d| d.bg(rgb(t.hover)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |s, e: &MouseDownEvent, _, c| {
+                    s.collections.dragged = Some(f32::from(e.position.x) - list_width);
+                    c.stop_propagation();
+                }),
+            )
+            .on_key_down(cx.listener(move |s, e: &KeyDownEvent, _, c| {
+                let step = match e.keystroke.key.as_str() {
+                    "left" => -5.,
+                    "right" => 5.,
+                    _ => return,
+                };
+                s.share_list(percent + step);
+                s.save();
+                c.stop_propagation();
+                c.notify();
+            }))
+            .into_any_element()
     }
-    fn shelf_scroll(
+
+    fn lone_band(&mut self, w: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let height = self.band_height();
+        let band = self.book_band(w, cx);
+        column()
+            .id("lone-book")
+            .size_full()
+            .min_h_0()
+            .pt(px(LEAD))
+            .overflow_y_scroll()
+            .child(div().flex_1().flex_shrink_0().min_h(px(height)).child(band))
+            .children(self.book_strip(cx))
+            .into_any_element()
+    }
+
+    fn wall_body(&mut self, w: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        self.covers.drawn_again();
+        let t = self.theme();
+        let rows = self.home_rows();
+        let layout = self.lib.view_mode(self.tab);
+        let shelf = &self.shelves[self.tab];
+        let plan = shelf.plan.clone();
+        let handle = shelf.scroll.clone();
+        let scrolls = handle.max_offset().y > px(0.);
+        let shown = f32::from(handle.bounds().size.height);
+        let view = if shown > 0. { shown } else { self.viewport.1 };
+        let y = shelf.y().min((plan.height - view).max(0.));
+        let (from, to) = (y - OVERSCAN, y + self.viewport.1 + OVERSCAN);
+        let mut body = div().relative().w_full().flex_shrink_0().h(px(plan.height));
+        for head in plan
+            .heads
+            .iter()
+            .filter(|head| head.top + wall::HOME_HEAD > from && head.top < to)
+        {
+            body = body.child(
+                div()
+                    .absolute()
+                    .left(px(head.left))
+                    .top(px(head.top))
+                    .w(px(head.width))
+                    .child(if rows {
+                        self.home_head(head.index, cx)
+                    } else {
+                        self.day_head(head.index)
+                    }),
+            );
+        }
+        for tile in plan.visible(from, to) {
+            if let Some(g) = self.book_at(tile.index) {
+                body = body.child(if rows {
+                    self.home_tile(g, tile, cx)
+                } else {
+                    self.wall_tile(g, tile, layout, cx)
+                });
+            }
+        }
+        if self.lib.shelf_options.prefetch {
+            for tile in plan.nearby(from, to, self.viewport.1) {
+                if let Some(g) = self.book_at(tile.index) {
+                    let width = match layout {
+                        Layout::List => 46.,
+                        Layout::Detailed => wall::DETAIL_COVER.0,
+                        _ => tile.width.max(tile.cover / 1.5),
+                    };
+                    self.picture_at(g, 0, width);
+                }
+            }
+        }
+        if let Some(band) = plan
+            .band
+            .filter(|band| band.top + band.height > from && band.top - LEAD < to)
+        {
+            let book = self.book_band(w, cx);
+            let strip = self.strip_height();
+            let end = band.top + band.height;
+            let covers = (end > from && end - strip < to)
+                .then(|| self.book_strip(cx))
+                .flatten();
+            body = body
+                .child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top(px(band.top))
+                        .w_full()
+                        .h(px(band.height))
+                        .block_mouse_except_scroll()
+                        .bg(rgb(t.raised))
+                        .child(div().w_full().h(px(band.height - strip)).child(book))
+                        .children(covers),
+                )
+                .child(
+                    svg()
+                        .data(b"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 12'><path d='M0 12L14 0l14 12z'/></svg>")
+                        .absolute()
+                        .left(px(band.pointer - 14.))
+                        .top(px(band.top - 12.))
+                        .w(px(28.))
+                        .h(px(12.))
+                        .text_color(rgb(t.raised)),
+                );
+        }
+        self.shelves[self.tab].scrolls = scrolls;
+        let pad = self.pad();
+        let far = wall::offers_top(
+            self.lib.shelf_options.return_top,
+            self.active.is_some(),
+            y,
+            view,
+        );
+        column()
+            .relative()
+            .size_full()
+            .min_h_0()
+            .capture_any_mouse_up(cx.listener(|s, _, _, _| s.collections.hold = None))
+            .when(!rows && layout == Layout::List, |d| {
+                d.child(self.list_head())
+            })
+            .child(
+                div()
+                    .id(("wall", self.tab))
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&handle)
+                    .on_scroll(self.wheel(handle.clone(), cx))
+                    .child(body),
+            )
+            .when(far, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .right(px(pad))
+                        .bottom(px(16.))
+                        .rounded(px(4.))
+                        .bg(rgb(t.raised))
+                        .child(self.icon_button(
+                            cx,
+                            "wall-top",
+                            Icon::Up,
+                            "Back to the top",
+                            |s, w, c| {
+                                let shelf = &mut s.shelves[s.tab];
+                                shelf.scroll_to(0.);
+                                shelf.selected = 0;
+                                shelf.marked = false;
+                                s.focus.focus(w, c);
+                            },
+                        )),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn wheel(
         &self,
         handle: ScrollHandle,
         cx: &Context<Self>,
-    ) -> impl Fn(&ScrollEvent, &mut Window, &mut App) + 'static {
+    ) -> impl Fn(&ScrollEvent, &mut Window, &mut App) + use<> {
         let rate = self.lib.reader.wheel_scale();
-        cx.listener(move |s, e: &ScrollEvent, w, c| {
+        let desk = cx.weak_entity();
+        move |e, w, cx| {
             let delta = e.delta.pixel_delta(w.line_height());
-            if delta.y == px(0.) {
-                return;
-            }
+            let _ = desk.update(cx, |s, c| {
+                s.collections.hold = None;
+                if delta.y != px(0.) && delta.y.abs() >= delta.x.abs() {
+                    let direction = if delta.y < px(0.) {
+                        ShelfScroll::Down
+                    } else {
+                        ShelfScroll::Up
+                    };
+                    s.turn_bar(direction, w, c);
+                }
+            });
             if rate != 1. && !e.delta.precise() {
                 let mut offset = handle.offset();
-                offset.y += delta.y * (rate - 1.);
+                offset.y += e.delta.pixel_delta(w.line_height()).y * (rate - 1.);
                 handle.set_offset(offset);
-            }
-            if handle.max_offset().y <= px(0.) || delta.x.abs() > delta.y.abs() {
-                return;
-            }
-            let mode = s.lib.shelf_options.bar;
-            let shelf = &mut s.shelves[s.tab];
-            let was_visible = mode.visible_after(shelf.direction);
-            shelf.direction = Some(if delta.y < px(0.) {
-                ShelfScroll::Down
-            } else {
-                ShelfScroll::Up
-            });
-            if mode.visible_after(shelf.direction) != was_visible {
-                if was_visible
-                    && shelf
-                        .bar_focus
-                        .as_ref()
-                        .is_some_and(|focus| focus.contains_focused(w, c))
-                {
-                    s.focus.focus(w, c);
-                }
-                c.notify();
-            }
-        })
-    }
-    fn shelf_body(&self, cx: &Context<Self>) -> AnyElement {
-        let mode = self.shelf_layout();
-        let shelf = &self.shelves[self.tab];
-        match mode {
-            Layout::Gallery => self.gallery_view(cx),
-            Layout::Waterfall => self.waterfall(cx),
-            _ => {
-                let count = shelf.items.len().div_ceil(shelf.columns);
-                uniform_list(
-                    ("shelf", self.tab),
-                    count,
-                    cx.processor(move |s, range: std::ops::Range<usize>, _, c| {
-                        let end = range.end * s.shelves[s.tab].columns;
-                        let rows = range.map(|idx| s.shelf_row(idx, mode, c)).collect();
-                        if mode != Layout::Flat {
-                            s.prefetch(end..end + 4);
-                        }
-                        rows
-                    }),
-                )
-                .with_width_from_item(Some(shelf.top_index()))
-                .on_scroll(self.shelf_scroll(shelf.scroll.0.borrow().base_handle.clone(), cx))
-                .track_scroll(&shelf.scroll)
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .into_any_element()
             }
         }
     }
+
+    fn empty_wall(&self, cx: &Context<Self>) -> AnyElement {
+        let pad = self.pad();
+        let around = |content: AnyElement| {
+            column()
+                .id("empty-wall")
+                .size_full()
+                .overflow_y_scroll()
+                .px(px(pad))
+                .pb(px(40.))
+                .child(content)
+                .into_any_element()
+        };
+        if let Some(site) = self.place().site() {
+            if self.site_books(site).is_empty() {
+                return div().size_full().into_any_element();
+            }
+            return around(self.message(
+                cx,
+                "Your rules hide every book here",
+                "Go to the next page, or change what is blocked in Settings.",
+                None,
+                vec![
+                    self.button(cx, "open-blocked", Primary, "Open Settings", |s, w, c| {
+                        s.visit(Place::Settings.tab(), w, c)
+                    }),
+                ],
+            ));
+        }
+        let shelf = &self.shelves[self.tab];
+        let open = |id: &'static str, label: &'static str, tab: usize| {
+            self.button(cx, id, Primary, label, move |s, w, c| s.visit(tab, w, c))
+        };
+        let sites = || {
+            vec![
+                open("empty-exhentai", "Open ExHentai", 1),
+                open("empty-nhentai", "Open nhentai", 8),
+            ]
+        };
+        if self.tab != 0 && shelf.facets.held > 0 {
+            return around(self.message(
+                cx,
+                "No book fits these filters",
+                "Take one away, or search for something else.",
+                None,
+                vec![self.button(
+                    cx,
+                    "clear-filters",
+                    Primary,
+                    "Show all books",
+                    Self::clear_library_filters,
+                )],
+            ));
+        }
+        let import = |label: &'static str| {
+            self.action(cx, "empty-import", Primary, Icon::Plus, label, |s, w, c| {
+                s.visit(9, w, c)
+            })
+        };
+        let (title, text, actions) = match (self.tab, self.shelf_view()) {
+            (FOLDERS, _) => (
+                "No folders yet",
+                "Folders you import keep their name here, with every book in them.",
+                vec![import("Import folders or ZIP files")],
+            ),
+            (_, LibraryView::Reading) => (
+                "No book is open halfway",
+                "Start any book and it waits here at the page you left.",
+                vec![open("empty-library", "Open the library", 2)],
+            ),
+            (_, LibraryView::History) => (
+                "Nothing read yet",
+                "Every book you read is listed here by day.",
+                sites(),
+            ),
+            (_, LibraryView::Favorites) => (
+                "No favorites yet",
+                "Choose Favorite on any book, or press V while a cover is selected.",
+                sites(),
+            ),
+            (_, LibraryView::Later) => (
+                "Nothing saved for later",
+                "Choose Later on any book, or press L while a cover is selected.",
+                sites(),
+            ),
+            _ => {
+                let mut actions = vec![import("Import folders or ZIP files")];
+                actions.extend(sites());
+                (
+                    "Your library is empty",
+                    "Open a site, or add the books you already have.",
+                    actions,
+                )
+            }
+        };
+        around(self.message(cx, title, text, None, actions))
+    }
+
+    fn open_card(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.collections.held) {
+            return;
+        }
+        let Some(g) = self.book_at(index).cloned() else {
+            return;
+        };
+        let shelf = &mut self.shelves[self.tab];
+        shelf.selected = index;
+        shelf.marked = true;
+        if self.active.as_ref().is_some_and(|open| open.url == g.url) {
+            self.active = None;
+            self.reset_detail();
+            self.revealed = None;
+            self.lift(&g);
+            self.focus.focus(w, cx);
+        } else {
+            self.shelves[self.tab].opened = Some(Opened {
+                url: g.url.clone(),
+                index: Some(index),
+            });
+            self.details(g, w, cx);
+        }
+    }
+
+    fn read_card(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(g) = self.book_at(index).cloned() {
+            let page = self.page_of(&g).max(1);
+            let shelf = &mut self.shelves[self.tab];
+            shelf.selected = index;
+            shelf.marked = true;
+            self.open_reader(g, page, w, cx);
+        }
+    }
+
+    fn card_menu(
+        &mut self,
+        index: usize,
+        place: Option<Point<Pixels>>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(g) = self.book_at(index).cloned() else {
+            return;
+        };
+        let shelf = &mut self.shelves[self.tab];
+        shelf.selected = index;
+        shelf.marked = true;
+        let place = place.unwrap_or_else(|| {
+            let origin = shelf.scroll.bounds().origin;
+            let (left, top) = shelf
+                .plan
+                .tile(index)
+                .map_or((0., 0.), |tile| (tile.left + 24., tile.top + 24.));
+            point(
+                origin.x + px(left),
+                origin.y + px((top - shelf.y()).max(0.)),
+            )
+        });
+        self.book_menu(g, place, w, cx);
+    }
+
+    fn keep_card(&mut self, g: &Gallery, favorite: bool) {
+        self.lib.keep(g);
+        let list = if favorite {
+            &mut self.lib.favorites
+        } else {
+            &mut self.lib.later
+        };
+        toggle(list, g.url.clone());
+        self.invalidate();
+        self.save();
+    }
+
+    fn card_key(
+        &mut self,
+        index: usize,
+        e: &KeyDownEvent,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let key = e.keystroke.key.as_str();
+        let mods = e.keystroke.modifiers;
+        let menu = key == "f10" && mods.shift || key == "menu";
+        let copy = key == "c" && (mods.control || mods.platform);
+        let plain = mods == Modifiers::default();
+        if e.is_held || !(menu || copy || plain && matches!(key, "v" | "l")) {
+            return false;
+        }
+        if menu {
+            self.card_menu(index, None, w, cx);
+            return true;
+        }
+        let Some(g) = self.book_at(index).cloned() else {
+            return false;
+        };
+        if copy {
+            if g.site == Site::Local {
+                return false;
+            }
+            self.status = if copy_text(&g.url, cx) {
+                "Gallery link copied."
+            } else {
+                CLIPBOARD_BUSY
+            }
+            .into();
+        } else {
+            self.keep_card(&g, key == "v");
+        }
+        true
+    }
+
     pub(super) fn shelf_key(
         &mut self,
         e: &KeyDownEvent,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let mods = e.keystroke.modifiers;
-        if !self.focus.is_focused(w)
-            || mods.alt
-            || mods.control
-            || mods.platform
-            || mods.shift
-            || self.dashboard()
-            || self.shelves[self.tab].browsing_groups()
-        {
+        let shelf = &self.shelves[self.tab];
+        if !self.focus.is_focused(w) || shelf.items.is_empty() {
             return false;
         }
-        let shelf = &mut self.shelves[self.tab];
-        let n = shelf.items.len();
-        if n == 0 {
+        let opened = shelf.opened.as_ref().and_then(|opened| opened.index);
+        let selected = opened
+            .filter(|_| self.active.is_some())
+            .unwrap_or(shelf.selected);
+        let chosen = shelf.marked || self.active.is_some();
+        if chosen && self.card_key(selected, e, w, cx) {
+            return true;
+        }
+        if e.keystroke.modifiers != Modifiers::default() {
             return false;
         }
-        let i = shelf.selected;
-        let k = shelf.columns.max(1);
-        let next = match e.keystroke.key.as_str() {
-            "left" if i > 0 => i - 1,
-            "right" if i + 1 < n => i + 1,
-            "up" => i.saturating_sub(k),
-            "down" => i + k,
-            "home" => 0,
-            "end" => n - 1,
-            "pageup" => i.saturating_sub(k * 3),
-            "pagedown" => i + k * 3,
-            "enter" | "space" => {
-                if let Some(g) = self.book_at(i).cloned() {
-                    if e.keystroke.key == "space" && g.pages > 0 {
-                        let p = self.position(&g);
-                        self.open_reader(g, p, w, cx);
-                    } else {
-                        self.details(g, w, cx);
-                    }
+        let key = e.keystroke.key.as_str();
+        match key {
+            "enter" | "space" if chosen && !e.is_held => {
+                if key == "space" {
+                    self.read_card(selected, w, cx);
+                } else {
+                    self.open_card(selected, w, cx);
                 }
                 return true;
             }
+            "left" | "right" | "up" | "down" | "home" | "end" | "pageup" | "pagedown" => (),
             _ => return false,
+        }
+        let next = if chosen {
+            self.shelves[self.tab].plan.step(selected, key)
+        } else {
+            let shelf = &self.shelves[self.tab];
+            shelf.plan.first_at(shelf.y()).map(|tile| tile.index)
         };
-        shelf.jump(next);
-        if shelf.selected != i
-            && matches!(
-                e.keystroke.key.as_str(),
-                "up" | "down" | "home" | "end" | "pageup" | "pagedown"
-            )
-        {
-            shelf.direction = Some(if shelf.selected > i {
-                ShelfScroll::Down
-            } else {
-                ShelfScroll::Up
-            });
+        let Some(next) = next else {
+            return true;
+        };
+        if self.active.is_some() {
+            self.open_card(next, w, cx);
+        } else {
+            self.shelves[self.tab].select(next);
+            if next != selected {
+                let direction = if next > selected {
+                    ShelfScroll::Down
+                } else {
+                    ShelfScroll::Up
+                };
+                self.turn_bar(direction, w, cx);
+            }
         }
         true
     }
-    fn measured_cover(
-        &self,
-        g: &Gallery,
-        width: f32,
-        height: f32,
-        origin: Rc<Cell<Option<Bounds<Pixels>>>>,
-    ) -> Div {
-        div()
-            .flex_shrink_0()
-            .w(px(width))
-            .h(px(height))
-            .on_children_prepainted(move |bounds, _, _| origin.set(bounds.first().copied()))
-            .child(self.cover(g, width, height))
-    }
-    pub(super) fn cover_frame(
-        &self,
-        g: &Gallery,
-        width: f32,
-        height: f32,
-        origin: Rc<Cell<Option<Bounds<Pixels>>>>,
-    ) -> Div {
-        let t = self.theme();
-        let p = self.position(g);
-        let scrim = 0x110f0d;
-        let ink = 0xf5f0e6;
-        let offline = self.offline(g);
-        let mut frame = div()
-            .relative()
-            .flex_shrink_0()
-            .w(px(width))
-            .h(px(height))
-            .rounded(px(6.))
-            .overflow_hidden()
-            .border_1()
-            .border_color(rgb(t.rule))
-            .bg(rgb(t.surface_1))
-            .child(self.measured_cover(g, width, height, origin));
-        if self.tab == 1 {
-            let mut tl = row()
-                .absolute()
-                .top(px(6.))
-                .left(px(6.))
-                .gap(px(4.))
-                .child(cover_badge(site_short(g.site), scrim, ink));
-            if offline {
-                tl = tl.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .px(px(4.))
-                        .py(px(2.))
-                        .rounded(px(4.))
-                        .bg(rgb(scrim))
-                        .child(Icon::Check.draw(11., 0xe86b56)),
-                );
-            }
-            frame = frame.child(tl);
-        } else if offline {
-            frame = frame.child(
-                div()
-                    .absolute()
-                    .top(px(6.))
-                    .left(px(6.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .px(px(4.))
-                    .py(px(2.))
-                    .rounded(px(4.))
-                    .bg(rgb(scrim))
-                    .child(Icon::Check.draw(11., 0xe86b56)),
-            );
-        }
-        frame = frame.child(
-            div()
-                .absolute()
-                .top(px(6.))
-                .right(px(6.))
-                .child(cover_badge(g.language_code(), scrim, ink)),
-        );
-        if g.pages > 0 {
-            frame = frame.child(
-                div()
-                    .absolute()
-                    .bottom(px(if p > 0 { 7. } else { 6. }))
-                    .right(px(6.))
-                    .child(cover_badge(format!("{}p", g.pages), scrim, ink)),
-            );
-        }
-        if p > 0 && g.pages > 0 {
-            let fraction = p.min(g.pages) as f32 / g.pages as f32;
-            frame = frame.child(
-                div()
-                    .absolute()
-                    .bottom_0()
-                    .left_0()
-                    .right_0()
-                    .h(px(3.))
-                    .bg(rgba(0x110f0dcc))
-                    .child(div().h_full().w(relative(fraction)).bg(rgb(t.primary))),
-            );
-        }
-        frame
-    }
-    pub(super) fn card_tags(
-        &self,
-        g: &Gallery,
-        scope: &str,
-        limit: usize,
-        cx: &Context<Self>,
-    ) -> Div {
-        let t = self.theme();
-        let (tags, rest) = g.curated_tags(limit);
-        let wrap = scope.starts_with("home-") || scope == "feature";
-        let mut strip = row()
-            .gap(px(4.))
-            .w_full()
-            .overflow_hidden()
-            .when(wrap, |d| d.flex_wrap());
-        for tag in tags {
-            let picked = tag.clone();
-            let label = self.tag_label(tag);
-            strip = strip.child(self.tag_chip(
-                cx,
-                format!("{scope}-tag-{}-{}:{}", g.url, tag.kind, tag.name),
-                tag,
-                label,
-                TagTone::Normal,
-                move |s, w, c| s.follow_tag(picked.clone(), w, c),
-            ));
-        }
-        if rest > 0 {
-            strip = strip.child(
-                div()
-                    .px(px(5.))
-                    .py(px(2.))
-                    .rounded(px(5.))
-                    .bg(rgb(t.surface_2))
-                    .text_color(rgb(t.muted))
-                    .text_size(px(10.))
-                    .line_height(px(14.))
-                    .flex_shrink_0()
-                    .child(format!("+{rest}")),
-            );
-        }
-        strip
-    }
-    fn remember_card(&mut self, url: &str) {
-        if !self.dashboard()
-            && let Some(index) = self.shelves[self.tab]
-                .items
-                .iter()
-                .position(|i| self.data().get(*i).is_some_and(|g| g.url == url))
-        {
-            let shelf = &mut self.shelves[self.tab];
-            shelf.selected = index;
-            shelf.highlight = true;
-        }
-    }
-    fn item_action(
-        &self,
-        g: &Gallery,
-        scope: &str,
-        origin: Rc<Cell<Option<Bounds<Pixels>>>>,
-        cx: &Context<Self>,
-    ) -> Stateful<Div> {
-        let item = g.clone();
-        let caption = self.book_title(g);
-        let t = self.theme();
-        let card = self
-            .trigger(format!("{scope}-{}", g.url), caption, cx, move |s, w, c| {
-                if s.shelves[s.tab].overlay.is_some() {
-                    return;
-                }
-                s.remember_card(&item.url);
-                s.cover_origin = origin.get();
-                s.details(item.clone(), w, c);
-            })
-            .hover(move |h| h.bg(rgb(t.surface_1)))
-            .active(move |h| h.bg(rgb(t.selection)));
-        self.card_menu(card, g, cx)
-    }
-    fn read_action(&self, g: &Gallery, scope: &str, cx: &Context<Self>) -> AnyElement {
-        if g.pages == 0 {
-            return meta("Pages unavailable", self.theme()).into_any_element();
-        }
-        let p = self.position(g);
-        let book = g.clone();
-        self.button(
-            cx,
-            format!("read-{scope}-{}", g.url),
-            if p > 0 { Primary } else { Secondary },
-            if p > 0 { "Resume" } else { "Read" },
-            move |s, w, c| {
-                s.remember_card(&book.url);
-                s.open_reader(book.clone(), p.max(1), w, c);
-            },
-        )
-    }
-    fn folio(&self, g: &Gallery) -> String {
-        let p = self.position(g);
-        if g.pages == 0 {
-            "Unknown length".into()
-        } else if p == 0 {
-            format!("{} pp", g.pages)
-        } else {
-            format!("{p} / {}", g.pages)
-        }
-    }
-    fn grid_tile(
-        &self,
-        g: &Gallery,
-        scope: &str,
-        width: f32,
-        height: f32,
-        selected: bool,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let t = self.theme();
-        let origin = Rc::new(Cell::new(None));
-        let mut tile = self
-            .item_action(g, scope, origin.clone(), cx)
-            .w(px(width))
-            .flex_shrink_0()
-            .flex()
-            .flex_col()
-            .gap(px(5.))
-            .rounded(px(8.))
-            .aria_selected(selected)
-            .when(selected, |d| d.bg(rgb(t.selection)))
-            .child(self.cover_frame(g, width - 4., height, origin));
-        let caption = self.book_title(g);
-        tile = tile.child(
-            title(caption)
-                .line_clamp(2)
-                .when(scope != "flow", |d| d.h(px(40.))),
-        );
-        let author = g
-            .artist()
-            .or_else(|| {
-                g.tags
-                    .iter()
-                    .find(|tag| tag.kind == "group")
-                    .map(|tag| tag.name.as_str())
-            })
-            .unwrap_or(g.site.name());
-        let labels = row()
-            .w_full()
-            .gap_1()
-            .child(meta(author.to_owned(), t).truncate().min_w_0().flex_1())
-            .child(
-                folio_num(self.folio(g), 12.)
-                    .text_color(rgb(t.muted))
-                    .flex_shrink_0(),
-            );
-        tile = tile.child(labels);
-        if self.lib.show_tags && !g.tags.is_empty() {
-            tile = tile.child(self.card_tags(g, scope, 3, cx));
-        }
-        tile.into_any_element()
-    }
-    fn shelf_row(&self, row_index: usize, mode: Layout, cx: &Context<Self>) -> AnyElement {
-        let shelf = &self.shelves[self.tab];
-        let width = shelf.cell_width;
-        let first = row_index * shelf.columns;
-        if mode == Layout::Grid {
-            let height = (width - 4.) * 1.5;
-            let mut tiles = row()
-                .items_start()
-                .w_full()
-                .gap(px(theme::GUTTER))
-                .h(px(height + 88. + if self.lib.show_tags { 28. } else { 0. }));
-            for i in first..first + shelf.columns {
-                if let Some(g) = self.book_at(i) {
-                    tiles = tiles.child(self.grid_tile(
-                        g,
-                        "grid",
-                        width,
-                        height,
-                        shelf.highlight && shelf.selected == i,
-                        cx,
-                    ));
-                }
-            }
-            return tiles.into_any_element();
-        }
-        let Some(g) = self.book_at(first) else {
-            return div().into_any_element();
-        };
-        let flat = mode == Layout::Flat;
-        let t = self.theme();
-        let origin = Rc::new(Cell::new(None));
-        let selected = shelf.highlight && shelf.selected == first;
-        let preview = || {
-            div()
-                .rounded(px(4.))
-                .overflow_hidden()
-                .border_1()
-                .border_color(rgb(t.rule))
-                .flex_shrink_0()
-                .child(self.measured_cover(g, 40., 60., origin.clone()))
-        };
-        let mut content = column().flex_1().gap(px(2.)).child(
-            title(self.book_title(g)).line_clamp(if flat || self.lib.show_tags { 1 } else { 2 }),
-        );
-        let detail = [g.artist(), g.effective_language()]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(" · ");
-        if shelf.panel_width < 480. && !flat {
-            content = content.child(meta(g.site.name(), t).truncate());
-        } else if !flat && !detail.is_empty() {
-            content = content.child(meta(detail, t).truncate());
-        }
-        if self.lib.show_tags && !g.tags.is_empty() {
-            content = content.child(self.card_tags(g, "list", 4, cx));
-        }
-        let mut line = self
-            .item_action(g, "list", origin.clone(), cx)
-            .aria_selected(selected)
-            .flex()
-            .items_center()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .px(px(6.))
-            .rounded(px(6.))
-            .gap_3()
-            .when(selected, |d| d.bg(rgb(t.selection)));
-        if !flat && !self.lib.right_cover {
-            line = line.child(preview());
-        } else if !flat {
-            line = line.child(content).child(preview());
-            content = column();
-        }
-        if flat || !self.lib.right_cover {
-            line = line.child(content);
-        }
-        let progress = column()
-            .w(px(if shelf.panel_width < 600. { 72. } else { 114. }))
-            .gap_1()
-            .child(folio_num(self.folio(g), 13.))
-            .child(meter(self.position(g), g.pages, t));
-        line = line
-            .when(flat || shelf.panel_width >= 480., |d| {
-                d.child(meta(g.site.name(), t).w(px(80.)))
-            })
-            .child(progress)
-            .when(shelf.panel_width > 550., |d| {
-                d.child(
-                    meta(
-                        if self.offline(g) {
-                            "Offline"
-                        } else if g.site == Site::Local {
-                            "Missing"
-                        } else {
-                            "Online"
-                        },
-                        t,
-                    )
-                    .w(px(58.)),
-                )
-            });
-        let mut full = row()
-            .w_full()
-            .h(px(if flat {
-                if self.lib.show_tags { 62. } else { 44. }
-            } else if self.lib.show_tags {
-                88.
-            } else {
-                76.
-            }))
-            .child(line)
-            .child(
-                row()
-                    .w(px(if shelf.panel_width < 500. { 96. } else { 120. }))
-                    .justify_end()
-                    .flex_shrink_0()
-                    .child(self.read_action(g, "list", cx)),
-            );
-        if matches!(self.tab, 4..=6) {
-            let url = g.url.clone();
-            full = full.child(self.icon_button(
-                cx,
-                format!("off-shelf-{url}"),
-                Icon::Close,
-                format!("Remove from {}", NAV[self.tab].0),
-                move |s, _, _| {
-                    let items = match s.tab {
-                        4 => &mut s.lib.history,
-                        5 => &mut s.lib.favorites,
-                        _ => &mut s.lib.later,
-                    };
-                    items.retain(|u| u != &url);
-                    s.invalidate();
-                    s.save();
-                },
-            ));
-        }
-        full.into_any_element()
-    }
-    fn featured(&self, g: &Gallery, width: f32, cx: &Context<Self>) -> AnyElement {
-        let t = self.theme();
-        let origin = Rc::new(Cell::new(None));
-        let cover = self
-            .item_action(g, "feature", origin.clone(), cx)
-            .flex_shrink_0()
-            .rounded(px(6.))
-            .child(self.cover_frame(g, width, width * 1.5, origin));
-        let book = g.clone();
-        let p = self.position(g);
-        let detail = [Some(g.site.name()), g.artist(), g.effective_language()]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join("  ·  ");
-        let tags = self.card_tags(g, "feature", 5, cx);
-        let info = column()
-            .flex_1()
-            .max_w(px(492.))
-            .gap(px(if self.viewport.1 < 550. { 4. } else { 10. }))
-            .child(
-                heading(
-                    self.book_title(g),
-                    if self.available > 800. { 26. } else { 20. },
-                )
-                .line_clamp(2),
-            )
-            .child(meta(detail, t).truncate())
-            .when(!g.tags.is_empty(), |d| d.child(tags))
-            .child(
-                row()
-                    .child(folio_num(self.folio(g), 14.))
-                    .child(div().flex_1().max_w(px(180.)).child(meter(p, g.pages, t)))
-                    .when(self.offline(g), |d| {
-                        d.child(meta("Offline", t).text_color(rgb(t.primary)))
-                    }),
-            )
-            .child(
-                row()
-                    .flex_wrap()
-                    .child(self.read_action(g, "feature", cx))
-                    .child(self.button(
-                        cx,
-                        "featured-details",
-                        Secondary,
-                        "Details",
-                        move |s, w, c| s.details(book.clone(), w, c),
-                    )),
-            );
-        row()
-            .gap(px(24.))
-            .w_full()
-            .flex_shrink_0()
-            .child(cover)
-            .child(info)
-            .into_any_element()
-    }
-    fn gallery_view(&self, cx: &Context<Self>) -> AnyElement {
-        let t = self.theme();
-        let shelf = &self.shelves[self.tab];
-        let Some(book) = self.book_at(shelf.selected) else {
-            return self.empty_shelf(cx);
-        };
-        let compact = self.viewport.1 < 550.;
-        let width = if compact {
-            ((self.viewport.1 - 234.) / 1.5).clamp(80., 156.)
-        } else {
-            ((self.viewport.1 - 355.) / 1.5).clamp(126., 300.)
-        }
-        .min(self.available * 0.38);
-        let thumb = if compact { 40. } else { 72. };
-        let total = shelf.items.len();
-        let selected = shelf.selected;
-        let count = ((self.available - 90.) / (thumb + 12.))
-            .floor()
-            .clamp(2., 24.) as usize;
-        let start = selected
-            .saturating_sub(count / 2)
-            .min(total.saturating_sub(count));
-        let mut strip = row().flex_shrink_0().gap_2().child(self.icon_button(
-            cx,
-            "gallery-prev",
-            Icon::Left,
-            "Previous book",
-            move |s, _, _| {
-                s.shelves[s.tab].jump(if selected == 0 {
-                    total - 1
+
+    fn day_text(&self, day: Day) -> String {
+        const MONTHS: [&str; 12] = [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December",
+        ];
+        match day {
+            Day::Today => self.tr("Today").to_owned(),
+            Day::Yesterday => self.tr("Yesterday").to_owned(),
+            Day::Earlier => self.tr("Earlier").to_owned(),
+            Day::Date { day, month, year } => {
+                let pattern = if year.is_some() {
+                    "{day} {month} {year}"
                 } else {
-                    selected - 1
-                })
-            },
-        ));
-        for i in start..(start + count).min(total) {
-            if let Some(g) = self.book_at(i) {
-                strip = strip.child(
-                    self.card_menu(
-                        self.trigger(
-                            format!("film-{}", g.url),
-                            self.book_title(g),
-                            cx,
-                            move |s, _, _| {
-                                if s.shelves[s.tab].overlay.is_none() {
-                                    s.shelves[s.tab].jump(i);
-                                }
-                            },
-                        ),
-                        g,
-                        cx,
-                    )
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .w(px(thumb + 4.))
-                    .rounded(px(6.))
-                    .aria_selected(selected == i)
-                    .when(selected == i, |d| d.border_color(rgb(t.focus)))
-                    .hover(move |h| h.bg(rgb(t.surface_2)))
-                    .child(
-                        div()
-                            .rounded(px(4.))
-                            .overflow_hidden()
-                            .border_1()
-                            .border_color(rgb(t.rule))
-                            .child(self.cover(g, thumb, thumb * 1.5)),
-                    )
-                    .when(!compact, |d| {
-                        d.child(meta(self.book_title(g), t).truncate())
-                    }),
-                );
+                    "{day} {month}"
+                };
+                let month = MONTHS[usize::from(month.clamp(1, 12)) - 1];
+                self.tr(pattern)
+                    .replace("{day}", &day.to_string())
+                    .replace("{month}", self.tr(month))
+                    .replace("{year}", &year.unwrap_or_default().to_string())
             }
         }
-        self.prefetch(start + count..total);
-        strip = strip.child(self.icon_button(
-            cx,
-            "gallery-next",
-            Icon::Right,
-            "Next book",
-            move |s, _, _| s.shelves[s.tab].jump((selected + 1) % total),
-        ));
-        column()
-            .id("gallery-view")
-            .on_scroll(self.shelf_scroll(shelf.scroll.0.borrow().base_handle.clone(), cx))
-            .track_scroll(&shelf.scroll.0.borrow().base_handle)
-            .flex_1()
-            .w_full()
-            .min_h_0()
-            .overflow_y_scroll()
-            .gap(px(if compact { 8. } else { 16. }))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h(px(width * 1.5 + 8.))
-                    .flex()
-                    .items_center()
-                    .child(self.featured(book, width, cx)),
-            )
-            .child(strip)
-            .into_any_element()
     }
-    fn waterfall(&self, cx: &Context<Self>) -> AnyElement {
-        let shelf = &self.shelves[self.tab];
-        let handle = shelf.scroll.0.borrow().base_handle.clone();
-        let y = -f32::from(handle.offset().y);
-        let mut body = div()
-            .relative()
-            .w_full()
-            .flex_shrink_0()
-            .h(px(shelf.extent));
-        for (lane, tiles) in shelf.flow.iter().enumerate() {
-            let start = tiles.partition_point(|it| it.top + it.height + 160. < y);
-            for tile in tiles
-                .iter()
-                .skip(start)
-                .take_while(|it| it.top <= y + self.viewport.1 + 160.)
-            {
-                if let Some(g) = self.book_at(tile.index) {
-                    body = body.child(
-                        div()
-                            .absolute()
-                            .top(px(tile.top))
-                            .left(px(lane as f32 * (shelf.cell_width + theme::GUTTER)))
-                            .child(self.grid_tile(
-                                g,
-                                "flow",
-                                shelf.cell_width,
-                                tile.height,
-                                shelf.highlight && shelf.selected == tile.index,
-                                cx,
-                            )),
-                    );
-                }
-            }
-        }
-        self.prefetch(shelf.flow.iter().filter_map(|tiles| {
-            tiles
-                .get(tiles.partition_point(|tile| tile.top <= y + self.viewport.1 + 160.))
-                .map(|tile| tile.index)
-        }));
-        column()
-            .id("waterfall")
-            .on_scroll(self.shelf_scroll(handle.clone(), cx))
-            .track_scroll(&handle)
-            .overflow_y_scroll()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .child(body)
+
+    fn day_head(&self, index: usize) -> AnyElement {
+        let day = self.shelves[self.tab]
+            .days
+            .get(index)
+            .map_or(Day::Earlier, |(day, _)| *day);
+        heading(self.day_text(day), 18.)
+            .mt(px(18.))
+            .truncate()
             .into_any_element()
     }
 }

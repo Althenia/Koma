@@ -1,8 +1,9 @@
 use super::*;
+use std::io::{BufReader, Read};
 
 pub fn original_link(g: &Gallery, n: usize, html: &str) -> Result<String> {
     ensure!(
-        matches!(g.site, Site::Eh | Site::Ex) && (1..=g.pages).contains(&n),
+        g.site == Site::Ex && (1..=g.pages).contains(&n),
         "Invalid original page"
     );
     let (id, _) = identity(g)?;
@@ -44,31 +45,39 @@ pub fn original_bytes(bytes: Vec<u8>) -> Result<Vec<u8>> {
     if validate_image(&bytes).is_ok() {
         return Ok(bytes);
     }
-    let hint = String::from_utf8_lossy(&bytes[..bytes.len().min(65536)]);
-    if hint.contains("during peak hours requires GP") {
-        bail!("Original requires GP during peak hours. Try later.");
-    }
-    if hint.contains("reached the image limit") || hint.contains("download quota") {
-        bail!("Image quota exhausted. Try later.");
-    }
-    if hint.contains(
+    Err(refusal(&bytes[..bytes.len().min(REFUSAL_BYTES)]))
+}
+
+const REFUSAL_BYTES: usize = 65_536;
+
+pub(crate) fn refusal(answer: &[u8]) -> anyhow::Error {
+    let hint = String::from_utf8_lossy(answer);
+    let reason = if hint.contains("during peak hours requires GP") {
+        "Original requires GP during peak hours. Try later."
+    } else if hint.contains("reached the image limit") || hint.contains("download quota") {
+        "Image quota exhausted. Try later."
+    } else if hint.contains(
         "Downloading original files of this gallery requires GP, and you do not have enough.",
     ) {
-        bail!("Old gallery: original requires GP. No purchase made.");
-    }
-    if hint.contains("requires GP") {
-        bail!("Original requires GP. No purchase made.");
-    }
-    if hint.contains("Invalid token") {
-        bail!("Original link expired. Refresh the gallery.");
-    }
-    bail!("Original unavailable. Check gallery access.")
+        "Old gallery: original requires GP. No purchase made."
+    } else if hint.contains("requires GP") {
+        "Original requires GP. No purchase made."
+    } else if hint.contains("Invalid token") {
+        "Original link expired. Refresh the gallery."
+    } else {
+        "Original unavailable. Check gallery access."
+    };
+    anyhow::anyhow!(reason)
 }
 
 pub fn original_page(g: &Gallery, n: usize) -> Result<Vec<u8>> {
+    in_memory(|out| original_into(g, n, out))
+}
+
+pub(crate) fn original_into(g: &Gallery, n: usize, out: &mut dyn Store) -> Result<()> {
     ensure!((1..=g.pages).contains(&n), "Invalid original page");
     if g.site == Site::Nh {
-        return page(g, n);
+        return page_into(g, n, out);
     }
     let session = scope(g.site)?;
     let link = same_site(g.site, &page_link(g, n)?)?;
@@ -112,18 +121,23 @@ pub fn original_page(g: &Gallery, n: usize) -> Result<Vec<u8>> {
                 && !host.path().contains(".php"),
             "Untrusted original host"
         );
-        return media(target);
+        return media_into(target, out);
     }
     ensure!(
         response.status().is_success(),
         "Original access unavailable"
     );
-    original_bytes(
-        response
-            .body_mut()
-            .with_config()
-            .limit(MAX_IMAGE_BYTES)
-            .read_to_vec()
-            .context("Cannot read original image")?,
-    )
+    let size = receive(response.body_mut(), out).context("Cannot read original image")?;
+    ensure!(
+        size > 0,
+        "Provider returned an empty original. Refresh and try again."
+    );
+    out.rewind()?;
+    if validate_picture(BufReader::new(&mut *out)).is_ok() {
+        return Ok(());
+    }
+    out.rewind()?;
+    let mut answer = Vec::new();
+    out.take(REFUSAL_BYTES as u64).read_to_end(&mut answer)?;
+    Err(refusal(&answer))
 }

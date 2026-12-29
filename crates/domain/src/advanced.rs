@@ -103,7 +103,7 @@ const NH_NAMESPACES: &[(&str, &str)] = &[
     ("category", "Category"),
 ];
 
-const EH_NAMESPACES: &[(&str, &str)] = &[
+const EX_NAMESPACES: &[(&str, &str)] = &[
     ("artist", "Artist"),
     ("group", "Group"),
     ("parody", "Parody"),
@@ -142,7 +142,7 @@ const ALL_NAMESPACES: &[(&str, &str)] = &[
 pub fn namespaces_for(site: Option<Site>) -> &'static [(&'static str, &'static str)] {
     match site {
         Some(Site::Nh) => NH_NAMESPACES,
-        Some(Site::Eh | Site::Ex) => EH_NAMESPACES,
+        Some(Site::Ex) => EX_NAMESPACES,
         None | Some(Site::Local) => ALL_NAMESPACES,
     }
 }
@@ -392,6 +392,22 @@ pub struct QuickSearch {
     pub filters: Advanced,
     pub tab: bool,
     pub icon: QuickIcon,
+    pub seen: Option<u64>,
+}
+
+impl QuickSearch {
+    pub(crate) fn same_search(&self, other: &Self) -> bool {
+        self.feed == other.feed
+            && self.filters == other.filters
+            && self.query.source == other.query.source
+            && self.query.text == other.query.text
+            && self.query.chips.len() == other.query.chips.len()
+            && self
+                .query
+                .chips
+                .iter()
+                .all(|chip| other.query.chips.contains(chip))
+    }
 }
 
 impl Library {
@@ -416,17 +432,7 @@ impl Library {
             if existing.name.to_lowercase() == name {
                 return Err("Choose a different name. This one is already in use.");
             }
-            if existing.feed == item.feed
-                && existing.filters == item.filters
-                && existing.query.source == item.query.source
-                && existing.query.text == item.query.text
-                && existing.query.chips.len() == item.query.chips.len()
-                && existing
-                    .query
-                    .chips
-                    .iter()
-                    .all(|chip| item.query.chips.contains(chip))
-            {
+            if existing.same_search(&item) {
                 return Err("This search is already saved. Edit it to change its tab or name.");
             }
         }

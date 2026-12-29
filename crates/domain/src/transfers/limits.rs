@@ -70,7 +70,7 @@ impl TransferPool {
 
 #[derive(Default)]
 pub struct TransferControl {
-    signal: AtomicU8,
+    signal: Arc<AtomicU8>,
     pool: Arc<TransferPool>,
 }
 impl TransferControl {
@@ -81,7 +81,7 @@ impl TransferControl {
     pub(super) fn new(pool: Arc<TransferPool>) -> Self {
         Self {
             pool,
-            signal: AtomicU8::new(Self::RUN),
+            signal: Arc::new(AtomicU8::new(Self::RUN)),
         }
     }
     pub(super) fn request(&self, next: u8) -> bool {
@@ -99,6 +99,10 @@ impl TransferControl {
             Self::CANCEL => Some(TransferState::Cancelled),
             _ => None,
         }
+    }
+    pub fn stopped(&self) -> impl Fn() -> bool + 'static {
+        let signal = self.signal.clone();
+        move || matches!(signal.load(Ordering::Acquire), Self::PAUSE | Self::CANCEL)
     }
     pub fn begin_publish(&self) -> bool {
         self.request(Self::PUBLISH)

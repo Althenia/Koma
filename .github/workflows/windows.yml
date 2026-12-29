@@ -1,11 +1,19 @@
 name: Windows
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+    branches: [main]
+    tags: ['**']
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: windows-${{ github.sha }}
+  cancel-in-progress: true
 jobs:
   native:
     runs-on: windows-2025
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -13,7 +21,8 @@ jobs:
       - run: python -B scripts/coverage.py
       - run: rustup toolchain install 1.101.0 --profile minimal --component clippy,rustfmt
       - run: rustup override set 1.101.0
-      - shell: pwsh
+      - id: build
+        shell: pwsh
         run: ./scripts/windows.ps1
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -24,3 +33,33 @@ jobs:
             target/Koma-*-sbom.cdx.json
             target/SHA256SUMS.txt
           if-no-files-found: error
+      - name: Check the packages
+        shell: pwsh
+        run: |
+          $version = [regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
+          $commit = (git rev-parse --short=12 HEAD).Trim()
+          ./scripts/package_test.ps1 -Artifacts target -Version $version -Commit $commit
+      - name: Drive the built app
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: pwsh
+        timeout-minutes: 30
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          $app = Join-Path $env:RUNNER_TEMP 'koma-app'
+          $results = Join-Path $env:RUNNER_TEMP 'desktop-results'
+          Expand-Archive -LiteralPath target/Koma-x64.zip -DestinationPath $app
+          New-Item -ItemType Directory -Path $results | Out-Null
+          $log = Join-Path $results 'desktop_test.log'
+          try {
+              ./scripts/desktop_test.ps1 -Koma (Join-Path $app 'Koma.exe') -OutputDirectory (Join-Path $results 'renders') *>&1 |
+                  ForEach-Object { "$_".Replace($env:USERPROFILE, '~') } | Tee-Object -FilePath $log
+          } catch {
+              "$_".Replace($env:USERPROFILE, '~') | Tee-Object -FilePath $log -Append
+              throw
+          }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        with:
+          name: Koma-windows-desktop-test
+          path: ${{ runner.temp }}/desktop-results
+          if-no-files-found: warn

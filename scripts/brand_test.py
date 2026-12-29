@@ -6,6 +6,32 @@ from PIL import Image, ImageColor
 
 ROOT = Path(__file__).resolve().parents[1]
 BRAND = ROOT / "apps/desktop/assets/brand"
+TILE = ImageColor.getrgb("#181922")
+MINT = ImageColor.getrgb("#67d7a4")
+PANELS = [(6.5, 13), (18.5, 6.5), (15.5, 18.5), (22, 18.5)]
+GUTTERS = [(12, 6.5), (12, 13), (12, 18.5), (18.5, 12), (19, 18.5)]
+WINDOWS = (16, 20, 24, 32, 40, 48, 64, 128, 256)
+MACOS = (16, 32, 64, 128, 256, 512, 1024)
+
+
+def box(image, paint):
+    pixels = image.load()
+    found = [
+        (x, y)
+        for y in range(image.height)
+        for x in range(image.width)
+        if pixels[x, y] == (*paint, 255)
+    ]
+    xs, ys = zip(*found, strict=True)
+    return min(xs), min(ys), max(xs) + 1, max(ys) + 1
+
+
+def at(area, points):
+    left, top, right, bottom = area
+    return [
+        (int(left + (x - 2) * (right - left) / 22), int(top + (y - 2) * (bottom - top) / 22))
+        for x, y in points
+    ]
 
 
 class KomaIdentity(TestCase):
@@ -17,8 +43,8 @@ class KomaIdentity(TestCase):
         }.items():
             masks = []
             for mode, trace, ink in (
-                ("light", "#006948", "#0b1c30"),
-                ("dark", "#6bdba8", "#dce6f8"),
+                ("light", "#077c60", "#191927"),
+                ("dark", "#67d7a4", "#f2f2fa"),
                 ("mono", "#000000", "#000000"),
             ):
                 with self.subTest(name=name, mode=mode):
@@ -44,31 +70,48 @@ class KomaIdentity(TestCase):
                         masks.append(art.getchannel("A").tobytes())
             self.assertEqual(len(set(masks)), 1)
 
-    def test_windows_sizes_and_gutter(self):
-        margins = {16: 1, 20: 2, 24: 2, 32: 3, 40: 4, 48: 4, 64: 6, 128: 12, 256: 24}
+    def test_symbol_is_the_mark_of_the_top_bar(self):
+        with Image.open(BRAND / "symbol-dark.png") as art:
+            area = (0, 0, *art.size)
+            for point in at(area, PANELS):
+                self.assertEqual(art.getpixel(point), (*MINT, 255))
+            for point in at(area, GUTTERS):
+                self.assertEqual(art.getpixel(point)[3], 0)
+
+    def check_icon(self, icon, tile):
+        size = icon.width
+        self.assertEqual((icon.mode, icon.size), ("RGBA", (size, size)))
+        self.assertEqual(icon.getchannel("A").getbbox(), tile)
+        for x in (tile[0], tile[2] - 1):
+            for y in (tile[1], tile[3] - 1):
+                self.assertLess(icon.getpixel((x, y))[3], 128)
+        mark = box(icon, MINT)
+        left, top, right, bottom = mark
+        self.assertEqual(right - left, bottom - top)
+        self.assertEqual((left, top), (size - right, size - bottom))
+        self.assertGreaterEqual(right - left, (tile[2] - tile[0]) * 0.65)
+        for point in at(mark, PANELS):
+            self.assertEqual(icon.getpixel(point), (*MINT, 255))
+        for point in at(mark, GUTTERS):
+            self.assertEqual(icon.getpixel(point), (*TILE, 255))
+        paints = {paint for _, paint in icon.crop(mark).getcolors(size * size)}
+        self.assertEqual(paints, {(*MINT, 255), (*TILE, 255)})
+
+    def test_windows_icon_fills_every_size(self):
         with Image.open(BRAND / "koma.ico") as icon:
-            self.assertEqual(icon.ico.sizes(), {(n, n) for n in margins})
-            for n, margin in margins.items():
+            self.assertEqual(icon.ico.sizes(), {(n, n) for n in WINDOWS})
+            for n in WINDOWS:
                 with self.subTest(size=n), Image.open(BRAND / f"koma-{n}.png") as png:
-                    frame = icon.ico.getimage((n, n))
-                    self.assertEqual(frame.mode, "RGBA")
-                    self.assertEqual(frame.size, (n, n))
-                    self.assertEqual(png.size, frame.size)
-                    self.assertEqual(frame.tobytes(), png.tobytes())
-                    alpha = frame.getchannel("A")
-                    self.assertEqual(alpha.getextrema(), (0, 255))
-                    self.assertEqual(alpha.getbbox(), (margin, margin, n - margin, n - margin))
-                    side = n - 2 * margin
-                    gutter = (margin + (side + 3) // 4, 0, margin + 3 * side // 8, n)
-                    self.assertLess(gutter[0], gutter[2])
-                    self.assertIsNone(alpha.crop(gutter).getbbox())
-            mask = icon.ico.getimage((16, 16)).getchannel("A")
-            for y, x in [(3, 10), (5, 8), (7, 6), (10, 8), (12, 10)]:
-                self.assertLess(mask.getpixel((x, y)), 64)
-                self.assertEqual(mask.getpixel((2, y)), 255)
-                self.assertEqual(mask.getpixel((14, y)), 255)
-            for y in (2, 13):
-                self.assertEqual(mask.getpixel((7, y)), 255)
+                    self.check_icon(png, (0, 0, n, n))
+                    self.assertEqual(icon.ico.getimage((n, n)).tobytes(), png.tobytes())
+
+    def test_macos_icon_keeps_the_dock_margin(self):
+        margins = {16: 1, 32: 3, 64: 6, 128: 12, 256: 25, 512: 50, 1024: 100}
+        for n in MACOS:
+            with self.subTest(size=n), Image.open(BRAND / f"koma-mac-{n}.png") as png:
+                edge = n - margins[n]
+                self.assertEqual(png.width, n)
+                self.check_icon(png, (margins[n], margins[n], edge, edge))
 
 
 if __name__ == "__main__":
