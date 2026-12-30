@@ -34,6 +34,12 @@ const PEAK_RUN: u32 = 4;
 const MIN_FILL: f32 = 0.5;
 /// Share of the outline that must lie on the lattice along each axis.
 const MIN_SHARE: f32 = 0.6;
+/// On a page whose JPEG blocking exceeds this, a lattice of about 8 pixels is taken for the
+/// JPEG block grid: at low quality, flat areas break into 8×8 blocks whose outline wanders
+/// enough that the fitted period and phase drift off the exact grid.
+const JPEG_BLOCKING: f32 = 1.1;
+/// How far from 8 pixels such a lattice may drift.
+const JPEG_CELL_TOL: f32 = 1.5;
 /// Cell means that repeat at a short lag this closely (relative to neighbouring cells) are a
 /// tiled fill, not averaged content.
 const MAX_REPEAT: f32 = 0.1;
@@ -246,6 +252,10 @@ fn patch(
             && phase.min(8.0 - phase) <= 1.0
     };
     let blocky = blocking > 1.12;
+    let near8 = |l: &Lines| (l.b - 8.0).abs() <= JPEG_CELL_TOL;
+    if blocking > JPEG_BLOCKING && near8(&lx.0) && near8(&ly.0) {
+        return None;
+    }
     let (mx, my) = ((bx0 + lw / 2) as f32, (by0 + lh / 2) as f32);
     if block(&lx.0, mx, blocky) && block(&ly.0, my, blocky) {
         return None;
@@ -401,6 +411,13 @@ fn patch(
         + 0.35 * busy.clamp(0.0, 1.0)
         + 0.2 * ((cells as f32 - 9.0) / 16.0).clamp(0.0, 1.0))
     .clamp(0.0, 1.0);
+    // A lattice the size of a JPEG block can always be compression, whatever the page's overall
+    // blocking: such a patch waits for review.
+    let score = if near8(&gx) && near8(&gy) {
+        score.min(crate::detect::AUTO_SCORE - 0.05)
+    } else {
+        score
+    };
     Some((mask, score, (gx.b + gy.b) / 2.0))
 }
 

@@ -42,6 +42,15 @@ const MIN_AREA: usize = 1600;
 const LINE_COVERAGE: f32 = 0.15;
 /// Readings whose cell sizes differ by at most this share belong to one mosaic when they
 /// touch.
+/// A checkerboard's neighbour steps flip sign at nearly every cell, even under JPEG noise or
+/// a gradient; averaged content flips far less often.
+const CHECKER_FLIPS: f32 = 0.93;
+/// ...and its cells repeat, once a smooth trend is taken out, along two directions to within
+/// this share of the step between neighbours.
+const CHECKER_REPEAT: f32 = 0.1;
+/// A region whose cells fit a plane plus a checkerboard term this closely (residual relative
+/// to that term) is a checkerboard.
+const CHECKER_FIT: f32 = 0.5;
 const MERGE_CELL: f32 = 0.08;
 
 /// Candidate mosaics found on one page.
@@ -645,6 +654,20 @@ impl Level {
         if tiled < 0.25 {
             return None;
         }
+        // Checkerboards survive the mean test once JPEG noise, a gradient or a few border cells
+        // disturb them; these tests look past that.
+        if grid.tiled_median(&set) < CHECKER_REPEAT || grid.checker_fit(&set) < CHECKER_FIT {
+            return None;
+        }
+        let (flips, steps) = grid.alternation(&set);
+        if flips >= CHECKER_FLIPS
+            && steps >= 3
+            && grid
+                .tiled_detrended(&set)
+                .is_none_or(|d| d < CHECKER_REPEAT)
+        {
+            return None;
+        }
         // An 8-pixel grid at the page origin on a blocky page is JPEG, unless contrast is strong.
         let period = (lx.b + ly.b) / 2.0 * self.scale as f32;
         let aligned = |l: &Lines| {
@@ -947,6 +970,202 @@ impl Grid<'_> {
             inside.extend(add);
         }
         largest_part(&inside)
+    }
+
+    /// How closely the cells repeat along two independent directions: the median difference
+    /// between cells a lag apart, relative to that between neighbours, for the best pair of
+    /// lags. Medians ignore the odd border or paper cell a region picks up; near zero the
+    /// region is a tile.
+    fn tiled_median(&mut self, set: &HashSet<(usize, usize)>) -> f32 {
+        let lag = |g: &mut Self, dx: i64, dy: i64| -> Option<f32> {
+            let mut v = Vec::new();
+            for &(i, j) in set {
+                let (oi, oj) = (i as i64 + dx, j as i64 + dy);
+                if oi < 0 || oj < 0 {
+                    continue;
+                }
+                let o = (oi as usize, oj as usize);
+                if set.contains(&o) {
+                    v.push((g.cell((i, j)).mean - g.cell(o).mean).abs());
+                }
+            }
+            if v.len() < 4 {
+                return None;
+            }
+            v.sort_by(f32::total_cmp);
+            Some(v[v.len() / 2])
+        };
+        let near = match (lag(self, 1, 0), lag(self, 0, 1)) {
+            (Some(a), Some(b)) => a.max(b),
+            _ => return 1.0,
+        };
+        if near <= 0.01 {
+            return 1.0;
+        }
+        let lags: Vec<((i64, i64), f32)> = [
+            (2, 0),
+            (0, 2),
+            (1, 1),
+            (1, -1),
+            (2, 2),
+            (2, -2),
+            (3, 0),
+            (0, 3),
+            (4, 0),
+            (0, 4),
+        ]
+        .into_iter()
+        .filter_map(|(dx, dy)| lag(self, dx, dy).map(|v| ((dx, dy), v / near)))
+        .collect();
+        let mut best = f32::MAX;
+        for (k, a) in lags.iter().enumerate() {
+            for b in &lags[k + 1..] {
+                if a.0.0 * b.0.1 - a.0.1 * b.0.0 != 0 {
+                    best = best.min(a.1.max(b.1));
+                }
+            }
+        }
+        if best == f32::MAX { 1.0 } else { best }
+    }
+
+    /// Like `tiled_median`, but each cell is predicted from the two cells a lag away on either
+    /// side, so a smooth trend across a tile does not hide its repetition.
+    fn tiled_detrended(&mut self, set: &HashSet<(usize, usize)>) -> Option<f32> {
+        let at = |c: (i64, i64)| -> Option<(usize, usize)> {
+            (c.0 >= 0 && c.1 >= 0).then_some((c.0 as usize, c.1 as usize))
+        };
+        let first = |g: &mut Self, dx: i64, dy: i64| -> Option<f32> {
+            let mut v = Vec::new();
+            for &(i, j) in set {
+                if let Some(o) = at((i as i64 + dx, j as i64 + dy)).filter(|o| set.contains(o)) {
+                    v.push((g.cell((i, j)).mean - g.cell(o).mean).abs());
+                }
+            }
+            if v.len() < 4 {
+                return None;
+            }
+            v.sort_by(f32::total_cmp);
+            Some(v[v.len() / 2])
+        };
+        let second = |g: &mut Self, dx: i64, dy: i64| -> Option<f32> {
+            let mut v = Vec::new();
+            for &(i, j) in set {
+                let (i, j) = (i as i64, j as i64);
+                let a = at((i - dx, j - dy)).filter(|o| set.contains(o));
+                let b = at((i + dx, j + dy)).filter(|o| set.contains(o));
+                if let (Some(a), Some(b)) = (a, b) {
+                    let m = g.cell((i as usize, j as usize)).mean;
+                    v.push((m - (g.cell(a).mean + g.cell(b).mean) / 2.0).abs());
+                }
+            }
+            if v.len() < 4 {
+                return None;
+            }
+            v.sort_by(f32::total_cmp);
+            Some(v[v.len() / 2])
+        };
+        let near = match (first(self, 1, 0), first(self, 0, 1)) {
+            (Some(a), Some(b)) => a.max(b),
+            _ => return None,
+        };
+        if near <= 0.01 {
+            return Some(1.0);
+        }
+        let lags: Vec<((i64, i64), f32)> = [(2, 0), (0, 2), (1, 1), (1, -1), (2, 2), (2, -2)]
+            .into_iter()
+            .filter_map(|(dx, dy)| second(self, dx, dy).map(|v| ((dx, dy), v / near)))
+            .collect();
+        let mut best = f32::MAX;
+        for (k, a) in lags.iter().enumerate() {
+            for b in &lags[k + 1..] {
+                if a.0.0 * b.0.1 - a.0.1 * b.0.0 != 0 {
+                    best = best.min(a.1.max(b.1));
+                }
+            }
+        }
+        (best < f32::MAX).then_some(best)
+    }
+
+    /// Fits cell means to a plane plus a checkerboard term and returns the residual relative to
+    /// that term: near zero the region is a checkerboard, shaded or not.
+    fn checker_fit(&mut self, set: &HashSet<(usize, usize)>) -> f32 {
+        let rows: Vec<([f64; 4], f64)> = set
+            .iter()
+            .map(|&(i, j)| {
+                let sign = if (i + j) % 2 == 0 { 1.0 } else { -1.0 };
+                (
+                    [1.0, i as f64, j as f64, sign],
+                    self.cell((i, j)).mean as f64,
+                )
+            })
+            .collect();
+        let mut ata = [[0f64; 4]; 4];
+        let mut atb = [0f64; 4];
+        for (r, y) in &rows {
+            for a in 0..4 {
+                atb[a] += r[a] * y;
+                for b in 0..4 {
+                    ata[a][b] += r[a] * r[b];
+                }
+            }
+        }
+        // Gaussian elimination with partial pivoting.
+        let mut m = ata;
+        let mut v = atb;
+        for c in 0..4 {
+            let p = (c..4)
+                .max_by(|&a, &b| m[a][c].abs().total_cmp(&m[b][c].abs()))
+                .unwrap_or(c);
+            m.swap(c, p);
+            v.swap(c, p);
+            if m[c][c].abs() < 1e-9 {
+                return f32::MAX;
+            }
+            for r in 0..4 {
+                if r != c {
+                    let f = m[r][c] / m[c][c];
+                    for k in 0..4 {
+                        m[r][k] -= f * m[c][k];
+                    }
+                    v[r] -= f * v[c];
+                }
+            }
+        }
+        let x: Vec<f64> = (0..4).map(|k| v[k] / m[k][k]).collect();
+        let rss: f64 = rows
+            .iter()
+            .map(|(r, y)| {
+                let p: f64 = (0..4).map(|k| r[k] * x[k]).sum();
+                (y - p).powi(2)
+            })
+            .sum();
+        let rms = (rss / rows.len().max(1) as f64).sqrt();
+        if x[3].abs() < 1e-6 {
+            return f32::MAX;
+        }
+        (rms / x[3].abs()) as f32
+    }
+
+    /// Share of consecutive neighbour steps that flip sign, along the weaker axis. A
+    /// checkerboard flips at every cell, even under a gradient; averaged content rarely does.
+    fn alternation(&mut self, set: &HashSet<(usize, usize)>) -> (f32, usize) {
+        let axis = |g: &mut Self, dx: usize, dy: usize| -> (f32, usize) {
+            let (mut flips, mut n) = (0usize, 0usize);
+            for &(i, j) in set {
+                let b = (i + dx, j + dy);
+                let c = (i + 2 * dx, j + 2 * dy);
+                if set.contains(&b) && set.contains(&c) {
+                    let d1 = g.cell(b).mean - g.cell((i, j)).mean;
+                    let d2 = g.cell(c).mean - g.cell(b).mean;
+                    n += 1;
+                    flips += (d1 * d2 < 0.0) as usize;
+                }
+            }
+            (flips as f32 / n.max(1) as f32, n)
+        };
+        let (ax, nx) = axis(self, 1, 0);
+        let (ay, ny) = axis(self, 0, 1);
+        (ax.min(ay), nx.min(ny))
     }
 
     /// How unlike a repeating tile the region is: near zero the cells repeat exactly.

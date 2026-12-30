@@ -327,3 +327,55 @@ fn compressed_clean_pages_are_never_processed() {
         }
     }
 }
+
+/// Clean pages whose checkerboard panels or flat fills, once compressed, used to look like a
+/// mosaic to Auto. Found by sweeping JPEG quality over the tuning and earlier held-out pages.
+#[test]
+fn compressed_checkerboards_and_blocks_never_reach_auto() {
+    let cases = [
+        (4u64, 10u8),
+        (31, 20),
+        (1028, 50),
+        (1046, 50),
+        (3000, 10),
+        (3016, 35),
+        (3022, 20),
+        (3034, 35),
+    ];
+    let mut failures = Vec::new();
+    for (seed, q) in cases {
+        let color = seed % 2 == 0;
+        let page = synth::page(seed, W, H, color).canvas.to_raster(if color {
+            Layout::Rgb
+        } else {
+            Layout::Gray
+        });
+        let d = Detector::default().detect(&synth::jpeg(&page, q));
+        let auto: Vec<_> = d
+            .regions
+            .iter()
+            .filter(|r| r.review == Review::Auto)
+            .map(|r| (r.bounds, r.score, r.cell))
+            .collect();
+        if !auto.is_empty() {
+            failures.push(format!("seed {seed} quality {q}: {auto:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// A mosaic whose cells happen to alternate light and dark is still a mosaic: only regular
+/// two-tone tiles are refused.
+#[test]
+fn mosaics_with_alternating_cells_are_still_found() {
+    for (seed, fill, cell) in [
+        (70u64, Fill::Screentone, 8u32),
+        (71, Fill::AlignedHalftone, 8),
+        (72, Fill::Screentone, 12),
+    ] {
+        let (page, truth) = mosaic_over_tone(seed, fill, cell);
+        let d = Detector::default().detect(&page);
+        let (iou, _) = best_iou(&d, &truth);
+        assert!(iou >= 0.5, "{fill:?} seed {seed} cell {cell}: IoU {iou:.3}");
+    }
+}
