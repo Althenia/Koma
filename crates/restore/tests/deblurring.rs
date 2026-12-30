@@ -279,3 +279,55 @@ fn an_area_scope_changes_nothing_outside_it() {
     }
     assert!(psnr_in(&truth, &out, area) > psnr_in(&truth, &blurred, area) + 1.0);
 }
+
+#[test]
+fn painted_blur_next_to_crisp_detail_is_left_alone_under_auto() {
+    // Art blurred on purpose (depth of field, glow, speed lines) with crisp lettering on top:
+    // the page is not uniformly blurred, so automatic gating keeps it; an explicit request
+    // still deblurs it.
+    for (seed, blur) in [
+        (7u64, Blur::Defocus { sigma: 2.5 }),
+        (
+            8,
+            Blur::Motion {
+                length: 15.0,
+                angle: 0.0,
+            },
+        ),
+    ] {
+        let sharp = clean(seed, Layout::Rgb);
+        let soft = match blur {
+            Blur::Defocus { sigma } => synth::defocus(&sharp, sigma),
+            Blur::Motion { length, angle } => synth::motion(&sharp, length, angle),
+            Blur::Sharp => unreachable!(),
+        };
+        let mut page = soft.clone();
+        for band in [60u32, 300, 560, 780] {
+            for y in band..band + 60 {
+                for x in 0..sharp.width {
+                    let src = sharp.pixel(x, y).to_vec();
+                    page.pixel_mut(x, y).copy_from_slice(&src);
+                }
+            }
+        }
+        let (out, report) = deblur(&page, &global(1.0));
+        assert!(
+            !report.applied,
+            "seed {seed}: {:?} at {:.2}",
+            report.estimate, report.confidence
+        );
+        assert_eq!(out, page);
+        let (forced, report) = deblur(
+            &page,
+            &DeblurSettings {
+                strength: 1.0,
+                scope: Scope::Global,
+                auto: false,
+            },
+        );
+        assert!(
+            report.applied && forced != page,
+            "seed {seed}: explicit deblur skipped"
+        );
+    }
+}

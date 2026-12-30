@@ -333,6 +333,14 @@ fn edge_spreads(p: &Plane, area: Rect) -> Vec<(f32, f32)> {
 
 /// Spread² of a sharp, anti-aliased edge as this measurement sees it.
 const INTRINSIC: f32 = 0.45;
+/// An edge within this much spread² of a sharp one counts as sharp.
+const SHARP_EDGE: f32 = 0.35;
+/// Sharp edges, against the fitted blur, that mark a page as not uniformly blurred: at least
+/// this many, and at least 0.4 % of the measured edges.
+const CONTRADICTING_MIN: usize = 12;
+/// Spread² above sharp that the fitted blur must predict in an edge's direction before that
+/// edge, measured sharp, contradicts it.
+const PREDICTED_BLUR: f32 = 1.0;
 
 /// Fits `spread²(θ) = A + B·cos²(θ − φ)` to the sharpest edges in each direction.
 fn estimate_plane(p: &Plane, areas: &[Rect]) -> (Blur, f32) {
@@ -396,9 +404,23 @@ fn estimate_plane(p: &Plane, areas: &[Rect]) -> (Blur, f32) {
         })
         .sum::<f32>()
         / pts.len() as f32;
+    // A blur over the whole page leaves no edge sharper than the blur predicts in its
+    // direction. Painted depth of field, glows and speed lines next to crisp lettering do.
+    let model = |t: f32| {
+        let t = 2.0 * t.to_radians() as f64;
+        (c0 + c1 * t.cos() + c2 * t.sin()) as f32
+    };
+    let contradicting = edges
+        .iter()
+        .filter(|&&(angle, v)| {
+            v <= INTRINSIC + SHARP_EDGE && model(angle) >= INTRINSIC + PREDICTED_BLUR
+        })
+        .count();
+    let uniform = contradicting < CONTRADICTING_MIN.max(edges.len() / 250);
     let confidence = ((edges.len() as f32 / 400.0).min(1.0)
         * (1.0 - fit / (c0 as f32).max(0.5)).clamp(0.0, 1.0))
-    .clamp(0.0, 1.0);
+    .clamp(0.0, 1.0)
+        * uniform as u8 as f32;
     if length >= 4.0 && b > 2.0 * a_iso {
         // The motion direction is where edges are spread most; the cepstrum pins its length.
         let area = areas
