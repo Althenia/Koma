@@ -39,8 +39,10 @@ pub enum Failure {
     Exited(String),
     /// It ran but never answered within the wait.
     Unresponsive,
-    /// A request failed.
+    /// The runtime answered and refused the request.
     Request(String),
+    /// No answer arrived: the connection broke or was refused.
+    Transport(String),
 }
 
 impl std::fmt::Display for Failure {
@@ -50,6 +52,7 @@ impl std::fmt::Display for Failure {
             Self::Exited(tail) => write!(f, "exited while starting: {tail}"),
             Self::Unresponsive => f.write_str("unresponsive: no answer within the wait"),
             Self::Request(why) => write!(f, "request: {why}"),
+            Self::Transport(why) => write!(f, "transport: {why}"),
         }
     }
 }
@@ -195,12 +198,12 @@ impl Runtime {
                 &format!("Bearer {}", self.token),
             )
             .call()
-            .map_err(|e| Failure::Request(e.to_string()))?;
+            .map_err(|e| Failure::Transport(e.to_string()))?;
         let status = response.status().as_u16();
         let body = response
             .into_body()
             .read_to_string()
-            .map_err(|e| Failure::Request(e.to_string()))?;
+            .map_err(|e| Failure::Transport(e.to_string()))?;
         if status != 200 {
             return Err(Failure::Request(format!("HTTP {status}")));
         }
@@ -217,12 +220,12 @@ impl Runtime {
             )
             .header(ureq::http::header::CONTENT_TYPE, "application/json")
             .send(body.to_string())
-            .map_err(|e| Failure::Request(e.to_string()))?;
+            .map_err(|e| Failure::Transport(e.to_string()))?;
         let status = response.status().as_u16();
         let text = response
             .into_body()
             .read_to_string()
-            .map_err(|e| Failure::Request(e.to_string()))?;
+            .map_err(|e| Failure::Transport(e.to_string()))?;
         if status != 200 {
             let detail = serde_json::from_str::<Value>(&text)
                 .ok()

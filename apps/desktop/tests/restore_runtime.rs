@@ -109,18 +109,10 @@ fn embedded_manifest_is_signed_by_the_release_key_and_pins_the_v2_adapter() {
             assert_eq!(adapter.artifact.sha256, decensor.adapter_sha256);
             assert_eq!(adapter.artifact.size, 148_721_896);
         }
-        assert!(
-            profile
-                .models
-                .iter()
-                .any(|m| m.dest.ends_with("up2x-latest-conservative.pth"))
-        );
-        assert!(
-            profile
-                .models
-                .iter()
-                .any(|m| m.dest.ends_with("up4x-latest-conservative.pth"))
-        );
+        // Upscaling downloads nothing: its weights ship inside Koma.
+        assert!(profile.models_for(&[Feature::Upscale]).next().is_none());
+        assert_eq!(profile.upscale.x2, "up2x-latest-conservative.safetensors");
+        assert_eq!(profile.upscale.x4, "up4x-latest-conservative.safetensors");
     }
     let ids: Vec<_> = manifest.profiles.iter().map(|p| p.id.as_str()).collect();
     assert_eq!(
@@ -701,8 +693,8 @@ fn the_upscale_graph_picks_the_model_for_each_scale() {
     let manifest = manifest::embedded();
     let upscale = &manifest.profiles[0].upscale;
     for (scale, model) in [
-        (2, "up2x-latest-conservative.pth"),
-        (4, "up4x-latest-conservative.pth"),
+        (2, "up2x-latest-conservative.safetensors"),
+        (4, "up4x-latest-conservative.safetensors"),
     ] {
         let graph = graph::upscale(upscale, scale, "in.png", "out.png", 256).unwrap();
         assert_eq!(graph["2"]["inputs"]["model_name"], model);
@@ -759,6 +751,22 @@ fn out_of_memory_is_recognised_in_each_backend_s_wording() {
     ));
     assert!(out_of_memory("OutOfMemoryError: allocation failed"));
     assert!(!out_of_memory("RuntimeError: shape mismatch"));
+}
+
+#[test]
+fn shipped_upscalers_match_the_manifest_and_are_safetensors() {
+    use koma_desktop::restore::provision::{UP2X, UP4X};
+    for profile in &manifest::embedded().profiles {
+        assert_eq!(sha(UP2X), profile.upscale.x2_sha256);
+        assert_eq!(sha(UP4X), profile.upscale.x4_sha256);
+    }
+    for bytes in [UP2X, UP4X] {
+        // An 8-byte little-endian header length, then a JSON header: no pickle.
+        let length = u64::from_le_bytes(bytes[..8].try_into().unwrap()) as usize;
+        let header: serde_json::Value = serde_json::from_slice(&bytes[8..8 + length]).unwrap();
+        assert!(header["__metadata__"]["source_sha256"].is_string());
+        assert!(header.as_object().unwrap().len() > 10);
+    }
 }
 
 #[test]

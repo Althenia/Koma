@@ -56,13 +56,11 @@ COMFY_MOSS = ("Comfy-Org/MOSS-Image", "2929efe3cdd506c0a430bcfca70a9a8d805cc095"
 ADAPTER = "moss_i2i_decensor_v2.safetensors"
 ADAPTER_SHA256 = "03079f964e75377a32e4b1f796cbec54c40fbf005b34ed2fde0fcd64d87c20f9"
 
-# Real-CUGAN "latest" weights from bilibili's own Google Drive folder (MIT). The same
-# SHA-256 values are the LFS object IDs of every Hugging Face mirror of these files.
+# Real-CUGAN "latest conservative" weights (bilibili/ailab, MIT), converted from the
+# official pickles to safetensors by convert_cugan.py and shipped inside Koma.
 CUGAN = {
-    "up2x-latest-conservative.pth": ("1CaQ15NiDQlFoOYGe4OJTsHbdxa8zQvME", 5147249,
-                                     "6cfe3b23687915d08ba96010f25198d9cfe8a683aa4131f1acf7eaa58ee1de93"),
-    "up4x-latest-conservative.pth": ("1bkSBMPia1Wkf2mqK7ygWIdDndymHyYSk", 5636403,
-                                     "a8c8185def699b0883662a02df0ef2e6db3b0275170b6cc0d28089b64b273427"),
+    "x2": ("up2x-latest-conservative.safetensors", "0fc70efd055471d5933bfb699897c2008e6a74e9c2bd082765f3f0bd45f68e64"),
+    "x4": ("up4x-latest-conservative.safetensors", "24100b88f0f539729e527cc87bdaa968175f51b883459e0d740992925ce6113a"),
 }
 
 SETTINGS = {
@@ -241,11 +239,6 @@ def build(args) -> None:
     ]
     int8 = "diffusion_models/moss_image_base_int8_convrot.safetensors"
     int8_dit = [(hf_artifact(*COMFY_MOSS, int8, comfy), int8)]
-    cugan = [
-        (artifact(name, f"https://drive.usercontent.google.com/download?id={file_id}&export=download", digest, size),
-         f"upscale_models/{name}")
-        for name, (file_id, size, digest) in CUGAN.items()
-    ]
     conditioning = {
         name: sha256((ASSETS / "conditioning" / name).read_bytes())
         for name in ("decensor_positive.safetensors", "decensor_negative.safetensors")
@@ -257,7 +250,7 @@ def build(args) -> None:
     ]
     profiles = []
     for spec in PROFILES:
-        models = [{"feature": "upscale", "artifact": a, "dest": d} for a, d in cugan]
+        models = []
         decensor = None
         if spec["dit"]:
             dit = vendor_dit if spec["dit"] == "vendor" else int8_dit
@@ -287,8 +280,8 @@ def build(args) -> None:
             "sources": sources,
             "models": models,
             "decensor": decensor,
-            "upscale": {"x2": "up2x-latest-conservative.pth", "x4": "up4x-latest-conservative.pth",
-                        "tile": 512, "overlap": 32},
+            "upscale": {"x2": CUGAN["x2"][0], "x2_sha256": CUGAN["x2"][1],
+                        "x4": CUGAN["x4"][0], "x4_sha256": CUGAN["x4"][1], "tile": 512, "overlap": 32},
         }
         for key in ("min_os", "min_driver"):
             if key in spec:
@@ -307,7 +300,7 @@ def build(args) -> None:
             {"component": "MOSS-I2I decensor V2 adapter", "license": "Apache-2.0", "origin": f"https://huggingface.co/{LORAS[0]}/tree/{LORAS[1]}/decensor"},
             {"component": "MOSS-Image-Base DiT and VAE", "license": "Apache-2.0", "origin": f"https://huggingface.co/{BASE[0]}/tree/{BASE[1]}"},
             {"component": "MOSS-Image INT8 DiT (Comfy-Org)", "license": "Apache-2.0", "origin": f"https://huggingface.co/{COMFY_MOSS[0]}/tree/{COMFY_MOSS[1]}"},
-            {"component": "Real-CUGAN weights", "license": "MIT", "origin": "https://github.com/bilibili/ailab/tree/main/Real-CUGAN"},
+            {"component": "Real-CUGAN weights (converted to safetensors by scripts/restore/convert_cugan.py, shipped with Koma)", "license": "MIT", "origin": "https://github.com/bilibili/ailab/tree/main/Real-CUGAN"},
             {"component": "CPython (python-build-standalone)", "license": "PSF-2.0", "origin": f"https://github.com/astral-sh/python-build-standalone/releases/tag/{PYTHON['release']}"},
             {"component": "PyTorch and Python packages", "license": "see each wheel's METADATA", "origin": "https://pypi.org, https://download.pytorch.org"},
         ],

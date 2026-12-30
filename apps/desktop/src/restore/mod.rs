@@ -641,12 +641,24 @@ impl Inner {
             .profile(&installed.profile)
             .ok_or(Fault::NoProfile)?
             .clone();
+        let set = self.store.set_dir(&installed.id);
+        let shipped = provision::damaged_embedded(&set, &profile);
+        if !shipped.is_empty() {
+            provision::write_embedded(&set, &profile).map_err(disk)?;
+        }
         let files = self.store.damaged_files(&installed.id).map_err(disk)?;
         let models = self
             .store
             .damaged_models(&installed.id, &profile, &installed.features);
         if files.is_empty() && models.is_empty() {
-            return Ok(Repair::Intact);
+            return Ok(if shipped.is_empty() {
+                Repair::Intact
+            } else {
+                Repair::Repaired {
+                    models: Vec::new(),
+                    files: shipped.len(),
+                }
+            });
         }
         for name in &models {
             self.store
@@ -661,7 +673,7 @@ impl Inner {
         self.install(&installed.features, mode)?;
         Ok(Repair::Repaired {
             models,
-            files: files.len(),
+            files: files.len() + shipped.len(),
         })
     }
 
@@ -1201,7 +1213,9 @@ fn run_prompt(
 ) -> Result<(), Ran> {
     let prompt_id = match runtime.queue(graph) {
         Ok(id) => id,
+        // Refused by a live runtime: the job itself is at fault.
         Err(Failure::Request(why)) if runtime.running() => return Err(Ran::Failed(why)),
+        // No answer: the runtime died or hangs, and is restarted either way.
         Err(_) => return Err(Ran::Crashed),
     };
     loop {

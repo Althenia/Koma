@@ -11,7 +11,7 @@ use ed25519_dalek::{Signer, SigningKey};
 use koma_desktop::restore::{
     Engine, Fault, Feature, Job, JobState, Machine, Options, Repair, Service, Setup, Update, Work,
     fetch,
-    manifest::{self, Accel, Artifact, Manifest, ModelFile, Os, Profile, Source, Upscale},
+    manifest::{self, Accel, Artifact, Manifest, ModelFile, Os, Profile, Source},
     process::{self, Owned, Record},
 };
 use sha2::{Digest, Sha256};
@@ -30,6 +30,18 @@ use std::{
 use tempfile::TempDir;
 
 // ------------------------------------------------------------ stand-in runtime
+
+/// A runtime left by a crashed Koma: runs only with KOMA_LEFTOVER, starts a child in
+/// its process group and waits.
+#[test]
+fn leftover_stand_in() {
+    if std::env::var_os("KOMA_LEFTOVER").is_none() {
+        return;
+    }
+    let child = Command::new("/bin/sleep").arg("300").spawn().unwrap();
+    std::mem::forget(child);
+    thread::sleep(Duration::from_secs(300));
+}
 
 /// Runs only when the stand-in script starts this binary with KOMA_FAKE_ARGS.
 #[test]
@@ -74,6 +86,23 @@ fn fake_runtime() {
     let child = Command::new("/bin/sleep").arg("300").spawn().unwrap();
     fs::write(set.join("fake-child.pid"), child.id().to_string()).unwrap();
     std::mem::forget(child);
+    // Like koma_nodes: exit when Koma is gone, even if it was killed outright.
+    if let Some(parent) = std::env::var("KOMA_PARENT_PID")
+        .ok()
+        .and_then(|p| p.parse::<i32>().ok())
+    {
+        thread::spawn(move || {
+            while unsafe { libc::kill(parent, 0) } == 0 {
+                thread::sleep(Duration::from_millis(500));
+            }
+            // Its helper child goes too: the stand-in leads its own process group.
+            unsafe {
+                libc::signal(libc::SIGTERM, libc::SIG_IGN);
+                libc::killpg(libc::getpgrp(), libc::SIGTERM);
+            }
+            std::process::exit(0);
+        });
+    }
     let state = Arc::new(Mutex::new(FakeState::default()));
     for stream in listener.incoming().flatten() {
         let state = state.clone();
@@ -91,6 +120,7 @@ fn fake_runtime() {
 #[derive(Default)]
 struct FakeState {
     next: u64,
+    /// Start, delay and whether the image is written, by prompt id.
     jobs: HashMap<String, (Instant, u64, bool)>,
     interrupted: bool,
 }
@@ -134,7 +164,7 @@ fn respond(mut stream: TcpStream, status: u16, body: &str) {
 
 fn fake_answer(
     stream: TcpStream,
-    state: &Mutex<FakeState>,
+    state: &Arc<Mutex<FakeState>>,
     input: &Path,
     output: &Path,
     token: &str,
@@ -217,9 +247,15 @@ fn fake_answer(
             };
             let out = output.join(target);
             let (w, h) = (picture.width() * scale, picture.height() * scale);
+            let state = state.clone();
+            let written = id.clone();
+            // Like ComfyUI, a prompt succeeds only after its image is on disk.
             thread::spawn(move || {
                 thread::sleep(Duration::from_millis(delay));
                 image::RgbImage::new(w, h).save(&out).unwrap();
+                if let Some(job) = state.lock().unwrap().jobs.get_mut(&written) {
+                    job.2 = true;
+                }
             });
             respond(stream, 200, &format!(r#"{{"prompt_id":"{id}"}}"#))
         }
@@ -237,15 +273,13 @@ fn fake_answer(
                         ),
                     )
                 }
-                Some((start, delay, _)) if start.elapsed() > Duration::from_millis(delay + 100) => {
-                    respond(
-                        stream,
-                        200,
-                        &format!(
-                            r#"{{"{id}":{{"status":{{"status_str":"success"}},"outputs":{{}}}}}}"#
-                        ),
-                    )
-                }
+                Some((_, _, true)) => respond(
+                    stream,
+                    200,
+                    &format!(
+                        r#"{{"{id}":{{"status":{{"status_str":"success"}},"outputs":{{}}}}}}"#
+                    ),
+                ),
                 _ => respond(stream, 200, "{}"),
             }
         }
@@ -442,12 +476,7 @@ fn test_manifest(files: &Files, serial: u64, mode: &str) -> Manifest {
                 },
             ],
             decensor: Some(decensor),
-            upscale: Upscale {
-                x2: "up2x.pth".into(),
-                x4: "up4x.pth".into(),
-                tile: 512,
-                overlap: 32,
-            },
+            upscale: manifest::embedded().profiles[0].upscale.clone(),
         }],
     }
 }
@@ -511,7 +540,6 @@ fn stopping_the_runtime_stops_its_whole_process_tree() {
     command.args(["-c", "/bin/sleep 300 & /bin/sleep 300 & wait"]);
     let mut owned = Owned::spawn(command).unwrap();
     let group = owned.id();
-    thread::sleep(Duration::from_millis(300));
     let members = |g: u32| {
         let output = Command::new("/usr/bin/pgrep")
             .args(["-g", &g.to_string()])
@@ -519,7 +547,11 @@ fn stopping_the_runtime_stops_its_whole_process_tree() {
             .unwrap();
         String::from_utf8_lossy(&output.stdout).lines().count()
     };
-    assert_eq!(members(group), 3);
+    wait(
+        "the shell and both children",
+        Duration::from_secs(10),
+        || (members(group) == 3).then_some(()),
+    );
     owned.stop(Duration::from_secs(2));
     assert_eq!(members(group), 0);
 }
@@ -530,7 +562,13 @@ fn dropping_the_handle_also_stops_the_tree() {
     command.args(["-c", "/bin/sleep 300 & wait"]);
     let owned = Owned::spawn(command).unwrap();
     let group = owned.id();
-    thread::sleep(Duration::from_millis(200));
+    wait("the child", Duration::from_secs(10), || {
+        let output = Command::new("/usr/bin/pgrep")
+            .args(["-g", &group.to_string()])
+            .output()
+            .unwrap();
+        (String::from_utf8_lossy(&output.stdout).lines().count() == 2).then_some(())
+    });
     drop(owned);
     assert!(unsafe { libc::kill(-(group as i32), 0) } != 0);
 }
@@ -610,6 +648,12 @@ fn first_use_installs_the_runtime_and_finishes_the_job() {
             .is_file()
     );
     assert!(set.join("models/upscale_models/up2x.pth").is_file());
+    for shipped in [
+        "up2x-latest-conservative.safetensors",
+        "up4x-latest-conservative.safetensors",
+    ] {
+        assert!(set.join("models/upscale_models").join(shipped).is_file());
+    }
     assert!(
         set.join("python/lib/python3.12/site-packages/demo/__init__.py")
             .is_file()
@@ -687,16 +731,36 @@ fn a_runtime_left_by_a_crashed_koma_is_stopped_at_the_next_start() {
     let set = set_dir(root.path(), &service);
     drop(service);
     // What a crashed Koma leaves: a runtime record for a process running a program from
-    // Koma's folder, leading its own process group, plus a child in that group.
+    // Koma's folder, leading its own process group, plus a child in that group. A copy
+    // of this test binary stands in: copied system programs such as /bin/sh don't run.
     let program = set.join("python/bin/leftover");
-    fs::copy("/bin/sh", &program).unwrap();
+    fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
     let mut command = Command::new(&program);
     command
-        .args(["-c", "/bin/sleep 300 & wait"])
+        .args([
+            "--exact",
+            "leftover_stand_in",
+            "--nocapture",
+            "--test-threads=1",
+            "--quiet",
+        ])
+        .env("KOMA_LEFTOVER", "1")
+        .stdout(std::process::Stdio::null())
         .process_group(0);
     let mut leftover = command.spawn().unwrap();
     let mut unrelated = Command::new("/bin/sleep").arg("300").spawn().unwrap();
-    thread::sleep(Duration::from_millis(200));
+    let leader = leftover.id().to_string();
+    wait(
+        "the leftover and its child",
+        Duration::from_secs(10),
+        || {
+            let output = Command::new("/usr/bin/pgrep")
+                .args(["-g", &leader])
+                .output()
+                .unwrap();
+            (String::from_utf8_lossy(&output.stdout).lines().count() == 2).then_some(())
+        },
+    );
     let record = Record {
         pid: leftover.id(),
         program: program.clone(),
@@ -708,12 +772,9 @@ fn a_runtime_left_by_a_crashed_koma_is_stopped_at_the_next_start() {
     )
     .unwrap();
     let reopened = Service::open(options(root.path(), test_manifest(&files, 1, "")));
-    assert!(
-        leftover.try_wait().unwrap().is_some() || {
-            thread::sleep(Duration::from_millis(500));
-            leftover.try_wait().unwrap().is_some()
-        }
-    );
+    wait("the leftover to stop", Duration::from_secs(10), || {
+        leftover.try_wait().unwrap().map(|_| ())
+    });
     let group = Command::new("/usr/bin/pgrep")
         .args(["-g", &leftover.id().to_string()])
         .output()
@@ -807,7 +868,9 @@ fn an_idle_runtime_releases_device_memory_and_later_stops() {
     wait("the idle stop", Duration::from_secs(15), || {
         (!alive(pid)).then_some(())
     });
-    assert_eq!(service.status().engine, Engine::Stopped);
+    wait("the stopped engine", Duration::from_secs(5), || {
+        (service.status().engine == Engine::Stopped).then_some(())
+    });
 }
 
 #[test]
@@ -1265,4 +1328,26 @@ fn a_repair_that_cannot_download_keeps_the_installed_set() {
     }
     assert!(set.join("python/bin/python3").is_file());
     assert_eq!(service.status().installed.unwrap().serial, 1);
+}
+
+#[test]
+fn a_damaged_shipped_upscaler_is_rewritten_from_koma_itself() {
+    let files = file_server();
+    let root = TempDir::new().unwrap();
+    let service = installed_service(&files, root.path());
+    let set = set_dir(root.path(), &service);
+    let shipped = set.join("models/upscale_models/up4x-latest-conservative.safetensors");
+    fs::write(&shipped, b"damaged").unwrap();
+    files.files.lock().unwrap().clear();
+    assert_eq!(
+        repaired(&service),
+        Repair::Repaired {
+            models: vec![],
+            files: 1
+        }
+    );
+    assert_eq!(
+        fs::read(&shipped).unwrap(),
+        koma_desktop::restore::provision::UP4X
+    );
 }

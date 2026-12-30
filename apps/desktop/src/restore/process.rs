@@ -6,11 +6,13 @@
 //! the interpreter inside Koma's runtime folder.
 
 use serde::{Deserialize, Serialize};
+#[cfg(unix)]
+use std::time::Instant;
 use std::{
     fs, io,
     path::{Path, PathBuf},
     process::{Child, Command},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 /// What Koma writes to `runtime.json` while its runtime runs.

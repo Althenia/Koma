@@ -9,9 +9,10 @@ use super::{
     runtime::{Failure, Launch, Runtime, execution_error},
     store::{Installed, Store, remove_tree, write_atomic},
 };
+use sha2::{Digest, Sha256};
 use std::{
     ffi::OsString,
-    fs,
+    fs, io,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::atomic::Ordering,
@@ -24,6 +25,74 @@ pub const POSITIVE: &[u8] =
     include_bytes!("../../assets/restore/conditioning/decensor_positive.safetensors");
 pub const NEGATIVE: &[u8] =
     include_bytes!("../../assets/restore/conditioning/decensor_negative.safetensors");
+/// Real-CUGAN weights converted from the official files by scripts/restore/convert_cugan.py.
+pub const UP2X: &[u8] =
+    include_bytes!("../../assets/restore/upscale/up2x-latest-conservative.safetensors");
+pub const UP4X: &[u8] =
+    include_bytes!("../../assets/restore/upscale/up4x-latest-conservative.safetensors");
+
+/// Files Koma ships for `profile`, as (folder below `models`, name, SHA-256, bytes).
+fn embedded(profile: &Profile) -> Vec<(&'static str, &str, &str, &'static [u8])> {
+    let upscale = &profile.upscale;
+    let mut files = vec![
+        (
+            "upscale_models",
+            upscale.x2.as_str(),
+            upscale.x2_sha256.as_str(),
+            UP2X,
+        ),
+        (
+            "upscale_models",
+            upscale.x4.as_str(),
+            upscale.x4_sha256.as_str(),
+            UP4X,
+        ),
+    ];
+    if let Some(decensor) = &profile.decensor {
+        files.push((
+            "koma_conditioning",
+            decensor.positive.as_str(),
+            decensor.positive_sha256.as_str(),
+            POSITIVE,
+        ));
+        files.push((
+            "koma_conditioning",
+            decensor.negative.as_str(),
+            decensor.negative_sha256.as_str(),
+            NEGATIVE,
+        ));
+    }
+    files
+}
+
+/// Writes the files Koma ships into `set`, refusing any whose bytes don't match the
+/// manifest's SHA-256.
+pub fn write_embedded(set: &Path, profile: &Profile) -> io::Result<()> {
+    for (folder, name, sum, bytes) in embedded(profile) {
+        if fetch::hex(&Sha256::digest(bytes)) != sum {
+            return Err(io::Error::other(format!(
+                "{name} in this Koma doesn't match the runtime list"
+            )));
+        }
+        let folder = set.join("models").join(folder);
+        fs::create_dir_all(&folder)?;
+        let path = below(&folder, name)?;
+        write_atomic(&path, bytes)?;
+    }
+    Ok(())
+}
+
+/// Shipped files of `set` that are missing or changed.
+pub fn damaged_embedded(set: &Path, profile: &Profile) -> Vec<String> {
+    embedded(profile)
+        .into_iter()
+        .filter(|(folder, name, sum, _)| {
+            let path = set.join("models").join(folder).join(name);
+            fetch::sha256_file(&path).map_or(true, |found| found != *sum)
+        })
+        .map(|(_, name, _, _)| name.to_owned())
+        .collect()
+}
 
 /// Folders ComfyUI reads models from, relative to `extra_model_paths.yaml` in the set.
 const MODEL_PATHS: &str = "koma:\n  base_path: models\n  loras: loras\n  moss_image: moss_image\n  diffusion_models: diffusion_models\n  vae: vae\n  upscale_models: upscale_models\n  koma_conditioning: koma_conditioning\n";
@@ -383,20 +452,7 @@ fn stage(
     fs::create_dir_all(&nodes).map_err(io)?;
     fs::write(nodes.join("__init__.py"), NODES_INIT).map_err(io)?;
     fs::write(nodes.join("conditioning_file.py"), NODES_FORMAT).map_err(io)?;
-    if let Some(decensor) = &profile.decensor {
-        let folder = staged.join("models").join("koma_conditioning");
-        fs::create_dir_all(&folder).map_err(io)?;
-        for (name, sum, bytes) in [
-            (&decensor.positive, &decensor.positive_sha256, POSITIVE),
-            (&decensor.negative, &decensor.negative_sha256, NEGATIVE),
-        ] {
-            let path = below(&folder, name).map_err(io)?;
-            fs::write(&path, bytes).map_err(io)?;
-            if fetch::sha256_file(&path).map_err(io)? != *sum {
-                return Err(io(format!("{name} doesn't match its pinned checksum")));
-            }
-        }
-    }
+    write_embedded(staged, profile).map_err(io)?;
     fs::create_dir_all(staged.join("web")).map_err(io)?;
     write_atomic(
         &staged.join("extra_model_paths.yaml"),

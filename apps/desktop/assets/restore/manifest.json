@@ -489,26 +489,6 @@
    ],
    "models": [
     {
-     "feature": "upscale",
-     "artifact": {
-      "name": "up2x-latest-conservative.pth",
-      "url": "https://drive.usercontent.google.com/download?id=1CaQ15NiDQlFoOYGe4OJTsHbdxa8zQvME&export=download",
-      "sha256": "6cfe3b23687915d08ba96010f25198d9cfe8a683aa4131f1acf7eaa58ee1de93",
-      "size": 5147249
-     },
-     "dest": "upscale_models/up2x-latest-conservative.pth"
-    },
-    {
-     "feature": "upscale",
-     "artifact": {
-      "name": "up4x-latest-conservative.pth",
-      "url": "https://drive.usercontent.google.com/download?id=1bkSBMPia1Wkf2mqK7ygWIdDndymHyYSk&export=download",
-      "sha256": "a8c8185def699b0883662a02df0ef2e6db3b0275170b6cc0d28089b64b273427",
-      "size": 5636403
-     },
-     "dest": "upscale_models/up4x-latest-conservative.pth"
-    },
-    {
      "feature": "decensor",
      "artifact": {
       "name": "MOSS-Image-Base--transformer--config.json",
@@ -611,8 +591,10 @@
     "min_memory": 17179869184
    },
    "upscale": {
-    "x2": "up2x-latest-conservative.pth",
-    "x4": "up4x-latest-conservative.pth",
+    "x2": "up2x-latest-conservative.safetensors",
+    "x2_sha256": "0fc70efd055471d5933bfb699897c2008e6a74e9c2bd082765f3f0bd45f68e64",
+    "x4": "up4x-latest-conservative.safetensors",
+    "x4_sha256": "24100b88f0f539729e527cc87bdaa968175f51b883459e0d740992925ce6113a",
     "tile": 512,
     "overlap": 32
    },
@@ -1193,26 +1175,6 @@
    ],
    "models": [
     {
-     "feature": "upscale",
-     "artifact": {
-      "name": "up2x-latest-conservative.pth",
-      "url": "https://drive.usercontent.google.com/download?id=1CaQ15NiDQlFoOYGe4OJTsHbdxa8zQvME&export=download",
-      "sha256": "6cfe3b23687915d08ba96010f25198d9cfe8a683aa4131f1acf7eaa58ee1de93",
-      "size": 5147249
-     },
-     "dest": "upscale_models/up2x-latest-conservative.pth"
-    },
-    {
-     "feature": "upscale",
-     "artifact": {
-      "name": "up4x-latest-conservative.pth",
-      "url": "https://drive.usercontent.google.com/download?id=1bkSBMPia1Wkf2mqK7ygWIdDndymHyYSk&export=download",
-      "sha256": "a8c8185def699b0883662a02df0ef2e6db3b0275170b6cc0d28089b64b273427",
-      "size": 5636403
-     },
-     "dest": "upscale_models/up4x-latest-conservative.pth"
-    },
-    {
      "feature": "decensor",
      "artifact": {
       "name": "MOSS-Image--diffusion_models--moss_image_base_int8_convrot.safetensors",
@@ -1275,8 +1237,10 @@
     "min_memory": 8589934592
    },
    "upscale": {
-    "x2": "up2x-latest-conservative.pth",
-    "x4": "up4x-latest-conservative.pth",
+    "x2": "up2x-latest-conservative.safetensors",
+    "x2_sha256": "0fc70efd055471d5933bfb699897c2008e6a74e9c2bd082765f3f0bd45f68e64",
+    "x4": "up4x-latest-conservative.safetensors",
+    "x4_sha256": "24100b88f0f539729e527cc87bdaa968175f51b883459e0d740992925ce6113a",
     "tile": 512,
     "overlap": 32
    },
@@ -1771,32 +1735,13 @@
      "strip": "ComfyUI-Spectrum-KSampler-0c190425d5f5adf28999c9d79e95745fb6b92d99"
     }
    ],
-   "models": [
-    {
-     "feature": "upscale",
-     "artifact": {
-      "name": "up2x-latest-conservative.pth",
-      "url": "https://drive.usercontent.google.com/download?id=1CaQ15NiDQlFoOYGe4OJTsHbdxa8zQvME&export=download",
-      "sha256": "6cfe3b23687915d08ba96010f25198d9cfe8a683aa4131f1acf7eaa58ee1de93",
-      "size": 5147249
-     },
-     "dest": "upscale_models/up2x-latest-conservative.pth"
-    },
-    {
-     "feature": "upscale",
-     "artifact": {
-      "name": "up4x-latest-conservative.pth",
-      "url": "https://drive.usercontent.google.com/download?id=1bkSBMPia1Wkf2mqK7ygWIdDndymHyYSk&export=download",
-      "sha256": "a8c8185def699b0883662a02df0ef2e6db3b0275170b6cc0d28089b64b273427",
-      "size": 5636403
-     },
-     "dest": "upscale_models/up4x-latest-conservative.pth"
-    }
-   ],
+   "models": [],
    "decensor": null,
    "upscale": {
-    "x2": "up2x-latest-conservative.pth",
-    "x4": "up4x-latest-conservative.pth",
+    "x2": "up2x-latest-conservative.safetensors",
+    "x2_sha256": "0fc70efd055471d5933bfb699897c2008e6a74e9c2bd082765f3f0bd45f68e64",
+    "x4": "up4x-latest-conservative.safetensors",
+    "x4_sha256": "24100b88f0f539729e527cc87bdaa968175f51b883459e0d740992925ce6113a",
     "tile": 512,
     "overlap": 32
    }
@@ -1834,7 +1779,7 @@
    "origin": "https://huggingface.co/Comfy-Org/MOSS-Image/tree/2929efe3cdd506c0a430bcfca70a9a8d805cc095"
   },
   {
-   "component": "Real-CUGAN weights",
+   "component": "Real-CUGAN weights (converted to safetensors by scripts/restore/convert_cugan.py, shipped with Koma)",
    "license": "MIT",
    "origin": "https://github.com/bilibili/ailab/tree/main/Real-CUGAN"
   },

@@ -17,7 +17,6 @@ Koma installs this folder into its own ComfyUI copy and starts that copy with
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
 import os
 import sys
@@ -83,6 +82,17 @@ def _guard():
     server.send_sync = recording
 
 
+def _stop_group():
+    """Ends helper processes too. Koma starts the runtime as the leader of its own
+    process group on macOS, so only that group is signalled; on Windows Koma's
+    kill-on-close job object ends the whole tree instead."""
+    if os.name == "posix" and os.getpgrp() == os.getpid():
+        import signal
+
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        os.killpg(os.getpgrp(), signal.SIGTERM)
+
+
 def _watch_parent():
     """Ends the runtime when Koma is gone, also after a crash that skipped Koma's own
     shutdown. The start time guards against a reused process ID."""
@@ -106,6 +116,7 @@ def _watch_parent():
         while alive():
             time.sleep(1.0)
         logger.info("Koma: the app that started this runtime has exited; stopping")
+        _stop_group()
         os._exit(0)
 
     threading.Thread(target=watch, name="koma-parent", daemon=True).start()

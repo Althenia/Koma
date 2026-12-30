@@ -112,8 +112,11 @@ impl Eq for Decensor {}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Upscale {
+    /// Upscaler weights shipped inside Koma, by file name and SHA-256.
     pub x2: String,
+    pub x2_sha256: String,
     pub x4: String,
+    pub x4_sha256: String,
     pub tile: u32,
     pub overlap: u32,
 }

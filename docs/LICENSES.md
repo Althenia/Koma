@@ -37,17 +37,65 @@ SOFTWARE.
 | Geist Regular, Geist SemiBold and Geist Pixel Square | Embedded fonts. Copyright 2026 The Geist Project Authors (https://github.com/vercel/geist-font). SIL Open Font License 1.1. | `docs/OFL.txt` |
 | Microsoft.Web.WebView2 1.0.3537.50 | Core, WinForms and x64 loader for `login/SignIn.exe`. The WebView2 Runtime is separate. | `login/LICENSE.txt`, `login/NOTICE.txt` |
 
+## Restoration runtime
+
+Koma ships these files for local restoration:
+
+| Component | Use and terms |
+| --- | --- |
+| Real-CUGAN up2x and up4x "latest conservative" weights | Upscaling. Converted from the official bilibili files to safetensors by `scripts/restore/convert_cugan.py`, with the same weights. Copyright (c) 2022 bilibili. MIT, text below. |
+| Decensor conditioning (`decensor_positive.safetensors`, `decensor_negative.safetensors`) | Encoded once by the MOSS-Image text encoder (OpenMOSS-Team, Apache-2.0). |
+| `koma_nodes` | Koma's ComfyUI nodes, under Koma's MIT license above. |
+
+When a person turns restoration on, Koma downloads the following from their original sources into its own data folder. Each download is pinned by SHA-256 in the signed runtime list, and its own license file comes with it. Koma does not modify them. [`docs/restoration/runtime.md`](restoration/runtime.md) lists the revisions.
+
+| Component | License |
+| --- | --- |
+| ComfyUI v0.50.0 | GPL-3.0. Runs as a separate local process; Koma talks to it only over loopback HTTP. |
+| ComfyUI-MOSS-Toolkit 0.17.2 | Apache-2.0 |
+| ComfyUI-Spectrum-KSampler 3.0.0 | MIT |
+| MOSS-I2I decensor V2 adapter (sorryhyun/MOSS-I2I-LORAs) | Apache-2.0 |
+| MOSS-Image-Base DiT and VAE (OpenMOSS-Team); MOSS-Image INT8 DiT (Comfy-Org) | Apache-2.0 |
+| CPython 3.12.16 (python-build-standalone) | PSF-2.0, with the notices of its bundled libraries |
+| PyTorch 2.16.0 and other Python packages | Each wheel's own license in its METADATA |
+
+### Real-CUGAN
+
+```text
+MIT License
+
+Copyright (c) 2022 bilibili
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## Direct Rust dependencies
 
 These are the licenses declared by the locked crate versions, in addition to GPUI above.
 
 | License | Crates |
 | --- | --- |
-| MIT or Apache-2.0 | anyhow 1.0.105, argon2 0.6.0, async-channel 2.5.0, httpdate 1.0.4, image 0.25.10, keyring 3.6.3 (Windows), regex 1.13.2, semver 1.0.28, serde 1.0.230, serde_json 1.0.157, sha2 0.11.3, tempfile 3.27.0, time 0.3.55, unicode-segmentation 1.14.0, ureq 3.6.1, url 2.5.9, windows 0.62.2, windows-future 0.3.2, windows-sys 0.61.2, zeroize 1.9.2 |
+| MIT or Apache-2.0 | anyhow 1.0.105, argon2 0.6.0, async-channel 2.5.0, flate2 1.2.0, getrandom 0.3.4, httpdate 1.0.4, image 0.25.10, keyring 3.6.3 (Windows), regex 1.13.2, semver 1.0.28, serde 1.0.230, serde_json 1.0.157, sha2 0.11.3, tar 0.4.47, tempfile 3.27.0, time 0.3.55, unicode-segmentation 1.14.0, ureq 3.6.1, url 2.5.9, windows 0.62.2, windows-future 0.3.2, windows-sys 0.61.2, zeroize 1.9.2 |
 | MIT, Apache-2.0 or Zlib | raw-window-handle 0.6.2 |
 | MIT | block2 0.6.2 (macOS), objc2 0.6.5 (macOS), objc2-foundation 0.3.2 (macOS), zip 4.6.1, embed-resource 3.0.12 (build tool) |
 | ISC | scraper 0.24.0 |
-| BSD-3-Clause | sha1_smol 1.0.1 (additional MIT notice for `src/simd.rs`) |
+| BSD-3-Clause | ed25519-dalek 3.0.0, sha1_smol 1.0.1 (additional MIT notice for `src/simd.rs`) |
 
 ### scraper-0.24.0
 
@@ -67,6 +115,39 @@ ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
 WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
 ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+```
+
+### ed25519-dalek-3.0.0
+
+```text
+Copyright (c) 2017-2019 isis agora lovecruft. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+1. Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright
+notice, this list of conditions and the following disclaimer in the
+documentation and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS
+IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED
+TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A
+PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED
+TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
 ### sha1_smol-1.0.1
