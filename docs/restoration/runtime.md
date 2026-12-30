@@ -90,3 +90,36 @@ The official Real-CUGAN "latest conservative" files are legacy (pre-1.6) PyTorch
   - `staging/<id>` becomes `sets/<id>` only after the smoke test passes.
   - `state.json` and `runtime.json`.
 - **Updates and rollback:** a remote manifest replaces the embedded one only with a valid Ed25519 signature, a higher serial and a met `min_app`. Rollback switches to the previous set. Only the public key ([`manifest-key.pub`](../../apps/desktop/assets/restore/manifest-key.pub)) is in the repository.
+
+## Measured on an RTX 5080
+
+These results come from the user's Windows 11 PC: RTX 5080 16 GB, driver 621.47, Core Ultra 7 265K. `scripts/restore/check` (`restore-check`) drove Koma's own service. The test page was Pepper&Carrot E01P01 (CC-BY 4.0, David Revoy) at 1200×1660, with two synthetic 12 px mosaic blocks.
+
+| Check | Result |
+|---|---|
+| Clean install, `windows-x64-cuda` | 8.35 GB downloaded, ready in 360 s. Device probe: torch 2.16.0+cu132, capability 12.0, bf16. |
+| Interrupted download | Stopped with 874,709,036 bytes of the DiT kept. The resume fetched the remaining 4,937,234,028 bytes, then passed the checksum. |
+| Removal | Frees all 16.06 GB. |
+| Upscale 2× and 4× | 2400×3320 in 9.9 s; 4800×6640 in 9.2 s, including the runtime start. |
+| Decensor | 864×1200, cold 19.75 s (first step 10.7 s), warm 10.52 s. The same seed gives byte-identical output. |
+| V2 proof | The runtime log shows adapter `03079f96…20f9` (148721896 bytes) verified before loading, and 168 weights patched. A damaged adapter is refused. |
+| Peak VRAM | 14402 of 16303 MiB in use during decensor, with the desktop using 3341 MiB before the run. |
+| Idle | Unload after 20 s idle released VRAM from 11234 to 3820 MiB. The stop at 60 s left 3351 MiB. No process outlived the run. |
+| Repair | A damaged adapter and a damaged runtime file were repaired in 153.6 s. |
+| Update and rollback | A bad signature is refused. A signed serial-2 list installs, activates and runs. Rollback returns to serial 1. |
+| Offline | With every address unreachable, the installed set still runs jobs, and the update check reports Offline. |
+| 8 GB card, simulated | CUDA allocations capped at 8 GiB, with ComfyUI told to plan for about 8 GB. Decensor finishes in 17.9 s with output byte-identical to the uncapped run. |
+| No GPU (`--cpu`) | The `windows-x64-cpu` set installs in 78 s (408 MB). 2× upscale takes 13.55 s. Decensor is refused with `ProcessorOnly`. |
+
+### Koma's path against the upstream workflow
+
+These runs use the same input, seed 20 and settings, on the same RTX 5080. The upstream run is the published V2 workflow, with the live int8 text encoder and Caption Helper and the bf16 vendor DiT, and `compile` off as in Koma. Mean absolute difference from the upstream result, on a 0–255 scale:
+
+| Run | Whole page | Pot region | Cat region |
+|---|---|---|---|
+| Koma graph, bf16 DiT, shipped conditioning | 0.56 | 0.65 | 0.84 |
+| Koma Windows path, int8 DiT | 1.91 | 2.34 | 3.62 |
+| For scale: the mosaic input | — | 9.38 | 13.25 |
+
+- **Conditioning:** encoding the decensor prompt on CUDA gives the same shapes, attention masks and pooled output as the shipped files (encoded on Apple CPU). The embeddings differ by at most 0.53 (positive) and 0.66 (negative), against values up to 49.9.
+- **DiT precision:** the int8 DiT changes fine detail only; the composition matches upstream.
