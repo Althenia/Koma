@@ -344,6 +344,8 @@ impl Desk {
                 .replace("{n}", &books.len().to_string()),
         };
         column()
+            .min_h_0()
+            .max_h(px((self.viewport.1 - 48.).max(200.)))
             .child(
                 row()
                     .flex_none()
@@ -363,6 +365,7 @@ impl Desk {
             )
             .child(
                 div()
+                    .flex_none()
                     .px(px(28.))
                     .text_color(rgb(t.second))
                     .truncate()
@@ -371,7 +374,7 @@ impl Desk {
             .child(
                 div()
                     .id("restore-sheet")
-                    .flex_1()
+                    .flex_shrink(1.)
                     .min_h_0()
                     .overflow_y_scroll()
                     .px(px(28.))

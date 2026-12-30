@@ -26,17 +26,6 @@ impl Desk {
         let t = self.theme();
         let snap = &self.restore.engine.snapshot;
         let mut body = column()
-            .px(px(28.))
-            .pt(px(22.))
-            .pb(px(22.))
-            .child(
-                row()
-                    .justify_between()
-                    .child(heading("Setting up enhancement", 24.))
-                    .child(self.icon_button(cx, "setup-close", Icon::Close, "Close", |s, w, cx| {
-                        s.close_restoration(w, cx);
-                    })),
-            )
             .child(div().mt(px(6.)).text_color(rgb(t.second)).child(self.tr(
                 "Koma downloads its own tools once into its own folder, then continues the pages you asked for. Nothing else on this computer changes.",
             )));
@@ -103,7 +92,7 @@ impl Desk {
                     .child(div().min_w_0().child(self.fault_text(fault))),
             );
         }
-        let mut actions = row().mt(px(18.)).gap(px(20.)).flex_wrap();
+        let mut actions = row().gap(px(20.)).flex_wrap();
         actions = match &snap.setup {
             SetupView::Ready => actions.child(self.button(
                 cx,
@@ -147,12 +136,45 @@ impl Desk {
                 },
             ));
         }
-        body.child(actions).child(
-            meta(
-                "You can keep reading while this runs. Downloaded parts are kept if you stop.",
-                t,
+        column()
+            .min_h_0()
+            .max_h(px((self.viewport.1 - 48.).max(200.)))
+            .child(
+                row()
+                    .flex_none()
+                    .justify_between()
+                    .pt(px(22.))
+                    .px(px(28.))
+                    .child(heading("Setting up enhancement", 24.))
+                    .child(self.icon_button(cx, "setup-close", Icon::Close, "Close", |s, w, cx| {
+                        s.close_restoration(w, cx);
+                    })),
             )
-            .mt(px(14.)),
-        )
+            .child(
+                div()
+                    .id("setup-sheet")
+                    .flex_shrink(1.)
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px(px(28.))
+                    .pb(px(18.))
+                    .child(body),
+            )
+            .child(
+                column()
+                    .flex_none()
+                    .px(px(28.))
+                    .py(px(14.))
+                    .border_t_1()
+                    .border_color(rgb(t.rule))
+                    .child(actions)
+                    .child(
+                        meta(
+                            "You can keep reading while this runs. Downloaded parts are kept if you stop.",
+                            t,
+                        )
+                        .mt(px(10.)),
+                    ),
+            )
     }
 }

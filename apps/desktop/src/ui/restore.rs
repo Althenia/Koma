@@ -409,6 +409,9 @@ impl Desk {
                 )
                 .child(
                     self.popover(Some(560.), body)
+                        .flex()
+                        .flex_col()
+                        .overflow_hidden()
                         .max_h(px((self.viewport.1 - 48.).max(200.)))
                         .rounded(px(4.)),
                 )
