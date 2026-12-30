@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 exclude = ["vendor/gpui_platform_windows"]
-members = ["apps/desktop", "crates/domain", "crates/provider"]
+members = ["apps/desktop", "crates/domain", "crates/provider", "crates/restore"]
 
 [workspace.package]
 edition = "2024"
@@ -15,6 +15,7 @@ trim-paths = "object"
 [workspace.dependencies]
 koma-domain = { path = "crates/domain" }
 koma-provider = { path = "crates/provider" }
+koma-restore = { path = "crates/restore" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 anyhow = "1"

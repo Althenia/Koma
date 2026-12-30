@@ -2697,6 +2697,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "koma-restore"
+version = "0.4.0-alpha.4"
+dependencies = [
+ "image",
+ "rayon",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "zip",
+]
+
+[[package]]
 name = "kurbo"
 version = "0.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
