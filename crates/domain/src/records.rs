@@ -1,6 +1,7 @@
 mod sync;
 use crate::{
-    CoverChoice, Gallery, Library, LocalBook, Looked, Query, QuickSearch, Site,
+    CoverChoice, FOLDER_NAME_LIMIT, Gallery, Library, LocalBook, Looked, OwnFolder, Query,
+    QuickSearch, Site,
     exhentai::{
         exhentai_link, join_book, join_books, join_queries, join_quick_searches, join_rules,
         move_to_exhentai,
@@ -491,6 +492,9 @@ pub struct Snapshot {
     on_this_computer: Option<OnThisComputer>,
     #[serde(skip_serializing_if = "Option::is_none")]
     books: Option<Vec<Gallery>>,
+    /// Your own folders, sent with the books they hold. Absent when there are none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    folders: Option<Vec<OwnFolder>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     positions: Option<Vec<(Gallery, usize)>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -644,6 +648,20 @@ impl Snapshot {
             books: types
                 .contains(&Books)
                 .then(|| lib.entries.iter().filter(carried).map(&portable).collect()),
+            folders: (types.contains(&Books) && !lib.own_folders.is_empty()).then(|| {
+                lib.own_folders
+                    .iter()
+                    .map(|folder| OwnFolder {
+                        name: folder.name.clone(),
+                        books: folder
+                            .books
+                            .iter()
+                            .filter(|url| books.contains_key(url.as_str()))
+                            .cloned()
+                            .collect(),
+                    })
+                    .collect()
+            }),
             favorites: types
                 .contains(&Favorites)
                 .then(|| (listed(&lib.favorites), listed(&lib.later))),
@@ -673,6 +691,9 @@ impl Snapshot {
             on_this_computer: None,
             ..self.clone()
         };
+        for folder in exposed.folders.iter_mut().flatten() {
+            folder.books.clear();
+        }
         for book in exposed.books_mut() {
             book.title.clear();
             if book.site == Site::Local {
@@ -809,6 +830,26 @@ impl Snapshot {
             .is_some_and(|here| self.books.is_none() || !here.valid())
         {
             return Err("Invalid details of local books.");
+        }
+        if let Some(folders) = &self.folders {
+            let books: HashSet<_> = self.books.iter().flatten().map(|g| &g.url).collect();
+            let mut names = HashSet::new();
+            let mut filed = HashSet::new();
+            let fine = self.books.is_some()
+                && folders.iter().all(|folder| {
+                    let name = folder.name.trim();
+                    name == folder.name
+                        && !name.is_empty()
+                        && name.chars().count() <= FOLDER_NAME_LIMIT
+                        && names.insert(name.to_lowercase())
+                        && folder
+                            .books
+                            .iter()
+                            .all(|url| books.contains(url) && filed.insert(url))
+                });
+            if !fine {
+                return Err("Invalid folder.");
+            }
         }
         let mut seen = HashMap::new();
         let valid = |g: &Gallery| {
@@ -1070,6 +1111,24 @@ impl Snapshot {
                     lib.entries.push(g.clone());
                 }
             }
+            for folder in self.folders.iter().flatten().rev() {
+                let name = match lib
+                    .own_folders
+                    .iter()
+                    .find(|own| own.name.to_lowercase() == folder.name.to_lowercase())
+                {
+                    Some(own) => own.name.clone(),
+                    None => match lib.create_folder(&folder.name) {
+                        Ok(name) => name,
+                        Err(_) => continue,
+                    },
+                };
+                for url in folder.books.iter().rev() {
+                    if incoming || lib.folder_of(url).is_none() {
+                        let _ = lib.file_book(url, &name);
+                    }
+                }
+            }
         }
         if types.contains(&RecordType::Favorites)
             && let Some((saved, later)) = &self.favorites
@@ -1221,6 +1280,11 @@ impl SnapshotFolder {
                 .cloned(),
             books: snapshot
                 .books
+                .as_ref()
+                .filter(|_| types.contains(&Books))
+                .cloned(),
+            folders: snapshot
+                .folders
                 .as_ref()
                 .filter(|_| types.contains(&Books))
                 .cloned(),

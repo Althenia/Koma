@@ -166,7 +166,7 @@ impl Desk {
         cx: &mut Context<Self>,
     ) {
         self.bar_pressed = false;
-        let Some(start) = self.swipe_start.take() else {
+        let Some(start) = self.swipe_start.take().filter(|_| !cx.has_active_drag()) else {
             return;
         };
         let x = f32::from(e.position.x - start.x);
@@ -514,7 +514,10 @@ impl Desk {
                     .overflow_hidden()
                     .child(body),
             )
+            .children(self.folder_tray(cx))
             .children(self.book_menu_layer(cx))
+            .children(self.folder_pick_layer(cx))
+            .children(self.folder_form_layer(cx))
             .into_any_element()
     }
     pub(super) fn drag_files(
@@ -975,6 +978,9 @@ impl Desk {
             self.focus_search(w, cx);
         } else if primary && key == "b" && self.page == 0 {
             self.toggle_layer(FILTERS, w, cx);
+        } else if key == "escape" && cx.has_active_drag() && self.shelving.dragging.is_some() {
+            self.shelving.dragging = None;
+            cx.stop_active_drag(w);
         } else if key == "escape" {
             self.escape(w, cx);
         } else if primary

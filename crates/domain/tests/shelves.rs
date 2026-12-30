@@ -82,7 +82,7 @@ fn each_filter_narrows_the_library_and_they_combine() {
     assert_eq!(narrow(|n| n.state = ReadState::Finished), [2]);
     assert_eq!(narrow(|n| n.state = ReadState::Downloaded), [5, 2, 1, 0]);
     assert_eq!(narrow(|n| n.folder = Some("blue".into())), [2, 1]);
-    assert_eq!(narrow(|n| n.folder = Some(String::new())), [5]);
+    assert_eq!(narrow(|n| n.folder = Some(String::new().into())), [5]);
     assert_eq!(
         narrow(|n| {
             n.folder = Some("blue".into());

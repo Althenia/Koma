@@ -186,6 +186,10 @@ impl Desk {
     }
 
     pub(super) fn card(&self, g: &Gallery, tile: &Tile, cx: &Context<Self>) -> Stateful<Div> {
+        self.book_drag(g, self.held_card(g, tile, cx), cx)
+    }
+
+    fn held_card(&self, g: &Gallery, tile: &Tile, cx: &Context<Self>) -> Stateful<Div> {
         let index = tile.index;
         self.trigger(
             format!("book-{index}-{}", g.url),
@@ -227,6 +231,7 @@ impl Desk {
                         if s.tab == tab
                             && s.page == 0
                             && !s.palette
+                            && !c.has_active_drag()
                             && !s.lock.locked()
                             && w.is_window_active()
                             && (w.mouse_position() - start).magnitude() <= 6.

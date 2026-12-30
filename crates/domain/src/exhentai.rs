@@ -183,6 +183,10 @@ impl Library {
         ] {
             join_links(links);
         }
+        let mut filed = HashSet::new();
+        for books in self.own_folder_links() {
+            books.retain(|url| filed.insert(url.clone()));
+        }
         join_queries(&mut self.searches);
         join_queries(&mut self.search_history);
         join_quick_searches(&mut self.quick_searches);
@@ -219,6 +223,9 @@ impl Library {
             &mut self.history,
             &mut self.transfer_options.local_order,
         ] {
+            links.iter_mut().for_each(rename);
+        }
+        for links in self.own_folder_links() {
             links.iter_mut().for_each(rename);
         }
         for (old, new) in moved {

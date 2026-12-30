@@ -392,7 +392,11 @@ impl Library {
                 .entry(url.into())
                 .or_insert(page.clamp(1, next.pages));
         }
-        for list in [&mut self.history, &mut self.favorites, &mut self.later] {
+        let folders = self.own_folders.iter_mut().map(|folder| &mut folder.books);
+        for list in [&mut self.history, &mut self.favorites, &mut self.later]
+            .into_iter()
+            .chain(folders)
+        {
             let mut seen = false;
             list.retain_mut(|id| {
                 if id.as_str() == old.url {

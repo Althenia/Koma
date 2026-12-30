@@ -200,3 +200,31 @@ fn the_top_bar_hides_only_in_the_chosen_direction_and_restores_after_a_restart()
         assert_eq!(mode.visible_after(Some(ShelfScroll::Up)), up);
     }
 }
+
+#[test]
+fn folders_survive_a_restart_and_a_library_from_before_folders_loads_unchanged() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("library.json");
+    let old = br#"{"schema":2,"entries":[{"url":"local-1","site":"Local","cover":"","pages":12,"title":"Book 01","tags":[{"kind":"group","name":"blue"}]}],"favorites":["local-1"]}"#;
+    std::fs::write(&path, old).unwrap();
+    let mut lib = Profile::load(&path).unwrap();
+    assert!(lib.own_folders.is_empty());
+    assert_eq!(lib.entries.len(), 1);
+    assert_eq!(lib.favorites, ["local-1"]);
+    let saved = |lib: &Library| {
+        Profile::save(&path, lib).unwrap();
+        Profile::load(&path).unwrap()
+    };
+    lib.create_folder("Summer").unwrap();
+    lib.create_folder("Later this year").unwrap();
+    lib.file_book("local-1", "Summer").unwrap();
+    let mut back = saved(&lib);
+    assert_eq!(back.own_folders, lib.own_folders);
+    assert_eq!(back.folder_of("local-1"), Some("Summer"));
+    back.rename_folder("Summer", "Autumn").unwrap();
+    back.remove_folder("Later this year");
+    let back = saved(&back);
+    assert_eq!(back.own_folders.len(), 1);
+    assert_eq!(back.folder_of("local-1"), Some("Autumn"));
+    assert_eq!(back.entries.len(), 1);
+}

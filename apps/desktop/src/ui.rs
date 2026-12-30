@@ -92,6 +92,43 @@ enum Event {
     Link(u64, Result<(Gallery, usize), String>),
 }
 
+#[derive(Clone, PartialEq)]
+enum FolderForm {
+    New,
+    Rename(String),
+    Remove(String),
+}
+
+/// Your own folders while they are made, renamed, removed or filled, and the Library tag list.
+struct Shelving {
+    name: Entity<input::TextInput>,
+    find: Entity<input::TextInput>,
+    form: FolderForm,
+    error: &'static str,
+    /// The book that goes into the folder about to be made.
+    file: Option<String>,
+    picking: Option<(String, Point<Pixels>)>,
+    dragging: Option<String>,
+    tags: Option<usize>,
+    tag_kind: Option<String>,
+}
+
+impl Shelving {
+    fn new(cx: &mut App) -> Self {
+        Self {
+            name: input::inline(cx, "Folder name"),
+            find: input::inline(cx, "Find a tag"),
+            form: FolderForm::New,
+            error: "",
+            file: None,
+            picking: None,
+            dragging: None,
+            tags: None,
+            tag_kind: None,
+        }
+    }
+}
+
 struct Desk {
     focus: FocusHandle,
     bar_focus: FocusHandle,
@@ -130,6 +167,7 @@ struct Desk {
     advanced: advanced::Panel,
     shelves: [collections::Shelf; frame::TABS],
     collections: collections::Collections,
+    shelving: Shelving,
     active: Option<Gallery>,
     page: usize,
     reader: reader::Reader,
@@ -267,6 +305,7 @@ impl Desk {
             advanced: advanced::Panel::new(),
             shelves: Default::default(),
             collections: Default::default(),
+            shelving: Shelving::new(cx),
             active: None,
             page: 0,
             reader: reader::Reader::new(cx),
@@ -299,6 +338,8 @@ impl Desk {
         };
         desk.guard_session(w, cx);
         desk.watch_tag_field(cx);
+        cx.observe(&desk.shelving.find, |_, _, c| c.notify())
+            .detach();
         desk.pause_hidden_pictures(w, cx);
         if !desk.lock.locked() {
             desk.unlocked(w, cx);

@@ -1,3 +1,6 @@
+mod folders;
+mod tags;
+
 use super::*;
 
 const CLEAR: &str = "clear-history";
@@ -159,46 +162,23 @@ impl Desk {
                 )
             })
             .collect();
-        let tags = |exclude: bool| -> Vec<AnyElement> {
-            facets
-                .tags
-                .iter()
-                .map(|(tag, count)| {
-                    let on = self
-                        .query
-                        .chips
-                        .iter()
-                        .any(|(chip, without)| chip == tag && *without == exclude);
-                    let picked = tag.clone();
-                    self.word(
-                        cx,
-                        format!(
-                            "{}-{}:{}",
-                            if exclude { "without" } else { "with" },
-                            tag.kind,
-                            tag.name
-                        ),
-                        self.tag_label(tag),
-                        (!exclude).then_some(*count),
-                        on,
-                        move |s, _, _| {
-                            s.change_library(|s| {
-                                s.query.chips.retain(|(chip, _)| *chip != picked);
-                                if !on {
-                                    s.query.add(picked.clone(), exclude);
-                                }
-                            })
-                        },
-                    )
-                })
-                .collect()
+        vec![word_row("Translation", translations, t)]
+    }
+
+    fn tags_word(&self, cx: &Context<Self>) -> AnyElement {
+        let chosen = self.query.chips.len();
+        let label = if chosen == 0 {
+            self.tr("Tags").to_owned()
+        } else {
+            self.tr("Tags, {n} chosen").replace("{n}", &grouped(chosen))
         };
-        let mut rows = vec![word_row("Translation", translations, t)];
-        if !facets.tags.is_empty() {
-            rows.push(word_row("With tags", tags(false), t));
-            rows.push(word_row("Without", tags(true), t));
-        }
-        rows
+        self.drop_word(
+            cx,
+            "library-tags",
+            label,
+            self.library_tags_open(),
+            |s, w, c| s.toggle_library_tags(w, c),
+        )
     }
 
     fn library_filters(&self, cx: &Context<Self>) -> Div {
@@ -235,6 +215,7 @@ impl Desk {
                 .py(px(10.))
                 .gap_x(px(16.))
                 .children(self.shelf_words(facets, cx))
+                .child(self.tags_word(cx))
                 .child(drop("Filters"));
             return column().flex_shrink_0().child(shelves).when(more, |d| {
                 d.child(
@@ -245,6 +226,7 @@ impl Desk {
                 )
             });
         }
+        states.push(self.tags_word(cx));
         states.push(drop("More"));
         let shelves = word_row("Shelf", self.shelf_words(facets, cx), t);
         column().flex_shrink_0().child(
@@ -271,7 +253,12 @@ impl Desk {
             .into_iter()
             .collect();
         if self.tab == FOLDERS {
-            parts.extend(narrow.folder.as_deref().map(|name| self.folder_name(name)));
+            parts.extend(
+                narrow
+                    .folder
+                    .as_ref()
+                    .map(|folder| self.folder_name(folder.name())),
+            );
         }
         if !narrow.languages.is_empty() {
             let names: Vec<_> = narrow
@@ -371,11 +358,19 @@ impl Desk {
         if self.tab == FOLDERS {
             let Some(folder) = &self.collections.narrow.folder else {
                 let text = self.count_text(shelf.facets.folders.len(), "1 folder", "{n} folders");
-                return count_bar(text, vec![self.folder_sort(cx)], t);
+                let new = self.action(
+                    cx,
+                    "folder-new",
+                    Quiet,
+                    Icon::Plus,
+                    "New folder",
+                    |s, w, c| s.open_folder_form(FolderForm::New, None, w, c),
+                );
+                return count_bar(text, vec![new, self.folder_sort(cx)], t);
             };
             let text = format!(
                 "{}, {}",
-                self.folder_name(folder),
+                self.folder_name(folder.name()),
                 self.count_text(books, "1 book", "{n} books")
             );
             let mut controls =
@@ -384,6 +379,19 @@ impl Desk {
                         s.change_library(|s| s.collections.narrow.folder = None)
                     }),
                 ];
+            if let FolderId::Own(name) = folder {
+                let (rename, remove) = (name.clone(), name.clone());
+                controls.push(
+                    self.button(cx, "folder-rename", Quiet, "Rename", move |s, w, c| {
+                        s.open_folder_form(FolderForm::Rename(rename.clone()), None, w, c)
+                    }),
+                );
+                controls.push(
+                    self.button(cx, "folder-remove", Quiet, "Remove", move |s, w, c| {
+                        s.open_folder_form(FolderForm::Remove(remove.clone()), None, w, c)
+                    }),
+                );
+            }
             controls.extend(self.wall_controls(cx));
             return count_bar(text, controls, t);
         }
@@ -457,6 +465,9 @@ impl Desk {
         let shelf = &self.shelves[self.tab];
         let folders = &shelf.facets.folders;
         if folders.is_empty() {
+            if !self.library_filtered() {
+                return self.empty_folders(cx);
+            }
             return self.empty_wall(cx);
         }
         let pad = self.pad();
@@ -480,8 +491,11 @@ impl Desk {
         for at in shown {
             let folder = &folders[at];
             let name = folder.name.clone();
+            let own = folder.own;
             let books = self.count_text(folder.books, "1 book", "{n} books");
-            let state = if folder.unread == 0 {
+            let state = if own && folder.books == 0 {
+                self.tr("your folder").to_owned()
+            } else if folder.unread == 0 {
                 self.tr("all started").to_owned()
             } else {
                 self.tr("{n} unread")
@@ -502,11 +516,20 @@ impl Desk {
             };
             body = body.child(
                 self.trigger(
-                    format!("folder-{name}"),
+                    if own {
+                        format!("my-folder-{name}")
+                    } else {
+                        format!("folder-{name}")
+                    },
                     format!("{}, {books}, {state}", self.folder_name(&name)),
                     cx,
                     move |s, _, _| {
-                        s.change_library(|s| s.collections.narrow.folder = Some(name.clone()))
+                        let folder = if own {
+                            FolderId::Own(name.clone())
+                        } else {
+                            FolderId::Imported(name.clone())
+                        };
+                        s.change_library(|s| s.collections.narrow.folder = Some(folder))
                     },
                 )
                 .absolute()
@@ -558,11 +581,13 @@ impl Desk {
         let open = self.active.is_some();
         let folders = self.tab == FOLDERS && self.collections.narrow.folder.is_none() && !open;
         let shelf = &self.shelves[self.tab];
+        let own = matches!(self.collections.narrow.folder, Some(FolderId::Own(_)));
         let empty = if folders {
             shelf.facets.folders.is_empty()
         } else {
-            shelf.items.is_empty()
+            shelf.items.is_empty() && !(self.tab == FOLDERS && own)
         };
+        let tags = self.library_tags_open();
         let mut top = column()
             .flex_shrink_0()
             .px(px(pad))
@@ -570,13 +595,22 @@ impl Desk {
         if !open || self.layer_open(shell::FILTERS) {
             top = top.child(self.library_filters(cx));
         }
-        if !open {
+        if !open && !tags {
             top = top
                 .children((self.tab == 2).then(|| self.import_note(cx)).flatten())
                 .when(!empty, |d| d.child(self.library_count(cx)));
         }
-        let wall = if folders {
+        let empty_own = self.tab == FOLDERS
+            && own
+            && !open
+            && self.shelves[self.tab].items.is_empty()
+            && !self.library_filtered();
+        let wall = if tags {
+            self.library_tag_list(cx)
+        } else if folders {
             self.folder_wall(cx)
+        } else if empty_own {
+            self.empty_folder(cx)
         } else {
             self.wall(w, cx)
         };
@@ -588,9 +622,69 @@ impl Desk {
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .when(!open && !empty && !folders, |d| d.mt(px(-4.)))
+                    .when(!open && !empty && !folders && !tags, |d| d.mt(px(-4.)))
                     .child(wall),
             )
+            .into_any_element()
+    }
+
+    /// Whether anything besides the shelf and its folder narrows the books shown.
+    fn library_filtered(&self) -> bool {
+        let narrow = Narrow {
+            folder: self.collections.narrow.folder.clone(),
+            ..Narrow::default()
+        };
+        self.query != Query::default() || self.collections.narrow != narrow
+    }
+
+    fn empty_folders(&self, cx: &Context<Self>) -> AnyElement {
+        column()
+            .id("empty-wall")
+            .size_full()
+            .overflow_y_scroll()
+            .px(px(self.pad()))
+            .pb(px(40.))
+            .child(self.message(
+                cx,
+                "No folders yet",
+                "Make a folder for any books you like. Folders you import keep their name here too.",
+                None,
+                vec![
+                    self.action(cx, "folder-new-first", Primary, Icon::Plus, "New folder", |s, w, c| {
+                        s.open_folder_form(FolderForm::New, None, w, c)
+                    }),
+                    self.action(cx, "empty-import", Secondary, Icon::Plus, "Import folders or ZIP files", |s, w, c| {
+                        s.visit(9, w, c)
+                    }),
+                ],
+            ))
+            .into_any_element()
+    }
+
+    fn empty_folder(&self, cx: &Context<Self>) -> AnyElement {
+        column()
+            .id("empty-wall")
+            .size_full()
+            .overflow_y_scroll()
+            .px(px(self.pad()))
+            .pb(px(40.))
+            .child(self.message(
+                cx,
+                "This folder is empty",
+                "Drag a cover from a Library shelf onto it, or choose Move to folder… on any book.",
+                None,
+                vec![self.button(
+                    cx,
+                    "folder-empty-library",
+                    Primary,
+                    "Open the library",
+                    |s, w, c| {
+                        s.collections.narrow.folder = None;
+                        s.visit(2, w, c);
+                        s.shelves[2].reset();
+                    },
+                )],
+            ))
             .into_any_element()
     }
 }

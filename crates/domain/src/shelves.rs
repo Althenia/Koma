@@ -1,5 +1,6 @@
 use crate::{
-    Gallery, LanguageStatus, Library, LibraryView, Query, Site, SortOrder, Tag, normalize_language,
+    FolderId, Gallery, LanguageStatus, Library, LibraryView, Query, Site, SortOrder, Tag,
+    normalize_language,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -163,20 +164,46 @@ pub struct Narrow {
     pub languages: Vec<String>,
     pub translation: LanguageStatus,
     pub state: ReadState,
-    pub folder: Option<String>,
+    pub folder: Option<FolderId>,
 }
 
-impl Narrow {
-    fn in_folder(&self, book: &Gallery) -> bool {
-        self.folder
-            .as_deref()
-            .is_none_or(|folder| book.local_group() == Some(folder))
+/// Decides membership of the chosen folder, own or imported, once per listing.
+struct InFolder<'a> {
+    folder: Option<&'a FolderId>,
+    own: HashSet<&'a str>,
+}
+
+impl<'a> InFolder<'a> {
+    fn new(lib: &'a Library, narrow: &'a Narrow) -> Self {
+        let own = match &narrow.folder {
+            Some(FolderId::Own(name)) => lib
+                .own_folders
+                .iter()
+                .filter(|folder| folder.name == *name)
+                .flat_map(|folder| folder.books.iter().map(String::as_str))
+                .collect(),
+            _ => HashSet::new(),
+        };
+        Self {
+            folder: narrow.folder.as_ref(),
+            own,
+        }
+    }
+
+    fn holds(&self, book: &Gallery) -> bool {
+        match self.folder {
+            None => true,
+            Some(FolderId::Own(_)) => self.own.contains(book.url.as_str()),
+            Some(FolderId::Imported(name)) => book.local_group() == Some(name.as_str()),
+        }
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Folder {
     pub name: String,
+    /// Made in Koma rather than named by an import.
+    pub own: bool,
     pub books: usize,
     pub unread: usize,
     pub covers: Vec<usize>,
@@ -195,7 +222,6 @@ pub struct Facets {
     pub folders: Vec<Folder>,
 }
 
-const FACET_TAGS: usize = 24;
 const FOLDER_COVERS: usize = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -282,11 +308,12 @@ impl Library {
             .map(|(index, book)| (book.url.as_str(), index))
             .collect();
         let mut seen = HashSet::new();
+        let in_folder = InFolder::new(self, narrow);
         self.filtered(view, query, order)
             .into_iter()
             .filter(|book| {
                 book.matches_languages(&narrow.languages, narrow.translation)
-                    && narrow.in_folder(book)
+                    && in_folder.holds(book)
                     && self.in_state(book, narrow.state, on_disk)
             })
             .filter_map(|book| places.get(book.url.as_str()).copied())
@@ -329,6 +356,24 @@ impl Library {
             .collect();
         let mut tags: HashMap<&Tag, usize> = query.chips.iter().map(|(tag, _)| (tag, 0)).collect();
         let mut folders = HashMap::new();
+        let in_folder = InFolder::new(self, narrow);
+        let mut own_folders: Vec<_> = self
+            .own_folders
+            .iter()
+            .map(|folder| Folder {
+                name: folder.name.clone(),
+                own: true,
+                books: 0,
+                unread: 0,
+                covers: vec![],
+            })
+            .collect();
+        let filed: HashMap<&str, usize> = self
+            .own_folders
+            .iter()
+            .enumerate()
+            .flat_map(|(at, folder)| folder.books.iter().map(move |url| (url.as_str(), at)))
+            .collect();
         let text_only = Query {
             text: query.text.clone(),
             ..Default::default()
@@ -345,7 +390,7 @@ impl Library {
             member[LibraryView::History as usize] = history.contains(url);
             member[LibraryView::Favorites as usize] = favorites.contains(url);
             member[LibraryView::Later as usize] = later.contains(url);
-            let here = member[view as usize] && narrow.in_folder(book);
+            let here = member[view as usize] && in_folder.holds(book);
             facets.held += usize::from(here);
             if !book.matches_query(&text_only) {
                 continue;
@@ -365,10 +410,20 @@ impl Library {
                 for (count, member) in facets.shelves.iter_mut().zip(member) {
                     *count += usize::from(member);
                 }
+                let unread = self.in_state(book, ReadState::Unread, on_disk);
+                if let Some(&at) = filed.get(url.as_str()) {
+                    let folder = &mut own_folders[at];
+                    folder.books += 1;
+                    folder.unread += usize::from(unread);
+                    if folder.covers.len() < FOLDER_COVERS {
+                        folder.covers.push(index);
+                    }
+                }
                 if let Some(name) = book.local_group() {
                     let at = *folders.entry(name).or_insert_with(|| {
                         facets.folders.push(Folder {
                             name: name.to_owned(),
+                            own: false,
                             books: 0,
                             unread: 0,
                             covers: vec![],
@@ -377,7 +432,7 @@ impl Library {
                     });
                     let folder = &mut facets.folders[at];
                     folder.books += 1;
-                    folder.unread += usize::from(self.in_state(book, ReadState::Unread, on_disk));
+                    folder.unread += usize::from(unread);
                     if folder.covers.len() < FOLDER_COVERS {
                         folder.covers.push(index);
                     }
@@ -408,10 +463,12 @@ impl Library {
             if source && language && translation && state {
                 match first_miss {
                     None => {
-                        for tag in book.tags.iter().filter(|tag| {
-                            !matches!(tag.kind.as_str(), "language" | "category" | "uploader")
-                        }) {
-                            *tags.entry(tag).or_default() += 1;
+                        for (at, tag) in book.tags.iter().enumerate() {
+                            let shown =
+                                !matches!(tag.kind.as_str(), "language" | "category" | "uploader");
+                            if shown && !book.tags[..at].contains(tag) {
+                                *tags.entry(tag).or_default() += 1;
+                            }
                         }
                     }
                     Some((tag, true)) if missed.next().is_none() => {
@@ -444,20 +501,19 @@ impl Library {
                 .then_with(|| a.0.name.cmp(&b.0.name))
                 .then_with(|| a.0.kind.cmp(&b.0.kind))
         });
-        tags.truncate(FACET_TAGS.max(query.chips.len()));
         facets.tags = tags
             .into_iter()
             .map(|(tag, count)| (tag.clone(), count))
             .collect();
-        match self.shelf_options.local_order {
-            LocalOrder::Recent => (),
-            LocalOrder::Name => facets
-                .folders
-                .sort_by_cached_key(|folder| folder.name.to_lowercase()),
-            LocalOrder::MostBooks => facets
-                .folders
-                .sort_by_key(|folder| std::cmp::Reverse(folder.books)),
+        for list in [&mut own_folders, &mut facets.folders] {
+            match self.shelf_options.local_order {
+                LocalOrder::Recent => (),
+                LocalOrder::Name => list.sort_by_cached_key(|folder| folder.name.to_lowercase()),
+                LocalOrder::MostBooks => list.sort_by_key(|folder| std::cmp::Reverse(folder.books)),
+            }
         }
+        own_folders.append(&mut facets.folders);
+        facets.folders = own_folders;
         facets
     }
 

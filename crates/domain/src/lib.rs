@@ -6,11 +6,13 @@ mod connection;
 mod covers;
 mod details;
 mod exhentai;
+mod folders;
 mod imports;
 mod shelves;
 pub use covers::*;
 pub use details::*;
 pub use exhentai::*;
+pub use folders::*;
 pub use imports::*;
 pub use shelves::*;
 pub mod maintenance;
@@ -612,6 +614,7 @@ pub struct Library {
     pub entries: Vec<Gallery>,
     pub favorites: Vec<String>,
     pub later: Vec<String>,
+    pub own_folders: Vec<OwnFolder>,
     pub history: Vec<String>,
     pub progress: HashMap<String, usize>,
     pub opened: HashMap<String, i64>,
@@ -689,6 +692,7 @@ impl Default for Library {
             entries: Vec::new(),
             favorites: Vec::new(),
             later: Vec::new(),
+            own_folders: Vec::new(),
             history: Vec::new(),
             progress: HashMap::new(),
             opened: HashMap::new(),
@@ -774,6 +778,7 @@ impl Library {
         self.entries.retain(|e| e.url != url);
         self.favorites.retain(|x| x != url);
         self.later.retain(|x| x != url);
+        self.unfile_book(url);
         self.history.retain(|x| x != url);
         self.progress.remove(url);
         self.opened.remove(url);

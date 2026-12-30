@@ -83,6 +83,11 @@ impl DownloadCopy {
                 self.update(id);
             }
         }
+        for folder in &mut lib.own_folders {
+            for id in &mut folder.books {
+                self.update(id);
+            }
+        }
         for (from, to) in &self.paths {
             if let Some(n) = lib.progress.remove(from) {
                 lib.progress.insert(to.clone(), n);
