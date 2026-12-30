@@ -18,6 +18,7 @@ Koma installs this folder into its own ComfyUI copy and starts that copy with
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -476,11 +477,12 @@ class KomaDetect:
 
 
 class KomaDeblur:
-    """A pinned deblur model's full output for one page, at the page's size. The whole
-    page runs at once, as the models' authors evaluated them. Only when the device runs
-    out of memory does it fall back to overlapping tiles averaged where they meet
-    (Restormer's own tiling), each fallback logged. Alpha passes through untouched; grey
-    pages arrive as three equal channels and are saved as luma."""
+    """A pinned deblur model's full output for one page, at the page's size. Uses
+    bfloat16 autocast on bfloat16-capable CUDA GPUs and runs the whole page when
+    estimated working memory fits in free VRAM; otherwise tiles proactively with
+    overlapping tiles averaged in float32 (Restormer's own tiling) so Windows WDDM
+    does not silently spill into system RAM, stepping down on OOM. Alpha passes
+    through untouched; grey pages arrive as three equal channels and are saved as luma."""
 
     @classmethod
     def INPUT_TYPES(cls):
@@ -498,7 +500,7 @@ class KomaDeblur:
     FUNCTION = "deblur"
     CATEGORY = "Koma"
 
-    # Fallback tile sizes (multiples of 8) and their overlap, from Restormer's demo.
+    # Tile sizes (multiples of 8) and their overlap, from Restormer's demo.
     TILES = (720, 512, 384, 256)
     OVERLAP = 32
 
@@ -512,18 +514,42 @@ class KomaDeblur:
         if image.shape[-1] == 4:
             alpha, image = image[..., 3:4], image[..., :3]
         height, width = image.shape[1], image.shape[2]
-        needed = height * width * 4 * _DEBLUR_WORKING[arch] + image.nelement() * 4
+        device = patcher.load_device
+        bf16 = device.type == "cuda" and model_management.should_use_bf16(device)
+        per_pixel = _DEBLUR_WORKING_BYTES[arch] // 2 if bf16 else _DEBLUR_WORKING_BYTES[arch]
+        needed = height * width * per_pixel + image.nelement() * 4
         model_management.load_models_gpu([patcher], memory_required=needed, force_full_load=True)
         network = patcher.model
-        pixels = image.movedim(-1, -3).to(patcher.load_device, torch.float32)
+        pixels = image.movedim(-1, -3).to(device, torch.float32)
         multiple = deblur_arch.MULTIPLE[arch]
         if multiple > 1:
             pad = (0, (-width) % multiple, 0, (-height) % multiple)
             pixels = torch.nn.functional.pad(pixels, pad, "reflect")
+        ph, pw = pixels.shape[2], pixels.shape[3]
         bar = comfy.utils.ProgressBar(1)
-        tiles = iter(self.TILES)
+        remaining = list(self.TILES)
         tile = None
-        with torch.no_grad():
+        if device.type == "cuda":
+            budget = int(model_management.get_free_memory(device) * 0.85)
+            whole = ph * pw * per_pixel
+            if whole > budget:
+                tile = next(
+                    (t for t in remaining if min(t, ph) * min(t, pw) * per_pixel <= budget),
+                    remaining[-1],
+                )
+                remaining = [t for t in remaining if t < tile]
+                logger.info(
+                    "Koma: deblurring %dx%d in %d px tiles (%s, est %.0f MiB > %.0f MiB VRAM budget)",
+                    width,
+                    height,
+                    tile,
+                    "bf16" if bf16 else "fp32",
+                    whole / (1024 * 1024),
+                    budget / (1024 * 1024),
+                )
+        tiles = iter(remaining)
+        autocast = torch.autocast("cuda", dtype=torch.bfloat16) if bf16 else contextlib.nullcontext()
+        with torch.no_grad(), autocast:
             while True:
                 try:
                     if tile is None:
@@ -539,7 +565,7 @@ class KomaDeblur:
                         raise
                     logger.warning("Koma: out of memory, deblurring again in %d px tiles", tile)
         bar.update(1)
-        restored = torch.clamp(restored, 0.0, 1.0)[..., :height, :width]
+        restored = torch.clamp(restored.float(), 0.0, 1.0)[..., :height, :width]
         result = restored.movedim(-3, -1).to("cpu", torch.float32)
         if alpha is not None:
             result = torch.cat((result, alpha.to(result)), dim=-1)
@@ -553,18 +579,20 @@ class KomaDeblur:
         stride = tile - self.OVERLAP
         rows = list(range(0, h - tile, stride)) + [h - tile]
         columns = list(range(0, w - tile, stride)) + [w - tile]
-        total = torch.zeros_like(pixels)
-        count = torch.zeros_like(pixels)
+        total = torch.zeros_like(pixels, dtype=torch.float32)
+        count = torch.zeros_like(pixels, dtype=torch.float32)
         for y in rows:
             for x in columns:
-                total[..., y : y + tile, x : x + tile].add_(network(pixels[..., y : y + tile, x : x + tile]))
+                total[..., y : y + tile, x : x + tile].add_(
+                    network(pixels[..., y : y + tile, x : x + tile]).float()
+                )
                 count[..., y : y + tile, x : x + tile].add_(1.0)
         return total.div_(count)
 
 
 _DEBLURRERS: dict = {}
-# Rough float32 activations per pixel of a whole page, in channels.
-_DEBLUR_WORKING = {"restormer": 1600, "nafnet-local": 640}
+# Measured peak float32 activation bytes per pixel; bfloat16 uses half.
+_DEBLUR_WORKING_BYTES = {"restormer": 10400, "nafnet-local": 2560}
 
 
 def _deblurrer(model: str, model_id: str, arch: str, sha256: str):
