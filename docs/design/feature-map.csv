@@ -436,6 +436,8 @@ shape-*,reader-shape-*,Reading options,"Reader options panel and Settings, Readi
 reader-limit,reader-limit-*,Reading options,"Reader options panel and Settings, Reading",library,press:*-{url0};press:detail-read;i;press:reader-options,change,
 reader-*,,Reading options,"Reader options panel and Settings, Reading",library,press:*-{url0};press:detail-read;i;press:reader-options,change,
 reader-turn-*,,Reading options,"Reader options panel and Settings, Reading",library,press:*-{url0};press:detail-read;i;press:reader-options,change,
+reader-page-turn,,Reading options,"Reader options panel and Settings, Reading",library,press:*-{url0};press:detail-read;i;press:reader-options,change,
+page-turn-*,,Reading options,"Reader options panel and Settings, Reading",library,press:*-{url0};press:detail-read;i;press:reader-options;press:reader-page-turn,change,
 reader-scroll-*,,Reading options,"Reader options panel and Settings, Reading",library,press:*-{url0};press:detail-read;i;press:reader-options,change,
 cancel-reader-key,,Shortcut editor,"Reader, keys panel",library,press:*-{url0};press:detail-read;i;press:reader-options;press:reader-bindings,change,
 restore-reader-keys,,Shortcut editor,"Reader, keys panel",library,press:*-{url0};press:detail-read;i;press:reader-options;press:reader-bindings,change,

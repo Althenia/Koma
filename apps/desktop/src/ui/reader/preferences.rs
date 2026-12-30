@@ -165,7 +165,7 @@ impl Desk {
         page = page
             .child(section_title("Pages and layout", t))
             .child(setting_row("Use layout for", "", shape, t));
-        let flags: [(&str, &str, Flag); 15] = [
+        let flags: [(&str, &str, Flag); 14] = [
             ("reader-orientation", "Separate portrait layout", |o| {
                 &mut o.by_orientation
             }),
@@ -178,9 +178,6 @@ impl Desk {
             }),
             ("reader-auto-scroll", "Auto-scroll instead of turns", |o| {
                 &mut o.auto_scroll
-            }),
-            ("reader-turn-fade", "Animate turns", |o| {
-                &mut o.page_animation
             }),
             ("reader-drag-zoom", "Double-tap and drag zoom", |o| {
                 &mut o.drag_zoom
@@ -209,6 +206,7 @@ impl Desk {
         for (id, label, field) in flags {
             page = page.child(self.flag_row(cx, id, label, field));
         }
+        page = page.child(self.page_turn_row(cx));
         let turn_by = self.choices(
             cx,
             "reader-turn",

@@ -38,6 +38,7 @@ pub(super) const DIRECTIONS: [(Direction, &str, &str); 3] = [
     (Direction::Down, "reader-down", "Down"),
 ];
 const FITS: [ReaderFit; 2] = [ReaderFit::Contain, ReaderFit::Width];
+const TURN_IDS: [&str; 3] = ["page-turn-flip", "page-turn-fade", "page-turn-off"];
 pub(super) const INTERVALS: [u32; 9] = [1, 2, 3, 5, 8, 10, 15, 30, 60];
 
 pub(super) type Field = fn(&mut ReaderOptions) -> &mut u8;
@@ -45,9 +46,7 @@ pub(super) type Flag = fn(&mut ReaderOptions) -> &mut bool;
 
 impl Desk {
     pub(super) fn folio(&self, g: &Gallery, page: usize) -> String {
-        let mut pages = self
-            .mode()
-            .pages(page, g.pages, self.lib.reader.first_alone);
+        let mut pages = self.screen(g, page);
         pages.sort_unstable();
         pages
             .iter()
@@ -286,7 +285,7 @@ impl Desk {
                 MouseButton::Left,
                 cx.listener(move |s, e: &MouseUpEvent, _, cx| {
                     if s.reader.seek.take().is_some() {
-                        s.goto_page(seek(e.position.x));
+                        s.jump_to(seek(e.position.x));
                         cx.notify();
                     }
                 }),
@@ -295,7 +294,7 @@ impl Desk {
                 MouseButton::Left,
                 cx.listener(move |s, e: &MouseUpEvent, _, cx| {
                     if s.reader.seek.take().is_some() {
-                        s.goto_page(release(e.position.x));
+                        s.jump_to(release(e.position.x));
                         cx.notify();
                     }
                 }),
@@ -309,7 +308,10 @@ impl Desk {
                     "down" => -1,
                     _ => return,
                 };
-                s.goto_page(s.page.saturating_add_signed(delta));
+                if let Some(g) = s.active.clone() {
+                    let p = s.screen_after(&g, s.page, delta);
+                    s.goto_page(p);
+                }
                 cx.notify();
                 cx.stop_propagation();
             }))
@@ -346,7 +348,7 @@ impl Desk {
         let t = self.theme();
         let rtl = self.mode().rtl();
         let p = self.reader.seek.unwrap_or(self.page);
-        let visible = self.mode().pages(p, g.pages, self.lib.reader.first_alone);
+        let visible = self.screen(g, p);
         let number = if self.narrow() { 90. } else { 150. };
         let room = self.viewport.0 - 2. * self.pad() - number - 72. - 20.;
         let count = (((room + 2.) / 52.).floor() as usize).clamp(1, 21);
@@ -365,7 +367,7 @@ impl Desk {
                     format!("{} {n}", self.tr("Open page")),
                     false,
                     cx,
-                    move |s, _, _| s.goto_page(n),
+                    move |s, _, _| s.jump_to(n),
                 )
                 .when(current, |d| d.aria_description(self.tr("Chosen")))
                 .w(px(50.))
@@ -554,6 +556,35 @@ impl Desk {
             self.theme(),
         )
     }
+    /// How a page turn moves: a page flip, a fade or at once.
+    pub(super) fn page_turn_row(&self, cx: &Context<Self>) -> AnyElement {
+        let chosen = self.lib.reader.page_animation;
+        setting_row(
+            "Page turn",
+            "",
+            self.pick(
+                cx,
+                "reader-page-turn",
+                "Page turn",
+                PageAnimation::ALL
+                    .iter()
+                    .zip(TURN_IDS)
+                    .map(|(kind, id)| (id.to_string(), self.tr(kind.label()).to_string()))
+                    .collect(),
+                PageAnimation::ALL
+                    .iter()
+                    .position(|kind| *kind == chosen)
+                    .unwrap_or(0),
+                |s, i, _, _| {
+                    s.lib.reader.page_animation = PageAnimation::ALL[i];
+                    s.reader.flip = None;
+                    s.reader.turned = None;
+                    s.save();
+                },
+            ),
+            self.theme(),
+        )
+    }
     pub(super) fn fit_row(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let m = self.mode();
         (!m.continuous()).then(|| {
@@ -646,9 +677,7 @@ impl Desk {
                 ),
                 t,
             ))
-            .child(self.flag_row(cx, "reader-turn-fade", "Animate turns", |o| {
-                &mut o.page_animation
-            }))
+            .child(self.page_turn_row(cx))
             .child(
                 self.flag_row(cx, "reader-position-number", "Page number", |o| {
                     &mut o.show_position

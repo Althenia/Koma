@@ -622,7 +622,7 @@ pub struct Library {
     pub dark: bool,
     pub png: bool,
     pub rtl: bool,
-    pub spread: bool,
+    pub spread: SpreadChoice,
     pub fit: ReaderFit,
     pub sort: SortOrder,
 }
@@ -700,7 +700,7 @@ impl Default for Library {
             dark: false,
             png: false,
             rtl: false,
-            spread: false,
+            spread: SpreadChoice::Auto,
             fit: ReaderFit::default(),
             sort: SortOrder::Opened,
         }
@@ -887,26 +887,97 @@ pub fn interleave_results(by_site: &[(Site, Vec<Gallery>)]) -> Vec<Gallery> {
     merged
 }
 
-pub fn step_page(current: usize, total: usize, delta: isize, spread: bool, rtl: bool) -> usize {
+/// Whether `first` shares the screen with the page after it. A page that is already two pages
+/// wide stands alone, and so does the cover when `solo` is set.
+fn pairs(
+    first: usize,
+    total: usize,
+    spread: bool,
+    solo: bool,
+    wide: &impl Fn(usize) -> bool,
+) -> bool {
+    spread && first < total && !(solo && first == 1) && !wide(first) && !wide(first + 1)
+}
+
+/// The first page of the screen `delta` screens away in reading order. The first and last
+/// screens stay where they are. Turning back retraces the screens paged from the start.
+pub fn step_page(
+    current: usize,
+    total: usize,
+    delta: isize,
+    spread: bool,
+    solo: bool,
+    wide: impl Fn(usize) -> bool,
+) -> usize {
     if total == 0 {
         return 0;
     }
-    let step = if spread { 2 } else { 1 };
-    let dir = if rtl { -1 } else { 1 };
-    current
-        .saturating_add_signed(delta.saturating_mul(step * dir))
-        .clamp(1, total)
+    let mut page = current.clamp(1, total);
+    for _ in 0..delta.unsigned_abs() {
+        let next = if delta > 0 {
+            let after = page
+                + if pairs(page, total, spread, solo, &wide) {
+                    2
+                } else {
+                    1
+                };
+            if after > total {
+                break;
+            }
+            after
+        } else if page == 1 {
+            break;
+        } else {
+            align_page(page - 1, total, spread, solo, &wide)
+        };
+        page = next;
+    }
+    page
 }
 
-pub fn spread_pages(current: usize, total: usize, spread: bool) -> Vec<usize> {
+/// The pages on the screen that starts at `current`, in reading order.
+pub fn spread_pages(
+    current: usize,
+    total: usize,
+    spread: bool,
+    solo: bool,
+    wide: impl Fn(usize) -> bool,
+) -> Vec<usize> {
     if total == 0 || current == 0 {
         return Vec::new();
     }
-    let first = current.clamp(1, total);
-    if spread && first < total {
+    let first = current.min(total);
+    if pairs(first, total, spread, solo, &wide) {
         vec![first, first + 1]
     } else {
         vec![first]
+    }
+}
+
+/// The first page of the screen that holds `page` when the book is paged from its start.
+pub fn align_page(
+    page: usize,
+    total: usize,
+    spread: bool,
+    solo: bool,
+    wide: impl Fn(usize) -> bool,
+) -> usize {
+    if total == 0 {
+        return 0;
+    }
+    let page = page.clamp(1, total);
+    let mut first = 1;
+    loop {
+        let after = first
+            + if pairs(first, total, spread, solo, &wide) {
+                2
+            } else {
+                1
+            };
+        if page < after {
+            return first;
+        }
+        first = after;
     }
 }
 
@@ -1040,10 +1111,11 @@ mod tests {
             merged.iter().map(|g| g.title.as_str()).collect::<Vec<_>>(),
             vec!["G1", "G3", "G2"]
         );
-        assert_eq!(step_page(1, 5, 1, true, false), 3);
-        assert_eq!(step_page(4, 5, 1, true, false), 5);
-        assert_eq!(step_page(5, 5, 1, true, true), 3);
-        assert_eq!(spread_pages(5, 5, true), vec![5]);
-        assert_eq!(spread_pages(3, 5, true), vec![3, 4]);
+        let portrait = |_| false;
+        assert_eq!(step_page(1, 5, 1, true, false, portrait), 3);
+        assert_eq!(step_page(4, 5, 1, true, false, portrait), 4);
+        assert_eq!(step_page(5, 5, -1, true, false, portrait), 3);
+        assert_eq!(spread_pages(5, 5, true, false, portrait), vec![5]);
+        assert_eq!(spread_pages(3, 5, true, false, portrait), vec![3, 4]);
     }
 }

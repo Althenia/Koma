@@ -1,4 +1,4 @@
-use super::{Deserialize, ReaderOptions, Serialize};
+use super::{Deserialize, PageAnimation, ReaderOptions, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ReaderShape {
@@ -303,8 +303,13 @@ impl ReaderOptions {
             BarRule::Hide => Some(false),
         }
     }
-    pub fn animate_turn(&self, motion: bool) -> bool {
-        motion && self.page_animation
+    /// The turn to show. Reduced motion turns every page at once.
+    pub fn turn_animation(&self, motion: bool) -> PageAnimation {
+        if motion {
+            self.page_animation
+        } else {
+            PageAnimation::Off
+        }
     }
     pub fn scaled_size(&self, source: (u32, u32), fitted: (f32, f32)) -> (f32, f32) {
         if !self.auto_enlarge && fitted.0 > source.0 as f32 {

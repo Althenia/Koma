@@ -21,15 +21,12 @@ impl Desk {
             .scroll_to_item((self.page - 1) / columns, ScrollStrategy::Center);
     }
     fn browse_page(&mut self, page: usize) {
-        self.goto_page(page);
+        self.jump_to(page);
         self.reveal_page();
     }
     fn page_tile(&self, g: &Gallery, page: usize, width: f32, cx: &Context<Self>) -> AnyElement {
         let t = self.theme();
-        let current = self
-            .mode()
-            .pages(self.page, g.pages, self.lib.reader.first_alone)
-            .contains(&page);
+        let current = self.screen(g, self.page).contains(&page);
         let ink = if current {
             t.accent
         } else if page > self.page {
@@ -54,7 +51,7 @@ impl Desk {
             cx,
             move |s, w, cx| {
                 s.close_reader_panel(w, cx);
-                s.goto_page(page);
+                s.jump_to(page);
             },
         )
         .when(current, |d| d.aria_description(self.tr("Chosen")))

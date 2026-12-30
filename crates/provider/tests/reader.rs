@@ -40,8 +40,8 @@ fn directions_survive_a_restart_and_never_move_the_anchor() -> Result<()> {
         lib = serde_json::from_slice(&serde_json::to_vec(&lib)?)?;
         assert_eq!(lib.reading_mode(true), mode);
         assert_eq!(lib.progress[&g.url], 2);
-        assert_eq!(mode.pages(2, 5, false), pages);
-        assert_eq!(mode.turn(2, 5, 1, false), right);
+        assert_eq!(mode.pages(2, 5, false, |_| false), pages);
+        assert_eq!(mode.turn(2, 5, 1, false, |_| false), right);
     }
     lib.reader.by_orientation = true;
     lib.select_mode(Vertical, true);
@@ -63,23 +63,23 @@ fn spreads_have_no_phantom_page_and_a_solo_cover_is_reversible() {
             (2, true, vec![1, 2]),
         ] {
             let mut p = 1;
-            assert_eq!(mode.turn(p, count, -step, solo), 1);
+            assert_eq!(mode.turn(p, count, -step, solo, |_| false), 1);
             for &target in &anchors {
                 assert_eq!(p, target);
-                p = mode.turn(p, count, step, solo);
+                p = mode.turn(p, count, step, solo, |_| false);
             }
             assert_eq!(p, count);
-            assert_eq!(mode.pages(p, count, solo), [count]);
+            assert_eq!(mode.pages(p, count, solo, |_| false), [count]);
             for &target in anchors.iter().rev() {
                 assert_eq!(p, target);
-                p = mode.turn(p, count, -step, solo);
+                p = mode.turn(p, count, -step, solo, |_| false);
             }
             assert_eq!(p, 1);
         }
-        assert_eq!(mode.pages(1, 5, true), [1]);
-        assert!(mode.pages(1, 0, true).is_empty());
-        assert_eq!(mode.turn(1, 0, step, true), 0);
-        assert_eq!(mode.turn(4, 5, step, false), 5);
+        assert_eq!(mode.pages(1, 5, true, |_| false), [1]);
+        assert!(mode.pages(1, 0, true, |_| false).is_empty());
+        assert_eq!(mode.turn(1, 0, step, true, |_| false), 0);
+        assert_eq!(mode.turn(4, 5, step, false, |_| false), 4);
     }
 }
 

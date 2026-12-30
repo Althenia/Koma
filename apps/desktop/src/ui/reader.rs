@@ -1,4 +1,5 @@
 use super::*;
+use koma_desktop::page_turn::{Bounce, Turn};
 
 mod bindings;
 mod canvas;
@@ -32,6 +33,9 @@ struct Drag {
     double: bool,
     zoom: Option<f32>,
     ignore: bool,
+    /// The drag pulls a page over: which way across the screen, and how wide the leaf is.
+    turning: Option<(f32, f32)>,
+    cancelled: bool,
 }
 
 pub(super) struct Reader {
@@ -57,6 +61,9 @@ pub(super) struct Reader {
     tap: Option<Task<()>>,
     scrolled: Option<Instant>,
     turned: Option<Instant>,
+    flip: Option<Turn>,
+    bounce: Bounce,
+    clock: Option<Instant>,
     footer: bool,
     #[cfg(windows)]
     share: Option<share::PageShare>,
@@ -99,6 +106,9 @@ impl Reader {
             tap: None,
             scrolled: None,
             turned: None,
+            flip: None,
+            bounce: Bounce::default(),
+            clock: None,
             footer: true,
             #[cfg(windows)]
             share: None,
@@ -183,6 +193,9 @@ impl Desk {
         self.suspend_reader();
         self.reader.scrolled = None;
         self.reader.turned = None;
+        self.reader.flip = None;
+        self.reader.bounce = Bounce::default();
+        self.reader.clock = None;
         #[cfg(windows)]
         {
             self.reader.share = None;
@@ -209,8 +222,8 @@ impl Desk {
             if self.page == 0 {
                 self.reader.play(self.lib.reader.turn_by_itself);
             }
-        } else if self.lib.reader.animate_turn(self.motion) && !self.mode().continuous() {
-            self.reader.turned = Some(Instant::now());
+        } else {
+            self.begin_turn(&g, p.clamp(1, g.pages));
         }
         self.reader.sr.pages.cancel();
         self.reader.notice.clear();
@@ -231,6 +244,134 @@ impl Desk {
             self.show(g.clone(), p);
         }
     }
+    /// Opens the screen that holds `p` as paging from the first page would pair it.
+    fn jump_to(&mut self, p: usize) {
+        if let Some(g) = self.active.clone() {
+            let wide = |n| self.wide_page(&g, n);
+            let first = self
+                .mode()
+                .align(p, g.pages, self.lib.reader.first_alone, wide);
+            self.goto_page(first);
+        }
+    }
+    /// Whether a page is already two pages wide, so it stands alone across a spread.
+    fn wide_page(&self, g: &Gallery, p: usize) -> bool {
+        self.image_size(g, p).is_some_and(|(w, h)| w > h)
+    }
+    /// The pages on the screen that starts at `p`, left to right.
+    fn screen(&self, g: &Gallery, p: usize) -> Vec<usize> {
+        let wide = |n| self.wide_page(g, n);
+        self.mode()
+            .pages(p, g.pages, self.lib.reader.first_alone, wide)
+    }
+    /// The first page after turning `d` screens to the right, or left when negative.
+    fn screen_toward(&self, g: &Gallery, p: usize, d: isize) -> usize {
+        let wide = |n| self.wide_page(g, n);
+        self.mode()
+            .turn(p, g.pages, d, self.lib.reader.first_alone, wide)
+    }
+    /// The first page after turning `d` screens on in reading order, or back when negative.
+    fn screen_after(&self, g: &Gallery, p: usize, d: isize) -> usize {
+        self.screen_toward(g, p, if self.mode().rtl() { -d } else { d })
+    }
+    fn turn_animation(&self) -> PageAnimation {
+        if self.mode().continuous() {
+            PageAnimation::Off
+        } else {
+            self.lib.reader.turn_animation(self.motion)
+        }
+    }
+    /// Starts the movement from the current screen to the one at `p`. A neighbouring screen
+    /// flips; a jump appears at once. A turn already under way never piles up: turning back
+    /// reverses the same sheet, and turning on lets it land first.
+    fn begin_turn(&mut self, g: &Gallery, p: usize) {
+        let old = self.page;
+        if p == old {
+            return;
+        }
+        match self.turn_animation() {
+            PageAnimation::Off => self.reader.flip = None,
+            PageAnimation::Fade => {
+                self.reader.flip = None;
+                self.reader.turned = Some(Instant::now());
+            }
+            PageAnimation::Flip => {
+                if let Some(flip) = self.reader.flip.as_mut()
+                    && !flip.held
+                    && (flip.earlier == p || flip.later == p)
+                {
+                    if flip.page() != p {
+                        flip.reverse();
+                    }
+                    return;
+                }
+                self.reader.flip = if p == self.screen_after(g, old, 1) {
+                    Some(Turn::forward(old, p))
+                } else if p == self.screen_after(g, old, -1) {
+                    Some(Turn::backward(p, old))
+                } else {
+                    None
+                };
+                self.reader.clock = None;
+            }
+        }
+    }
+    /// Moves a flip and a bounce on by the time since the last frame. Returns whether either
+    /// still moves.
+    fn advance_turn(&mut self) -> bool {
+        let now = Instant::now();
+        let seconds = self
+            .reader
+            .clock
+            .map_or(0., |at| now.duration_since(at).as_secs_f32().min(0.05));
+        let mut moving = self.reader.bounce.step(seconds);
+        if let Some(flip) = self.reader.flip.as_mut() {
+            if flip.held {
+                self.reader.clock = None;
+                return moving;
+            }
+            if flip.step(seconds) {
+                moving = true;
+            } else {
+                self.reader.flip = None;
+            }
+        }
+        self.reader.clock = moving.then_some(now);
+        moving
+    }
+    /// Lets go of a page pulled by a drag. Past half it turns; otherwise it springs back.
+    fn finish_drag_turn(&mut self, drag: Drag) {
+        let Some(mut flip) = self.reader.flip.filter(|f| f.held) else {
+            return;
+        };
+        if drag.cancelled {
+            flip.cancel();
+        } else {
+            flip.release();
+        }
+        let page = flip.page();
+        self.reader.flip = (self.turn_animation() == PageAnimation::Flip).then_some(flip);
+        self.reader.clock = None;
+        if page != self.page
+            && let Some(g) = self.active.clone()
+        {
+            self.show(g, page);
+        }
+    }
+    /// Esc during a drag puts the page back. Returns whether a drag was turning a page.
+    pub(super) fn cancel_drag_turn(&mut self) -> bool {
+        let Some(drag) = self.reader.drag.as_mut().filter(|d| d.turning.is_some()) else {
+            return false;
+        };
+        if !drag.cancelled {
+            drag.cancelled = true;
+            if let Some(flip) = self.reader.flip.as_mut().filter(|f| f.held) {
+                flip.cancel();
+            }
+            self.reader.clock = None;
+        }
+        true
+    }
 
     fn portrait(&self) -> bool {
         self.lib.reader.shape.portrait(self.viewport)
@@ -244,6 +385,7 @@ impl Desk {
     }
     fn set_mode(&mut self, m: ReadingMode) {
         self.reader.webtoon = false;
+        self.reader.flip = None;
         self.lib.select_mode(m, self.portrait());
         self.reader.zoom = 1.;
         self.reader.reset_position();
@@ -259,7 +401,7 @@ impl Desk {
         self.set_mode(ReadingMode::paged(m.spread(), m.rtl(), self.lib.fit));
     }
     pub(super) fn turn(&mut self, d: isize) {
-        let Some(total) = self.active.as_ref().map(|g| g.pages) else {
+        let Some(g) = self.active.clone() else {
             return;
         };
         let m = self.mode();
@@ -267,12 +409,14 @@ impl Desk {
         if self.lib.reader.turn_by != TurnBy::Image && self.screen_turn(forward) {
             return;
         }
-        let page = m.turn(self.page, total, d, self.lib.reader.first_alone);
+        let page = self.screen_toward(&g, self.page, d);
         if page != self.page {
             self.goto_page(page);
             if forward < 0 && self.lib.reader.turn_by != TurnBy::Image {
                 self.previous_screen_end();
             }
+        } else if self.turn_animation() != PageAnimation::Off {
+            self.reader.bounce.kick(forward > 0);
         }
     }
     fn logical_turn(&mut self, d: isize) {
@@ -392,7 +536,7 @@ impl Desk {
                 self.logical_turn(if e.keystroke.modifiers.shift { -1 } else { 1 })
             }
             "home" => self.goto_page(1),
-            "end" => self.goto_page(total),
+            "end" => self.jump_to(total),
             "f10" if e.keystroke.modifiers.shift => self.open_page_menu(None, w, cx),
             _ => {
                 let Some(command) = self.lib.reader.command(key) else {
@@ -452,10 +596,7 @@ impl Desk {
             let Some(g) = self.active.as_ref() else {
                 return;
             };
-            for p in self
-                .mode()
-                .pages(self.page, g.pages, self.lib.reader.first_alone)
-            {
+            for p in self.screen(g, self.page) {
                 if self.image_failed(g, p) || self.page_too_large(g, p) {
                     self.reader.play(false);
                     self.reader.toggle_controls(true);
@@ -488,14 +629,8 @@ impl Desk {
                     let before = (s.page, s.reader.pan, s.reader.offset, s.reader.wheel);
                     if scroll {
                         s.scroll_pages(s.scroll_extent() * interval / seconds);
-                    } else if let Some(g) = s.active.as_ref() {
-                        let m = s.mode();
-                        let p = m.turn(
-                            s.page,
-                            g.pages,
-                            if m.rtl() { -1 } else { 1 },
-                            s.lib.reader.first_alone,
-                        );
+                    } else if let Some(g) = s.active.clone() {
+                        let p = s.screen_after(&g, s.page, 1);
                         s.goto_page(p);
                     }
                     if before == (s.page, s.reader.pan, s.reader.offset, s.reader.wheel)

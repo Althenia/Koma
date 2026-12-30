@@ -1,4 +1,5 @@
 use super::*;
+use koma_desktop::page_turn::{Curl, Turn};
 
 pub(super) const PANEL: f32 = 440.;
 pub(super) const HEADER: f32 = 64.;
@@ -80,8 +81,7 @@ impl Desk {
             return (0., 0.);
         };
         let (w, h) = self.stage_size();
-        let m = self.mode();
-        let pages = m.pages(self.page, g.pages, self.lib.reader.first_alone);
+        let pages = self.screen(g, self.page);
         let pair = pages.len() == 2;
         let mut width = if pair { self.spacing() } else { 0. };
         let mut height = 0f32;
@@ -178,7 +178,7 @@ impl Desk {
                     let prev = self.reader.wheel < 0.;
                     self.reader.wheel = 0.;
                     let step = if prev == m.rtl() { 1 } else { -1 };
-                    let p = m.turn(self.page, total, step, self.lib.reader.first_alone);
+                    let p = self.screen_toward(g, self.page, step);
                     if p != self.page {
                         self.goto_page(p);
                         if prev {
@@ -215,6 +215,10 @@ impl Desk {
         self.frames(g).into_iter().map(|f| f.page).collect()
     }
     fn frames(&self, g: &Gallery) -> Vec<Frame> {
+        self.frames_at(g, self.page)
+    }
+    /// Where the pages of the screen that starts at `first` lie on the stage.
+    fn frames_at(&self, g: &Gallery, first: usize) -> Vec<Frame> {
         let m = self.mode();
         let (w, h) = self.stage_size();
         let mut frames = Vec::with_capacity(3);
@@ -225,8 +229,8 @@ impl Desk {
         );
         if m.continuous() {
             let vertical = m == ReadingMode::Vertical;
-            let mut pos = -self.reader.offset.min(self.extent(g, self.page));
-            for page in self.page..=g.pages.min(self.page.saturating_add(15)) {
+            let mut pos = -self.reader.offset.min(self.extent(g, first));
+            for page in first..=g.pages.min(first.saturating_add(15)) {
                 let (width, height) = self.sheet_size(g, page, false);
                 let x = if vertical {
                     (w - width) * 0.5 + dx
@@ -254,7 +258,7 @@ impl Desk {
                 }
             }
         } else {
-            let pages = m.pages(self.page, g.pages, self.lib.reader.first_alone);
+            let pages = self.screen(g, first);
             let pair = pages.len() == 2;
             let mut total = if pair { self.spacing() } else { 0. };
             for page in pages {
@@ -268,7 +272,7 @@ impl Desk {
                     y: (h - height).max(0.) * 0.5 - dy.min((height - h).max(0.)),
                 });
             }
-            let mut x = (w - total) * 0.5 + dx;
+            let mut x = (w - total) * 0.5 + dx + self.bounce_shift();
             for frame in &mut frames {
                 frame.x = x;
                 x += frame.width + self.spacing();
@@ -438,6 +442,11 @@ impl Desk {
             cx.notify();
             return;
         }
+        if self.drag_turn(&mut drag, f32::from(d.x), f32::from(d.y)) {
+            self.reader.drag = Some(drag);
+            cx.notify();
+            return;
+        }
         let (x, y) = self.pan_limit();
         let (dx, dy) = (f32::from(delta.x), f32::from(delta.y));
         if self.mode().continuous() {
@@ -456,6 +465,71 @@ impl Desk {
         );
         cx.notify();
     }
+    /// How wide the leaf is that a drag pulls over: one page of a pair, else the whole screen.
+    fn leaf_width(&self, g: &Gallery) -> f32 {
+        let frames = self.frames(g);
+        if frames.len() == 2 {
+            frames.iter().map(|f| f.width).fold(0., f32::max) + self.spacing() * 0.5
+        } else {
+            let left = frames.iter().map(|f| f.x).fold(f32::MAX, f32::min);
+            let right = frames
+                .iter()
+                .map(|f| f.x + f.width)
+                .fold(f32::MIN, f32::max);
+            right - left
+        }
+        .max(1.)
+    }
+    /// A sideways drag over a page that fits the stage pulls the page over. Returns whether the
+    /// drag turns a page rather than moving the picture.
+    fn drag_turn(&mut self, drag: &mut Drag, dx: f32, dy: f32) -> bool {
+        if let Some((toward, leaf)) = drag.turning {
+            if !drag.cancelled
+                && let Some(flip) = self.reader.flip.as_mut().filter(|f| f.held)
+            {
+                flip.pull(toward * dx / leaf);
+            }
+            return true;
+        }
+        let m = self.mode();
+        if drag.ignore
+            || m.continuous()
+            || self.reader.zoom > 1.
+            || self.pan_limit().0 > 0.5
+            || dx.abs() < 8.
+            || dx.abs() < dy.abs() * 1.2
+        {
+            return false;
+        }
+        let Some(g) = self.active.clone() else {
+            return false;
+        };
+        let forward = (dx < 0.) != m.rtl();
+        let leaf = self.leaf_width(&g);
+        drag.turning = Some((dx.signum(), leaf));
+        let to = self.screen_after(&g, self.page, if forward { 1 } else { -1 });
+        if to == self.page {
+            drag.cancelled = true;
+            if self.turn_animation() != PageAnimation::Off {
+                self.reader.bounce.kick(forward);
+            }
+            return true;
+        }
+        let mut flip = if forward {
+            Turn::grab(self.page, to, true)
+        } else {
+            Turn::grab(to, self.page, false)
+        };
+        flip.pull(dx.abs() / leaf);
+        self.reader.flip = Some(flip);
+        self.reader.clock = None;
+        true
+    }
+    /// How far a bounce leans the pages, in pixels.
+    fn bounce_shift(&self) -> f32 {
+        let lean = self.reader.bounce.offset() * self.stage_size().0 * 0.5;
+        if self.mode().rtl() { lean } else { -lean }
+    }
     fn apply_tap(&mut self, action: TapAction) {
         match action {
             TapAction::Left => self.turn(-1),
@@ -470,6 +544,11 @@ impl Desk {
         let Some(drag) = self.reader.drag.take() else {
             return;
         };
+        if drag.turning.is_some() {
+            self.finish_drag_turn(drag);
+            cx.notify();
+            return;
+        }
         if drag.moved || drag.ignore || self.reader.panel != Panel::Closed {
             return;
         }
@@ -527,16 +606,35 @@ impl Desk {
         let offline = g.site == Site::Local || self.offline(g);
         let ahead = last.saturating_add(self.lib.reader.preload(offline));
         pages.extend(last + 1..=ahead.min(g.pages));
+        if let Some(flip) = self.reader.flip {
+            for first in [flip.earlier, flip.later] {
+                pages.extend(self.screen(g, first));
+            }
+        }
+        if !self.mode().continuous() && self.page > 1 {
+            pages.extend(self.screen(g, self.screen_after(g, self.page, -1)));
+        }
         pages
     }
     pub(super) fn page_canvas(&mut self, g: &Gallery, cx: &Context<Self>) -> AnyElement {
         let (w, h) = self.stage_size();
         let frames = self.frames(g);
         let last = frames.iter().map(|f| f.page).max().unwrap_or(self.page);
-        let layers = frames
-            .into_iter()
-            .map(|frame| self.page_layer(g, frame, cx))
-            .collect::<Vec<_>>();
+        let flip = self
+            .reader
+            .flip
+            .filter(|_| self.turn_animation() == PageAnimation::Flip);
+        let layers = match flip {
+            Some(flip) => self.curl_layers(g, flip, cx),
+            None => {
+                let shade = self.spine_shade(&frames);
+                frames
+                    .into_iter()
+                    .map(|frame| self.page_layer(g, frame, cx))
+                    .chain(shade)
+                    .collect::<Vec<_>>()
+            }
+        };
         let offline = g.site == Site::Local || self.offline(g);
         let mut distance = 0.;
         for n in 0..self.lib.reader.preload(offline) {
@@ -598,13 +696,22 @@ impl Desk {
                         origin: e.position,
                         last: e.position,
                         moved: false,
+                        turning: None,
+                        cancelled: false,
                     });
                 }),
             )
             .on_mouse_move(cx.listener(Self::move_canvas))
             .on_mouse_up_out(
                 MouseButton::Left,
-                cx.listener(|s, _, _, _| s.reader.drag = None),
+                cx.listener(|s, _, _, cx| {
+                    if let Some(drag) = s.reader.drag.take()
+                        && drag.turning.is_some()
+                    {
+                        s.finish_drag_turn(drag);
+                        cx.notify();
+                    }
+                }),
             )
             .on_mouse_up(MouseButton::Left, cx.listener(Self::release_canvas))
             .on_pinch(cx.listener(|s, e: &PinchEvent, _, cx| {
@@ -666,13 +773,14 @@ impl Desk {
         if self.lib.reader.side_buttons || self.reader.capture.is_some() {
             stage = self.side_input(stage, cx);
         }
+        let mut moving = self.advance_turn();
         let opacity = if let Some(start) = self.reader.turned
-            && self.lib.reader.animate_turn(self.motion)
+            && self.turn_animation() == PageAnimation::Fade
         {
             let progress =
                 start.elapsed().as_secs_f32() * 1000. / koma_desktop::theme::ENTER_MS as f32;
             if progress < 1. {
-                self.animation_frame(w, cx);
+                moving = true;
             } else {
                 self.reader.turned = None;
             }
@@ -680,6 +788,9 @@ impl Desk {
         } else {
             1.
         };
+        if moving {
+            self.animation_frame(w, cx);
+        }
         let compared = (self.reader.panel == Panel::Sharper)
             .then(|| self.comparison(&g))
             .flatten();
@@ -761,5 +872,227 @@ impl Desk {
             );
         }
         stage.into_any_element()
+    }
+}
+
+const PAPER: u32 = 0xede8dd;
+
+/// Black at `alpha`, from 0 to 1.
+fn dark(alpha: f32) -> Rgba {
+    rgba((alpha.clamp(0., 1.) * 255.) as u32)
+}
+
+fn glint(alpha: f32) -> Rgba {
+    rgba(0xffffff00 | (alpha.clamp(0., 1.) * 255.) as u32)
+}
+
+/// A shading strip that runs from `from` at `x0` to `to` at `x1`, either way round.
+fn band(x0: f32, x1: f32, (top, bottom): (f32, f32), from: Rgba, to: Rgba) -> AnyElement {
+    let (left, right, a, b) = if x0 <= x1 {
+        (x0, x1, from, to)
+    } else {
+        (x1, x0, to, from)
+    };
+    div()
+        .absolute()
+        .left(px(left))
+        .top(px(top))
+        .w(px((right - left).max(0.)))
+        .h(px((bottom - top).max(0.)))
+        .bg(linear_gradient(
+            90.,
+            linear_color_stop(a, 0.),
+            linear_color_stop(b, 1.),
+        ))
+        .into_any_element()
+}
+
+/// Shows `children`, laid out on the whole stage, only between `x0` and `x1`.
+fn clip(x0: f32, x1: f32, (w, h): (f32, f32), children: Vec<AnyElement>) -> AnyElement {
+    let left = x0.min(x1).max(0.);
+    let right = x0.max(x1).min(w);
+    div()
+        .absolute()
+        .left(px(left))
+        .top_0()
+        .w(px((right - left).max(0.)))
+        .h(px(h))
+        .overflow_hidden()
+        .child(
+            div()
+                .absolute()
+                .left(px(-left))
+                .top_0()
+                .w(px(w))
+                .h(px(h))
+                .children(children),
+        )
+        .into_any_element()
+}
+
+impl Desk {
+    /// The soft hollow where two facing pages meet.
+    fn spine_shade(&self, frames: &[Frame]) -> Vec<AnyElement> {
+        let [a, b] = frames else {
+            return Vec::new();
+        };
+        if !self.mode().spread() {
+            return Vec::new();
+        }
+        let h = self.stage_size().1;
+        let spine = a.x + a.width + self.spacing() * 0.5;
+        let half = (a.width.min(b.width) * 0.04).min(24.);
+        let rows = (
+            a.y.min(b.y).max(0.),
+            (a.y + a.height).max(b.y + b.height).min(h),
+        );
+        vec![
+            band(spine - half, spine, rows, dark(0.), dark(0.2)),
+            band(spine, spine + half, rows, dark(0.2), dark(0.)),
+        ]
+    }
+    /// The back of a page as it shows on a turning leaf, squeezed by the turn.
+    fn back_layer(&self, g: &Gallery, frame: Frame) -> AnyElement {
+        let mut layer = div()
+            .absolute()
+            .left(px(frame.x))
+            .top(px(frame.y))
+            .w(px(frame.width.max(0.)))
+            .h(px(frame.height))
+            .bg(rgb(PAPER));
+        if !self.page_too_large(g, frame.page)
+            && let Some(image) = self.displayed_image(g, frame.page)
+        {
+            layer = layer.child(
+                img(image)
+                    .size_full()
+                    .object_fit(ObjectFit::Fill)
+                    .opacity(self.lib.reader.brightness.clamp(20, 100) as f32 / 100.),
+            );
+        }
+        layer.into_any_element()
+    }
+    /// One moment of a page flip. The leaf is the page on the turning side of a pair, or the
+    /// whole screen otherwise. Its fold travels from the turning edge to the spine; beyond the
+    /// fold lies the next screen, and the turned part shows the back of the leaf with the page
+    /// it lands on.
+    fn curl_layers(&self, g: &Gallery, flip: Turn, cx: &Context<Self>) -> Vec<AnyElement> {
+        let stage = self.stage_size();
+        let (w, h) = stage;
+        let rtl = self.mode().rtl();
+        let early = self.frames_at(g, flip.earlier);
+        let late = self.frames_at(g, flip.later);
+        let pair = early.len() == 2;
+        let (spine, edge) = if pair {
+            let spine = early[0].x + early[0].width + self.spacing() * 0.5;
+            let reach = early
+                .iter()
+                .chain(&late)
+                .map(|f| (f.x - spine).abs().max((f.x + f.width - spine).abs()))
+                .fold(0., f32::max);
+            (spine, if rtl { spine - reach } else { spine + reach })
+        } else {
+            let both = || early.iter().chain(&late);
+            let left = both().map(|f| f.x).fold(f32::MAX, f32::min);
+            let right = both().map(|f| f.x + f.width).fold(f32::MIN, f32::max);
+            if rtl { (right, left) } else { (left, right) }
+        };
+        let curl = Curl::new(spine, edge, flip.at);
+        let toward_edge = if edge > spine { 1. } else { -1. };
+        let ahead = |f: &Frame| (f.x + f.width * 0.5 - spine) * toward_edge > 0.;
+        let leaf = early
+            .iter()
+            .copied()
+            .filter(|f| !pair || ahead(f))
+            .collect::<Vec<_>>();
+        let rows = leaf.iter().fold((h, 0f32), |(top, bottom), f| {
+            (top.min(f.y), bottom.max(f.y + f.height))
+        });
+        let rows = (rows.0.max(0.), rows.1.min(h));
+        let fold = curl.fold;
+        let beyond = fold + toward_edge * (w + edge.abs() + 1.);
+        let behind = curl.flap_edge - toward_edge * (w + spine.abs() + 1.);
+        let pages = |frames: &[Frame]| {
+            frames
+                .iter()
+                .map(|frame| self.page_layer(g, *frame, cx))
+                .collect::<Vec<_>>()
+        };
+        let mut layers = vec![
+            clip(fold, beyond, stage, pages(&late)),
+            clip(behind, fold, stage, pages(&early)),
+        ];
+        let span = (edge - spine).abs();
+        let shade = curl.shade;
+        let reveal = (span * 0.25).min(90.);
+        layers.push(band(
+            fold,
+            fold + toward_edge * reveal,
+            rows,
+            dark(0.35 * shade),
+            dark(0.),
+        ));
+        let kept = (span * 0.3).min(110.).min((fold - spine).abs());
+        layers.push(band(
+            fold,
+            fold - toward_edge * kept,
+            rows,
+            dark(0.3 * shade),
+            dark(0.),
+        ));
+        let mirror = |x: f32| fold * (1. + curl.scale) - curl.scale * x;
+        let mut flap = leaf
+            .iter()
+            .map(|f| {
+                let (a, b) = (mirror(f.x), mirror(f.x + f.width));
+                div()
+                    .absolute()
+                    .left(px(a.min(b)))
+                    .top(px(f.y))
+                    .w(px((a - b).abs()))
+                    .h(px(f.height))
+                    .bg(rgb(PAPER))
+                    .into_any_element()
+            })
+            .collect::<Vec<_>>();
+        if pair {
+            for f in late.iter().filter(|f| !ahead(f)) {
+                let (a, b) = (curl.back(f.x), curl.back(f.x + f.width));
+                flap.push(self.back_layer(
+                    g,
+                    Frame {
+                        x: a,
+                        width: b - a,
+                        ..*f
+                    },
+                ));
+            }
+        }
+        let length = (fold - curl.flap_edge).abs();
+        let at = |t: f32| fold - toward_edge * length * t;
+        flap.push(band(
+            at(0.),
+            at(0.07),
+            rows,
+            dark(0.45 * shade),
+            glint(0.25 * shade),
+        ));
+        flap.push(band(
+            at(0.07),
+            at(0.26),
+            rows,
+            glint(0.25 * shade),
+            glint(0.),
+        ));
+        flap.push(band(at(0.72), at(1.), rows, dark(0.), dark(0.15 * shade)));
+        layers.push(clip(curl.flap_edge, fold, stage, flap));
+        layers.push(band(
+            curl.flap_edge,
+            curl.flap_edge - toward_edge * 12.,
+            rows,
+            dark(0.3 * shade),
+            dark(0.),
+        ));
+        layers
     }
 }

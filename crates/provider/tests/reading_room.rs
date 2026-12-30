@@ -128,10 +128,11 @@ fn progress_never_escapes_the_book_or_advances_for_missing_metadata() {
     g.pages = 0;
     l.read(&g, 80);
     assert_eq!(l.progress[&g.url], 1);
-    assert_eq!(step_page(1, 5, -1, true, false), 1);
-    assert_eq!(step_page(3, 5, -1, true, true), 5);
-    assert_eq!(spread_pages(5, 5, true), [5]);
-    assert!(spread_pages(1, 0, false).is_empty());
+    let portrait = |_| false;
+    assert_eq!(step_page(1, 5, -1, true, false, portrait), 1);
+    assert_eq!(step_page(3, 5, 1, true, false, portrait), 5);
+    assert_eq!(spread_pages(5, 5, true, false, portrait), [5]);
+    assert!(spread_pages(1, 0, false, false, portrait).is_empty());
 }
 
 #[test]

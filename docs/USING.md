@@ -29,6 +29,12 @@ Press Ctrl+O, or drop folders, ZIP or CBZ files on the window. Koma looks throug
 
 Koma picks each cover. To change one, click it in the list or choose **Choose another cover** on the book.
 
+## Read like a book
+
+When the window is wider than tall, the reader shows two pages side by side, mirrored for right to left. A picture that is already two pages wide fills the spread alone, and the pages after it pair up again. Press S or choose **One** under **Pages** for single pages; Koma keeps that choice.
+
+Pages turn with a page flip. Click or tap either side, use the arrow keys, Page Up/Page Down or Home/End, or drag a page edge and let go past half way. Esc puts a dragged page back. Choose **Fade** or **Off** under **Page turn**. With reduced motion on, pages turn at once.
+
 ## Updates
 
 When a newer version is out, press **Update**. Koma keeps the old version until the new one has opened. **Later** keeps the downloaded update until Koma closes.
@@ -61,6 +67,6 @@ In the reader:
 | R / S / F / M | Direction / two pages / fit / options |
 | O or Shift+F10 | This page |
 | = / - / 0 | Zoom in / out / reset |
-| I / P / U / Esc | Controls / turn by itself / reload / back |
+| I / P / U / Esc | Controls / turn by itself / reload / back, or put back a dragged page |
 | E (Windows) | Sharpen the picture |
 | [ / ] | Previous / next book |

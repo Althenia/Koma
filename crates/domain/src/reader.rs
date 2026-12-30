@@ -1,8 +1,8 @@
 mod input;
 pub use input::*;
 
-use super::{Gallery, Library, ReaderFit, Site, spread_pages, step_page};
-use serde::{Deserialize, Serialize};
+use super::{Gallery, Library, ReaderFit, Site, align_page, spread_pages, step_page};
+use serde::{Deserialize, Deserializer, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ReadingMode {
@@ -122,38 +122,125 @@ impl ReadingMode {
             m => Self::paged(m.spread(), !m.rtl(), m.fit(ReaderFit::Contain)),
         }
     }
-    pub fn pages(self, p: usize, total: usize, solo: bool) -> Vec<usize> {
-        let mut pages = spread_pages(p, total, self.spread() && !(solo && p == 1));
+    /// The pages on the screen that starts at `p`, left to right. `wide` says whether a page is
+    /// already two pages wide, so it stands alone across the whole spread.
+    pub fn pages(
+        self,
+        p: usize,
+        total: usize,
+        solo: bool,
+        wide: impl Fn(usize) -> bool,
+    ) -> Vec<usize> {
+        let mut pages = spread_pages(p, total, self.spread(), solo, wide);
         if self.rtl() {
             pages.reverse()
         }
         pages
     }
-    pub fn turn(self, p: usize, total: usize, delta: isize, solo: bool) -> usize {
-        if total == 0 {
-            return 0;
-        }
-        let p = p.clamp(1, total);
-        if !self.spread() || !solo {
-            return step_page(p, total, delta, self.spread(), self.rtl());
-        }
+    /// The first page after turning `delta` screens to the right (positive) or left.
+    pub fn turn(
+        self,
+        p: usize,
+        total: usize,
+        delta: isize,
+        solo: bool,
+        wide: impl Fn(usize) -> bool,
+    ) -> usize {
         let forward = if self.rtl() {
             delta.saturating_neg()
         } else {
             delta
         };
-        if p == 1 && forward > 0 {
-            return step_page(2, total, forward - 1, true, false);
+        step_page(p, total, forward, self.spread(), solo, wide)
+    }
+    /// The first page of the screen that holds `p` when the book is paged from its start.
+    pub fn align(self, p: usize, total: usize, solo: bool, wide: impl Fn(usize) -> bool) -> usize {
+        align_page(p, total, self.spread(), solo, wide)
+    }
+}
+
+/// How many pages share the screen. `Auto` shows two side by side while the window is wider
+/// than tall. Settings saved before this choice existed held `true` for two pages and `false`
+/// for the untouched default.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub enum SpreadChoice {
+    #[default]
+    Auto,
+    One,
+    Two,
+}
+
+impl SpreadChoice {
+    pub fn two(self, portrait: bool) -> bool {
+        match self {
+            Self::Auto => !portrait,
+            Self::One => false,
+            Self::Two => true,
         }
-        if p == 2 && forward < 0 {
-            return 1;
+    }
+}
+
+impl<'de> Deserialize<'de> for SpreadChoice {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        enum Named {
+            Auto,
+            One,
+            Two,
         }
-        let target = step_page(p, total, forward, true, false);
-        if p > 2 && forward == -1 {
-            target.max(2)
-        } else {
-            target
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Saved {
+            Before(bool),
+            Named(Named),
         }
+        Ok(match Saved::deserialize(d)? {
+            Saved::Before(true) | Saved::Named(Named::Two) => Self::Two,
+            Saved::Before(false) | Saved::Named(Named::Auto) => Self::Auto,
+            Saved::Named(Named::One) => Self::One,
+        })
+    }
+}
+
+/// How a page turn moves. Settings saved as a switch held `true` for animated turns.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub enum PageAnimation {
+    #[default]
+    Flip,
+    Fade,
+    Off,
+}
+
+impl PageAnimation {
+    pub const ALL: [Self; 3] = [Self::Flip, Self::Fade, Self::Off];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Flip => "Page flip",
+            Self::Fade => "Fade",
+            Self::Off => "Off",
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for PageAnimation {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        enum Named {
+            Flip,
+            Fade,
+            Off,
+        }
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Saved {
+            Before(bool),
+            Named(Named),
+        }
+        Ok(match Saved::deserialize(d)? {
+            Saved::Before(true) | Saved::Named(Named::Flip) => Self::Flip,
+            Saved::Named(Named::Fade) => Self::Fade,
+            Saved::Before(false) | Saved::Named(Named::Off) => Self::Off,
+        })
     }
 }
 
@@ -212,7 +299,7 @@ pub struct ReaderOptions {
     pub scroll_down: BarRule,
     pub preset: TapPreset,
     pub grid: TapGrid,
-    pub page_animation: bool,
+    pub page_animation: PageAnimation,
     pub double_zoom: bool,
     pub drag_zoom: bool,
     pub auto_enlarge: bool,
@@ -267,7 +354,7 @@ impl Default for ReaderOptions {
             scroll_down: BarRule::Keep,
             preset: TapPreset::Classic,
             grid: TapGrid::default(),
-            page_animation: true,
+            page_animation: PageAnimation::Flip,
             double_zoom: true,
             drag_zoom: true,
             auto_enlarge: false,
@@ -331,7 +418,7 @@ impl Library {
         }
         self.reader
             .flow
-            .unwrap_or_else(|| ReadingMode::paged(self.spread, self.rtl, self.fit))
+            .unwrap_or_else(|| ReadingMode::paged(self.spread.two(portrait), self.rtl, self.fit))
     }
     pub fn select_mode(&mut self, mode: ReadingMode, portrait: bool) {
         if self.reader.by_orientation {
@@ -343,8 +430,14 @@ impl Library {
         } else {
             self.reader.flow = mode.continuous().then_some(mode);
             self.rtl = mode.rtl();
-            self.spread = mode.spread();
             if !mode.continuous() {
+                if mode.spread() != self.spread.two(portrait) {
+                    self.spread = if mode.spread() {
+                        SpreadChoice::Two
+                    } else {
+                        SpreadChoice::One
+                    };
+                }
                 self.fit = mode.fit(self.fit)
             }
         }

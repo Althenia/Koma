@@ -1,6 +1,6 @@
 use koma_domain::{
-    BarRule, Library, ReaderCommand, ReaderOptions, ReaderShape, ReadingMode, TapAction, TapPreset,
-    page_stops, read_number,
+    BarRule, Library, PageAnimation, ReaderCommand, ReaderOptions, ReaderShape, ReadingMode,
+    TapAction, TapPreset, page_stops, read_number,
 };
 
 #[test]
@@ -165,11 +165,11 @@ fn scrolling_and_reduced_motion_override_only_their_own_controls() {
     assert_eq!(o.bar_visibility(0.), None);
     o.scroll_down = BarRule::Keep;
     assert_eq!(o.bar_visibility(5.), None);
-    o.page_animation = true;
-    assert!(!o.animate_turn(false));
-    assert!(o.animate_turn(true));
-    o.page_animation = false;
-    assert!(!o.animate_turn(true));
+    o.page_animation = PageAnimation::Flip;
+    assert_eq!(o.turn_animation(false), PageAnimation::Off);
+    assert_eq!(o.turn_animation(true), PageAnimation::Flip);
+    o.page_animation = PageAnimation::Off;
+    assert_eq!(o.turn_animation(true), PageAnimation::Off);
     assert!(!o.auto_enlarge);
     assert_eq!(o.scaled_size((300, 450), (600., 900.)), (300., 450.));
     o.auto_enlarge = true;

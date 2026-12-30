@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- The reader shows two pages side by side like a book whenever the window is wider than tall. A two-page picture fills the spread alone and the pages after it stay paired. Single pages stay one click away, and a choice you made before is kept.
+- Pages turn with a page flip: the sheet curls over from its edge and shows its back. Drag a page edge to turn it by hand; Esc puts it back. **Page turn** offers Page flip, Fade or Off, and reduced motion turns pages at once.
+- End opens the last spread, and the first and last pages answer a further turn with a small bounce.
+
 ## [0.4.0-alpha.3](docs/releases/v0.4.0-alpha.3.md) (pre-release)
 
 - Choose 25, 50 or 100 books per page separately for ExHentai and nhentai.

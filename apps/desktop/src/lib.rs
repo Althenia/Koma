@@ -17,6 +17,8 @@ pub mod locale;
 #[path = "ui/downloads/magnet.rs"]
 pub mod magnet;
 pub mod options;
+#[path = "ui/reader/turn.rs"]
+pub mod page_turn;
 pub mod pictures;
 pub mod profile;
 pub mod queue;

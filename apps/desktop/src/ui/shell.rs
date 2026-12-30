@@ -835,6 +835,10 @@ impl Desk {
             .into_any_element()
     }
     fn escape(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.page > 0 && self.cancel_drag_turn() {
+            cx.notify();
+            return;
+        }
         if self.opening_link.is_some() {
             self.cancel_link();
             self.status.clear();
