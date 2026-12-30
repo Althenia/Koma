@@ -14,7 +14,7 @@
 //! flattening restored strokes.
 
 use crate::fft::{C, Grid};
-use crate::{DeblurSettings, Plane, Raster, Rect, Scope};
+use crate::{DeblurSettings, Error, Layout, Plane, Raster, Rect, Result, Scope};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -856,4 +856,42 @@ pub fn convolve(p: &Plane, k: &Kernel) -> Plane {
         }
     });
     out
+}
+
+/// Blends the runtime's `deblur` output into the page: `page + strength · (model − page)`.
+/// The page's layout is kept: its alpha byte for byte, and grey stays grey (the model's colour
+/// output is reduced to luma).
+pub fn apply(page: &Raster, model: &Raster, strength: f32) -> Result<Raster> {
+    if (model.width, model.height) != (page.width, page.height) {
+        return Err(Error::Invalid(format!(
+            "deblur output is {}×{}, page is {}×{}",
+            model.width, model.height, page.width, page.height
+        )));
+    }
+    let s = strength.clamp(0.0, 1.0);
+    if s == 0.0 {
+        return Ok(page.clone());
+    }
+    let colors = page.layout.colors();
+    let model = if model.layout.colors() == colors {
+        model.clone()
+    } else if colors == 1 {
+        let luma = model.luma();
+        let mut grey = Raster::new(page.width, page.height, Layout::Gray);
+        for (o, v) in grey.data.iter_mut().zip(&luma.data) {
+            *o = (v * 255.0).round().clamp(0.0, 255.0) as u8;
+        }
+        grey
+    } else {
+        Raster::from_image(model.to_image().to_rgb8().into())
+    };
+    let mut out = page.clone();
+    let (pc, mc) = (page.channels(), model.channels());
+    for (o, m) in out.data.chunks_mut(pc).zip(model.data.chunks(mc)) {
+        for c in 0..colors {
+            let a = o[c] as f32;
+            o[c] = (a + s * (m[c] as f32 - a)).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+    Ok(out)
 }
