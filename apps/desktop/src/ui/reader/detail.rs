@@ -881,7 +881,7 @@ impl Desk {
             .get(&g.url)
             .map(|p| (*p).clamp(1, g.pages.max(1)));
         let mut read = row().gap(px(16.)).flex_shrink_0();
-        let mut more = row().gap_x(px(if narrow { 14. } else { 20. }));
+        let mut more = row().gap_x(px(if narrow { 10. } else { 20. }));
         if g.pages > 0 {
             let label = progress.map_or_else(
                 || self.tr("Read").to_owned(),
@@ -1029,7 +1029,7 @@ impl Desk {
             .border_b_1()
             .border_color(rgb(self.theme().rule))
             .child(self.book_links(g, cx))
-            .children(self.book_turns(cx))
+            .children((!self.band_narrow()).then(|| self.book_turns(cx)).flatten())
     }
     fn book_heading(&self, g: &Gallery, cx: &Context<Self>) -> Div {
         let title_text = self.book_title(g);
@@ -1795,7 +1795,7 @@ impl Desk {
         let pad = if slim { 16. } else { gap };
         let inner = self.available - 2. * pad;
         let left_width = if narrow {
-            (inner * 0.36).clamp(260., 340.)
+            (inner * 0.4).clamp(300., 340.)
         } else {
             (inner * 0.26).clamp(300., 420.)
         };
@@ -1859,7 +1859,9 @@ impl Desk {
         }
         // The book keeps the left column: its cover, facts and actions. The
         // tabs and what they show take the rest of the height on the right.
-        let cover_height = (height * 0.4).min(left_width * 0.66 * 1.5);
+        let cover_height = (height * 0.4)
+            .min(height - 360.)
+            .min(left_width * 0.66 * 1.5);
         let cover = (!short && cover_height >= 120.).then(|| {
             div()
                 .flex_none()
@@ -1868,11 +1870,16 @@ impl Desk {
                 .overflow_hidden()
                 .child(self.cover(&g, cover_height / 1.5, cover_height))
         });
+        let turns = narrow
+            .then(|| self.book_turns(cx))
+            .flatten()
+            .map(|turns| row().flex_none().justify_end().child(turns));
         let left = column()
             .w(px(left_width))
             .h_full()
             .flex_none()
             .gap(px(if short { 8. } else { 18. }))
+            .children(turns)
             .child(
                 div()
                     .id("book-facts")
