@@ -22,6 +22,7 @@ pub mod job;
 pub mod key;
 pub mod mask;
 pub mod metrics;
+mod patch;
 mod raster;
 pub mod recipe;
 pub mod store;

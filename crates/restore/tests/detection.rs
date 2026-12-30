@@ -253,3 +253,77 @@ fn tiny_and_blank_pages_are_handled() {
         assert!(d.is_clean());
     }
 }
+
+/// A mosaic over even tone averages it into cells that barely differ: the grid is almost
+/// invisible, and only the flat patch with its stepped outline remains.
+fn mosaic_over_tone(seed: u64, fill: Fill, cell: u32) -> (Raster, synth::Truth) {
+    let p = synth::page_of(seed, W, H, false, fill);
+    let page = p.canvas.to_raster(Layout::Gray);
+    let (panel, _) = p
+        .panels
+        .iter()
+        .max_by_key(|(r, _)| r.width.min(r.height))
+        .expect("a panel");
+    let (cx, cy) = (
+        panel.x as f32 + panel.width as f32 / 2.0,
+        panel.y as f32 + panel.height as f32 / 2.0,
+    );
+    let r = (panel.width.min(panel.height) as f32 / 2.0 - 3.0 * cell as f32).min(90.0);
+    let mut rng = Rng::new(seed);
+    let area = synth::blob(&mut rng, cx, cy, r, W, H);
+    let (out, truth) = synth::mosaic(&page, &area, cell, (seed as u32 % cell, 3));
+    (out, truth)
+}
+
+#[test]
+fn mosaics_that_flatten_tone_are_found() {
+    for (seed, fill, cell) in [
+        (60u64, Fill::AlignedHalftone, 12u32),
+        (61, Fill::AlignedHalftone, 20),
+        (62, Fill::LineTone, 12),
+        (63, Fill::LineTone, 20),
+    ] {
+        let (page, truth) = mosaic_over_tone(seed, fill, cell);
+        assert!(truth.changed.area() > 4000, "seed {seed}: nothing changed");
+        let d = Detector::default().detect(&page);
+        let (iou, region) = best_iou(&d, &truth);
+        let region = region.unwrap_or_else(|| panic!("{fill:?} seed {seed}: no region"));
+        assert!(
+            iou >= 0.7,
+            "{fill:?} seed {seed}: mask IoU {iou:.3}, truth {:?}, regions {:?}",
+            truth.cells.bounds(),
+            d.regions
+                .iter()
+                .map(|r| (r.bounds, r.score, r.cell))
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            (region.cell - cell as f32).abs() <= 1.0,
+            "{fill:?} seed {seed}: cell {}",
+            region.cell
+        );
+    }
+}
+
+#[test]
+fn compressed_clean_pages_are_never_processed() {
+    for seed in 20..26 {
+        let color = seed % 2 == 0;
+        let page = synth::page(seed, W, H, color).canvas.to_raster(if color {
+            Layout::Rgb
+        } else {
+            Layout::Gray
+        });
+        for q in [10, 20, 35] {
+            let d = Detector::default().detect(&synth::jpeg(&page, q));
+            assert!(
+                d.accepted().is_empty(),
+                "seed {seed} quality {q}: {:?}",
+                d.regions
+                    .iter()
+                    .map(|r| (r.bounds, r.score))
+                    .collect::<Vec<_>>()
+            );
+        }
+    }
+}

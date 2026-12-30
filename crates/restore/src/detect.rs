@@ -23,7 +23,7 @@ use crate::{DetectSettings, Mask, PageMasks, Plane, Raster, Rect, Region, Review
 use std::collections::{HashMap, HashSet, VecDeque};
 
 /// Default score at or above which Auto processes a region.
-pub const AUTO_SCORE: f32 = 0.75;
+pub const AUTO_SCORE: f32 = 0.70;
 /// Default score at or above which a region is offered for review.
 pub const REVIEW_SCORE: f32 = 0.45;
 
@@ -40,6 +40,9 @@ const MIN_CELL: f32 = 4.5;
 const MIN_AREA: usize = 1600;
 /// Coverage of a column by steps for it to count as a grid line.
 const LINE_COVERAGE: f32 = 0.15;
+/// Readings whose cell sizes differ by at most this share belong to one mosaic when they
+/// touch.
+const MERGE_CELL: f32 = 0.08;
 
 /// Candidate mosaics found on one page.
 #[derive(Clone, Debug, PartialEq)]
@@ -94,10 +97,10 @@ struct Level {
 
 /// An evenly spaced set of grid lines: line `k` lies between pixel `round(a + k·b)` and the next.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Lines {
-    a: f32,
-    b: f32,
-    residual: f32,
+pub(crate) struct Lines {
+    pub(crate) a: f32,
+    pub(crate) b: f32,
+    pub(crate) residual: f32,
 }
 
 impl Lines {
@@ -170,15 +173,30 @@ impl Detector {
                 found.push((mask, score, cell));
             }
         }
+        found.extend(crate::patch::patches(&levels[0].p, width, height, blocking));
         // One region per place: keep the best-scoring reading, finer level on ties.
         found.sort_by(|a, b| b.1.total_cmp(&a.1));
         let mut kept: Vec<(Mask, f32, f32)> = Vec::new();
         for (mask, score, cell) in found {
-            let overlaps = kept.iter().any(|(k, _, _)| {
-                let inter = k.intersection_area(&mask) as f64;
-                inter > 0.3 * mask.area().min(k.area()) as f64
-            });
-            if !overlaps {
+            // A second reading of the same mosaic (same cell size) extends the first one;
+            // a reading with another cell size over the same place is dropped.
+            let mut absorbed = false;
+            for k in kept.iter_mut() {
+                let inter = k.0.intersection_area(&mask) as f64;
+                if inter == 0.0 {
+                    continue;
+                }
+                if (k.2 - cell).abs() <= MERGE_CELL * k.2.max(cell) {
+                    k.0.union_with(&mask);
+                    absorbed = true;
+                    break;
+                }
+                if inter > 0.3 * mask.area().min(k.0.area()) as f64 {
+                    absorbed = true;
+                    break;
+                }
+            }
+            if !absorbed {
                 kept.push((mask, score, cell));
             }
         }
@@ -189,7 +207,7 @@ impl Detector {
             'pairs: for i in 0..kept.len() {
                 for j in i + 1..kept.len() {
                     let (ci, cj) = (kept[i].2, kept[j].2);
-                    if (ci - cj).abs() > 0.05 * ci.max(cj) {
+                    if (ci - cj).abs() > MERGE_CELL * ci.max(cj) {
                         continue;
                     }
                     let reach = (1.6 * ci.max(cj)).ceil() as u32;
@@ -202,9 +220,7 @@ impl Detector {
                     }
                     let mut near = kept[i].0.clone();
                     near.dilate(reach);
-                    if near.intersection_area(&kept[j].0) == 0
-                        || kept[i].0.intersection_area(&kept[j].0) > 0
-                    {
+                    if near.intersection_area(&kept[j].0) == 0 {
                         continue;
                     }
                     let (b, other) = (kept.remove(j), &mut kept[i]);
@@ -411,7 +427,7 @@ impl Level {
             }
             peaks.push(s / wsum + if vertical { x0 } else { y0 } as f32);
         }
-        fit(&peaks, (ww.min(wh) / 4) as f32)
+        fit(&peaks, (ww.min(wh) / 4) as f32, 0.7)
     }
 
     /// Every mosaic region this level finds, in page pixels: mask, score and cell size.
@@ -662,9 +678,9 @@ impl Level {
     }
 }
 
-/// Fits evenly spaced positions. Peaks from other content are left out as long as most
-/// lattice positions across the fitted span hold a peak.
-fn fit(peaks: &[f32], max_cell: f32) -> Option<Lines> {
+/// Fits evenly spaced positions. Peaks from other content are left out as long as at least
+/// `min_fill` of the lattice positions across the fitted span hold a peak.
+pub(crate) fn fit(peaks: &[f32], max_cell: f32, min_fill: f32) -> Option<Lines> {
     if peaks.len() < 3 {
         return None;
     }
@@ -725,7 +741,7 @@ fn fit(peaks: &[f32], max_cell: f32) -> Option<Lines> {
             / n)
             .sqrt();
         let span = ks.last().expect("k") - ks[0] + 1.0;
-        if n / span < 0.7 {
+        if n / span < min_fill {
             return None;
         }
     }
