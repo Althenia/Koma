@@ -57,6 +57,19 @@ Order on mixed defects (12 pages): synthetic seeds 1000–1011 with a mosaic and
 
 A failed threshold is reported as failed; thresholds are not moved after the run.
 
+## Run 2 protocol (recorded before run 2)
+
+Run 1 failed four thresholds, so its held-out pages were then used as tuning data. Detection gained a second cue (flat patches on a lattice, commit `4c05a36`). Deblur gating now skips pages whose sharp edges contradict the fitted blur (commit `30c752c`). Both changes were tuned on run-1 pages only. Run 2 measures them on pages that no part of development has seen.
+
+- **Synthetic pages:** `synth::page` seeds 3000–3047 (even colour, odd grey, 720 × 1000). Deblur and mixed-defect pages use seeds 3000–3011.
+- **Look-alike pages:** `synth::page_of` seeds 4000–4023, three per fill.
+- **Real art:** 12 Pepper&Carrot pages from episodes not used in run 1. The list and SHA-256 are in [`crates/restore/eval/peppercarrot-run2.sha256`](../../crates/restore/eval/peppercarrot-run2.sha256).
+- **Unchanged from run 1:** the variants, counts, measures and pass thresholds.
+- **Command:** `cargo run --release -p koma-restore --example evaluate -- <run-2 pages> <out-dir> "" 3000`.
+- **Machine:** run 2 runs on a Windows 11 PC (Intel Core Ultra 7 265K, CPU only, Rust 1.101). Timings are therefore not comparable with run 1.
+
+Run 2 is reported in full against the thresholds above, whatever the result.
+
 ## Results
 
 ### Run 1: pre-registered held-out run

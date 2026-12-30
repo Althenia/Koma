@@ -1,12 +1,15 @@
 //! Held-out evaluation of detection, deblur and upscaling baselines.
 //!
 //! ```sh
-//! cargo run --release -p koma-restore --example evaluate -- <pepper-carrot-dir> <out-dir>
+//! cargo run --release -p koma-restore --example evaluate -- <pepper-carrot-dir> <out-dir> [detect|deblur] [first-seed]
 //! ```
 //!
 //! `<pepper-carrot-dir>` holds the pages listed in `crates/restore/eval/peppercarrot.sha256`
 //! (fetch them with `curl` from the listed URLs and check with `shasum -a 256 -c`). Results are
-//! printed as Markdown; native-resolution crops for inspection go to `<out-dir>`.
+//! printed as Markdown; native-resolution crops for inspection go to `<out-dir>`. `detect` or
+//! `deblur` runs one half only; `first-seed` (1000 for run 1, 3000 for run 2) picks the
+//! synthetic pages, with look-alikes 1000 seeds above it. Pass an empty string to run both
+//! halves with a seed: `evaluate -- pages out "" 3000`.
 
 use koma_restore::deblur::{self, Blur};
 use koma_restore::metrics::{psnr, ssim};
@@ -249,6 +252,11 @@ fn main() {
     let pepper = PathBuf::from(args.get(1).expect("pepper-carrot dir"));
     let out = PathBuf::from(args.get(2).expect("out dir"));
     let only = args.get(3).cloned().unwrap_or_default();
+    // Synthetic seeds start here: run 1 used 1000, run 2 uses 3000.
+    let first: u64 = args
+        .get(4)
+        .map(|v| v.parse().expect("seed base"))
+        .unwrap_or(1000);
     std::fs::create_dir_all(&out).expect("out dir");
     let mut names: Vec<PathBuf> = std::fs::read_dir(&pepper)
         .expect("pages")
@@ -264,15 +272,15 @@ fn main() {
     println!("Pepper&Carrot pages: {}", real.len());
 
     if only != "deblur" {
-        detection(&real, &out);
+        detection(&real, &out, first);
     }
     if only == "detect" {
         return;
     }
-    deblur_and_baselines(&real, &out);
+    deblur_and_baselines(&real, &out, first);
 }
 
-fn detection(real: &[Raster], out: &Path) {
+fn detection(real: &[Raster], out: &Path, first: u64) {
     // ---- Detection ----
     let cells_syn = [8u32, 12, 16, 24, 32, 40];
     let mut fam: Vec<(&str, Tally)> = vec![
@@ -292,7 +300,7 @@ fn detection(real: &[Raster], out: &Path) {
         ("P&C clean grey", Tally::default()),
     ];
     let mut failures: Vec<String> = Vec::new();
-    for seed in 1000..1048u64 {
+    for seed in first..first + 48 {
         let color = seed % 2 == 0;
         let base = synth::page(seed, W, H, color).canvas.to_raster(if color {
             Layout::Rgb
@@ -305,7 +313,7 @@ fn detection(real: &[Raster], out: &Path) {
         let (m, truths) = add_mosaics(&base, seed * 31, &cells, (45.0, 110.0));
         let (d, ms) = detect(&m);
         fam[0].1.add(&d, &truths, ms);
-        if seed < 1004 {
+        if seed < first + 4 {
             overlay(&m, &d, &truths, &out.join(format!("detect-syn-{seed}.png")));
         }
         let before = fam[0].1.tp;
@@ -374,7 +382,7 @@ fn detection(real: &[Raster], out: &Path) {
     for i in 0..24u64 {
         let fill = fills[(i % 8) as usize];
         let color = i % 3 == 1;
-        let page = synth::page_of(2000 + i, W, H, color, fill)
+        let page = synth::page_of(first + 1000 + i, W, H, color, fill)
             .canvas
             .to_raster(if color { Layout::Rgb } else { Layout::Gray });
         let (d, ms) = detect(&page);
@@ -382,7 +390,7 @@ fn detection(real: &[Raster], out: &Path) {
         if !d.regions.is_empty() {
             failures.push(format!(
                 "look-alike {fill:?} seed {}: {} regions",
-                2000 + i,
+                first + 1000 + i,
                 d.regions.len()
             ));
             overlay(&page, &d, &[], &out.join(format!("fp-look-{i}.png")));
@@ -473,14 +481,14 @@ fn detection(real: &[Raster], out: &Path) {
     }
 }
 
-fn deblur_and_baselines(real: &[Raster], out: &Path) {
+fn deblur_and_baselines(real: &[Raster], out: &Path, first: u64) {
     // ---- Deblur ----
     println!("\n### Deblur\n");
     println!(
         "| Set | Blur | Pages | Estimate (median) | Blurred PSNR / SSIM | Sharpen-only PSNR / SSIM | Deblurred PSNR / SSIM | Gain over blurred | Pages improved |"
     );
     println!("| --- | --- | --- | --- | --- | --- | --- | --- | --- |");
-    let syn_sharp: Vec<Raster> = (1000..1012u64)
+    let syn_sharp: Vec<Raster> = (first..first + 12)
         .map(|s| {
             synth::page(s, W, H, s % 2 == 0)
                 .canvas
@@ -631,9 +639,9 @@ fn deblur_and_baselines(real: &[Raster], out: &Path) {
 
     // ---- Order on mixed defects ----
     println!("\n### Order on mixed defects\n");
-    let mut first = Tally::default();
+    let mut detect_first = Tally::default();
     let mut after = Tally::default();
-    for seed in 1000..1012u64 {
+    for seed in first..first + 12 {
         let color = seed % 2 == 0;
         let base = synth::page(seed, W, H, color).canvas.to_raster(if color {
             Layout::Rgb
@@ -643,7 +651,7 @@ fn deblur_and_baselines(real: &[Raster], out: &Path) {
         let (m, truths) = add_mosaics(&base, seed * 77, &[16], (60.0, 110.0));
         let mixed = synth::defocus(&m, 1.2);
         let (d, ms) = detect(&mixed);
-        first.add(&d, &truths, ms);
+        detect_first.add(&d, &truths, ms);
         let (db, _) = deblur::deblur(
             &mixed,
             &DeblurSettings {
@@ -658,7 +666,7 @@ fn deblur_and_baselines(real: &[Raster], out: &Path) {
     println!("| Order | Pages | True regions | Matched | Predicted | Mean IoU |");
     println!("| --- | --- | --- | --- | --- | --- |");
     for (name, t) in [
-        ("Detect first (Koma's order)", first),
+        ("Detect first (Koma's order)", detect_first),
         ("Deblur first", after),
     ] {
         println!(
