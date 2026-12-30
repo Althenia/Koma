@@ -2769,7 +2769,7 @@ labels! {
     "Find mosaics on this page first, then correct the mask." => ["请先在这一页查找马赛克，再修正蒙版。", "請先在這一頁尋找馬賽克，再修正遮罩。", "먼저 이 페이지에서 모자이크를 찾은 뒤 마스크를 고치세요.", "Encontre os mosaicos desta página primeiro e depois corrija a máscara.", "Сначала найдите мозаику на этой странице, затем поправьте маску."],
     "Find mosaics on 1 page" => ["在 1 页中查找马赛克", "在 1 頁中尋找馬賽克", "1페이지에서 모자이크 찾기", "Encontrar mosaicos em 1 página", "Найти мозаику на 1 странице"],
     "Find mosaics on {n} pages" => ["在 {n} 页中查找马赛克", "在 {n} 頁中尋找馬賽克", "{n}페이지에서 모자이크 찾기", "Encontrar mosaicos em {n} páginas", "Найти мозаику на страницах: {n}"],
-    "Finds mosaics, rebuilds the confident ones and removes blur only where it measures" => ["查找马赛克，重建有把握的区域，只在测得模糊的地方去模糊", "尋找馬賽克，重建有把握的區域，只在測得模糊的地方去模糊", "모자이크를 찾아 확실한 곳을 재구성하고, 흐림이 측정된 곳만 흐림을 제거합니다", "Encontra mosaicos, reconstrói os confiáveis e remove o desfoque só onde ele é medido", "Находит мозаику, восстанавливает уверенные области и убирает размытие только там, где оно измерено"],
+    "Finds mosaics and rebuilds the confident ones" => ["查找马赛克并重建有把握的区域", "尋找馬賽克並重建有把握的區域", "모자이크를 찾아 확실한 곳을 재구성합니다", "Encontra mosaicos e reconstrói os confiáveis", "Находит мозаику и восстанавливает уверенные области"],
     "Fit (F)" => ["适应 (F)", "適應 (F)", "맞춤 (F)", "Ajustar (F)", "Вписать (F)"],
     "Forget them" => ["全部忘记", "全部忘記", "모두 잊기", "Esquecer todas", "Забыть их"],
     "Free graphics memory" => ["释放显存", "釋放顯示記憶體", "그래픽 메모리 비우기", "Liberar memória gráfica", "Освободить видеопамять"],

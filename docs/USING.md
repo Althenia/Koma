@@ -49,7 +49,7 @@ Koma can find mosaics, rebuild them, remove blur and enlarge pages, all on this 
 - **From a book**, open its menu and choose **Enhance…** for the whole book.
 - **From the Library**, Cmd-click (Ctrl-click on Windows) books, Shift-click a run, or press X on the selected cover, then choose **Enhance…** in the bar at the bottom. Esc clears the choice.
 
-**Auto** finds mosaics, rebuilds the ones it is confident about and removes blur only where it measures blur. Turn steps on or off yourself, or choose **Only find mosaics, change no pixels**. Before you start, the sheet shows the steps in order, the page count, the space the results take and the graphics device. **Remember for this book** keeps the recipe for that book; **Use for all books** makes it the default.
+**Auto** finds mosaics and rebuilds the ones it is confident about. Turn steps on or off yourself, including **Remove blur**, or choose **Only find mosaics, change no pixels**. Before you start, the sheet shows the steps in order, the page count, the space the results take and the graphics device. **Remember for this book** keeps the recipe for that book; **Use for all books** makes it the default.
 
 The first time, Koma downloads its own runtime and models into its own folder and shows the size, progress, **Pause**, **Resume** and **Stop setup**. You can keep reading. The pages you asked for continue by themselves when setup is done. Downloads lists enhancing work with Pause, Resume, Retry failed, Compare and Stop.
 

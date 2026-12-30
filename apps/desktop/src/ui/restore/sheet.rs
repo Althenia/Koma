@@ -108,7 +108,7 @@ impl Desk {
         let auto = r.preset == Preset::Auto;
         let mut area = column().child(setting_row(
             "Auto",
-            "Finds mosaics, rebuilds the confident ones and removes blur only where it measures",
+            "Finds mosaics and rebuilds the confident ones",
             self.button(
                 cx,
                 "restore-auto",
