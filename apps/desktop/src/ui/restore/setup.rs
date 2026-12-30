@@ -92,6 +92,42 @@ impl Desk {
                     .child(div().min_w_0().child(self.fault_text(fault))),
             );
         }
+        let notices_open = self.restore.setup_notices;
+        let notice_count = snap.notices.len();
+        if notice_count > 0 {
+            body = body.child(
+                row()
+                    .mt(px(12.))
+                    .pt(px(10.))
+                    .border_t_1()
+                    .border_color(rgb(t.rule))
+                    .justify_between()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .text_size(px(13.))
+                            .text_color(rgb(t.second))
+                            .child(
+                                self.tr("Runtime and model licenses ({n})")
+                                    .replace("{n}", &notice_count.to_string()),
+                            ),
+                    )
+                    .child(self.button(
+                        cx,
+                        "setup-licenses",
+                        ButtonKind::Quiet,
+                        if notices_open { "Hide" } else { "Show" },
+                        |s, _, cx| {
+                            s.restore.setup_notices = !s.restore.setup_notices;
+                            cx.notify();
+                        },
+                    )),
+            );
+            if notices_open {
+                body = body.child(self.notice_rows(t).mt(px(6.)));
+            }
+        }
         let mut actions = row().gap(px(20.)).flex_wrap();
         actions = match &snap.setup {
             SetupView::Ready => actions.child(self.button(

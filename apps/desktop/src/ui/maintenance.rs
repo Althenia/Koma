@@ -768,33 +768,52 @@ impl Desk {
                 ));
             }
         }
-        page.child(setting_row(
-            "Write a log",
-            "Stays on this computer. No titles, paths or accounts.",
-            level,
+        let mut page = page
+            .child(setting_row(
+                "Write a log",
+                "Stays on this computer. No titles, paths or accounts.",
+                level,
+                t,
+            ))
+            .child(setting_row("Diagnostics", "", diagnostics, t))
+            .child(setting_row("Times in the log", "", zone, t))
+            .child(self.log_list(cx))
+            .child(setting_row(
+                "Limit effects on this screen",
+                m.hz.map_or_else(String::new, |hz| format!("{hz} Hz")),
+                rate,
+                t,
+            ))
+            .child(setting_row(
+                "Most books with cover effects",
+                "Counts the list on screen, or the whole library on Home",
+                covers,
+                t,
+            ))
+            .child(setting_row(
+                "Thanks and licenses",
+                "Koma by Althenia. Built with GPUI. Geist and Geist Pixel by Vercel.",
+                licenses,
+                t,
+            ));
+        let runtime_notices_open = self.layer_open("runtime-licenses");
+        let runtime_licenses = self.button(
+            cx,
+            "runtime-licenses",
+            ButtonKind::Secondary,
+            if runtime_notices_open { "Hide" } else { "Show" },
+            |s, w, c| s.toggle_layer("runtime-licenses", w, c),
+        );
+        page = page.child(setting_row(
+            "Runtime and model licenses",
+            "Downloaded components and models used for enhancement.",
+            runtime_licenses,
             t,
-        ))
-        .child(setting_row("Diagnostics", "", diagnostics, t))
-        .child(setting_row("Times in the log", "", zone, t))
-        .child(self.log_list(cx))
-        .child(setting_row(
-            "Limit effects on this screen",
-            m.hz.map_or_else(String::new, |hz| format!("{hz} Hz")),
-            rate,
-            t,
-        ))
-        .child(setting_row(
-            "Most books with cover effects",
-            "Counts the list on screen, or the whole library on Home",
-            covers,
-            t,
-        ))
-        .child(setting_row(
-            "Thanks and licenses",
-            "Koma by Althenia. Built with GPUI. Geist and Geist Pixel by Vercel.",
-            licenses,
-            t,
-        ))
+        ));
+        if runtime_notices_open {
+            page = page.child(self.notice_rows(t).mt(px(4.)));
+        }
+        page
     }
 
     fn log_list(&self, cx: &Context<Self>) -> AnyElement {

@@ -4,12 +4,16 @@
 
 use super::*;
 use koma_desktop::restore::{
-    Fault, Feature, Options, Service, Setup,
+    Fault, Feature, Notice, Options, Repair, Service, Setup,
     hardware::Device,
     pipeline::{Batch, Failure, Model, Pipeline, Source, Variant, Work},
 };
 use koma_restore::{PageMasks, Recipe, Revisions};
-use std::sync::{Mutex, OnceLock, mpsc};
+use std::sync::{
+    Mutex, OnceLock,
+    atomic::{AtomicBool, Ordering},
+    mpsc,
+};
 
 pub(super) use koma_desktop::restore::{Phase, Plan};
 
@@ -31,6 +35,21 @@ pub(super) enum SetupView {
     Failed(Fault),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum ImportState {
+    Importing,
+    Imported(String),
+    Unmatched,
+    Failed(Fault),
+}
+
+fn embedded_notices() -> Vec<Notice> {
+    static NOTICES: OnceLock<Vec<Notice>> = OnceLock::new();
+    NOTICES
+        .get_or_init(|| koma_desktop::restore::manifest::embedded().notices)
+        .clone()
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Snapshot {
     pub(super) setup: SetupView,
@@ -44,6 +63,9 @@ pub(super) struct Snapshot {
     /// Why no runtime fits this computer at all.
     pub(super) unsupported: Option<Fault>,
     pub(super) runtime_bytes: u64,
+    pub(super) notices: Vec<Notice>,
+    pub(super) repair: Option<Repair>,
+    pub(super) import: Option<ImportState>,
     pub(super) batches: Vec<Batch>,
     pub(super) disk: Disk,
 }
@@ -66,6 +88,7 @@ pub(super) enum Request {
     PauseSetup,
     ResumeSetup,
     CancelSetup,
+    Repair,
     RemoveRuntime,
     ImportFile(PathBuf),
     Enqueue {
@@ -138,12 +161,22 @@ impl Model for Lazy {
 pub(super) struct Probe {
     pipeline: Option<Arc<Pipeline>>,
     service: Arc<OnceLock<Service>>,
+    repair_pending: Arc<AtomicBool>,
+    import: Arc<Mutex<Option<ImportState>>>,
 }
 
 impl Probe {
     /// Reads the current state of setup, the device, jobs and storage.
     pub(super) fn read(&self) -> Snapshot {
-        let mut snap = Snapshot::default();
+        let mut snap = Snapshot {
+            notices: embedded_notices(),
+            import: self
+                .import
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone(),
+            ..Snapshot::default()
+        };
         if let Some(service) = self.service.get() {
             let status = service.status();
             snap.setup = match status.setup {
@@ -162,6 +195,12 @@ impl Probe {
             snap.blocker = status.decensor_blocker;
             snap.unsupported = status.choice.err();
             snap.runtime_bytes = status.usage;
+            snap.notices = service.notices();
+            snap.repair = if self.repair_pending.load(Ordering::Acquire) {
+                Some(Repair::Checking)
+            } else {
+                status.repair
+            };
             let missing: Vec<_> = snap
                 .installable(&[Feature::Decensor, Feature::Upscale])
                 .into_iter()
@@ -189,6 +228,8 @@ pub(in crate::ui) struct Engine {
     pub(super) snapshot: Snapshot,
     pipeline: Option<Arc<Pipeline>>,
     service: Arc<OnceLock<Service>>,
+    repair_pending: Arc<AtomicBool>,
+    import: Arc<Mutex<Option<ImportState>>>,
     shelf: Arc<Mutex<Shelf>>,
     requests: Option<mpsc::Sender<Request>>,
     /// Set when the request thread changed something a view shows.
@@ -203,18 +244,33 @@ impl Default for Engine {
     }
 }
 
-fn handle(request: Request, pipeline: &Pipeline, service: &Lazy) {
+fn handle(
+    request: Request,
+    pipeline: &Pipeline,
+    service: &Lazy,
+    repair_pending: &AtomicBool,
+    import: &Mutex<Option<ImportState>>,
+) {
     let s = || service.get();
     match request {
         Request::Provision(features) => s().provision(&features),
         Request::PauseSetup => s().pause(),
         Request::ResumeSetup => s().resume(),
         Request::CancelSetup => s().stop_setup(),
+        Request::Repair => {
+            s().repair();
+            repair_pending.store(false, Ordering::Release);
+        }
         Request::RemoveRuntime => {
             let _ = s().remove();
         }
         Request::ImportFile(path) => {
-            let _ = s().import(&path);
+            let outcome = match s().import(&path) {
+                Ok(Some(name)) => ImportState::Imported(name),
+                Ok(None) => ImportState::Unmatched,
+                Err(issue) => ImportState::Failed(issue.fault),
+            };
+            *import.lock().unwrap_or_else(|e| e.into_inner()) = Some(outcome);
         }
         Request::Enqueue {
             books,
@@ -263,6 +319,8 @@ fn handle(request: Request, pipeline: &Pipeline, service: &Lazy) {
 impl Engine {
     fn open() -> Self {
         let service = Arc::new(OnceLock::new());
+        let repair_pending = Arc::new(AtomicBool::new(false));
+        let import = Arc::new(Mutex::new(None));
         let shelf = Arc::new(Mutex::new(Shelf::default()));
         let reader = shelf.clone();
         let source: Source = Arc::new(move |book: &str, page: usize| {
@@ -277,9 +335,14 @@ impl Engine {
         let model = Arc::new(Lazy(service.clone()));
         let Ok(pipeline) = Pipeline::open(&root().join("Restoration"), model, source) else {
             return Self {
-                snapshot: Snapshot::default(),
+                snapshot: Snapshot {
+                    notices: embedded_notices(),
+                    ..Snapshot::default()
+                },
                 pipeline: None,
                 service,
+                repair_pending,
+                import,
                 shelf,
                 requests: None,
                 changed: None,
@@ -292,17 +355,24 @@ impl Engine {
         let (tx, rx) = mpsc::channel::<Request>();
         let worker = pipeline.clone();
         let lazy = Lazy(service.clone());
+        let pending = repair_pending.clone();
+        let imported = import.clone();
         let _ = std::thread::Builder::new()
             .name("koma-restore-requests".into())
             .spawn(move || {
                 while let Ok(request) = rx.recv() {
-                    handle(request, &worker, &lazy);
+                    handle(request, &worker, &lazy, &pending, &imported);
                 }
             });
         Self {
-            snapshot: Snapshot::default(),
+            snapshot: Snapshot {
+                notices: embedded_notices(),
+                ..Snapshot::default()
+            },
             pipeline: Some(pipeline),
             service,
+            repair_pending,
+            import,
             shelf,
             requests: Some(tx),
             changed: Some(changed),
@@ -323,8 +393,33 @@ impl Engine {
                 shelf.books.insert(g.url.clone(), g);
             }
         }
+        let mark = match &request {
+            Request::Repair => Some(true),
+            Request::ImportFile(_) => Some(false),
+            _ => None,
+        };
         if let Some(tx) = &self.requests {
-            let _ = tx.send(request);
+            if let Some(is_repair) = mark {
+                if is_repair {
+                    self.repair_pending.store(true, Ordering::Release);
+                    self.snapshot.repair = Some(Repair::Checking);
+                } else {
+                    *self.import.lock().unwrap_or_else(|e| e.into_inner()) =
+                        Some(ImportState::Importing);
+                    self.snapshot.import = Some(ImportState::Importing);
+                }
+            }
+            if tx.send(request).is_err()
+                && let Some(is_repair) = mark
+            {
+                if is_repair {
+                    self.repair_pending.store(false, Ordering::Release);
+                    self.snapshot.repair = None;
+                } else {
+                    *self.import.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                    self.snapshot.import = None;
+                }
+            }
         }
     }
 
@@ -345,6 +440,8 @@ impl Engine {
         Probe {
             pipeline: self.pipeline.clone(),
             service: self.service.clone(),
+            repair_pending: self.repair_pending.clone(),
+            import: self.import.clone(),
         }
     }
 

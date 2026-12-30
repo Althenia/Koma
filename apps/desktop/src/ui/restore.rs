@@ -51,6 +51,7 @@ pub(super) struct Restoration {
     sheet: Option<Sheet>,
     pub(super) compare: Option<compare::Compare>,
     setup_open: bool,
+    setup_notices: bool,
     /// Accepted results loaded for the reader, by book and page.
     shown: HashMap<(String, usize), Arc<Image>>,
     loading: HashSet<(String, usize)>,
@@ -83,6 +84,7 @@ impl Restoration {
             sheet: None,
             compare: None,
             setup_open: false,
+            setup_notices: false,
             shown: HashMap::new(),
             loading: HashSet::new(),
             tickets: Tickets::default(),
@@ -533,6 +535,11 @@ impl Desk {
         let read = probe.clone();
         let snapshot = cx.background_spawn(async move { read.read() }).await;
         let busy = matches!(snapshot.setup, engine::SetupView::Working(_))
+            || matches!(
+                snapshot.repair,
+                Some(koma_desktop::restore::Repair::Checking)
+            )
+            || matches!(snapshot.import, Some(engine::ImportState::Importing))
             || snapshot.batches.iter().any(|b| {
                 matches!(
                     b.state,
@@ -547,6 +554,57 @@ impl Desk {
         })
         .ok()?;
         Some(busy)
+    }
+
+    pub(super) fn notice_rows(&self, t: Theme) -> Div {
+        let notices = &self.restore.engine.snapshot.notices;
+        if notices.is_empty() {
+            return column().child(meta("No runtime license notices are listed.", t).py(px(6.)));
+        }
+        let mut list = column().border_t_1().border_color(rgb(t.rule));
+        for notice in notices {
+            list = list.child(
+                row()
+                    .w_full()
+                    .py(px(8.))
+                    .gap(px(16.))
+                    .items_start()
+                    .justify_between()
+                    .border_b_1()
+                    .border_color(rgb(t.rule))
+                    .child(
+                        column()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .text_size(px(13.))
+                                    .line_height(px(18.))
+                                    .text_color(rgb(t.ink))
+                                    .child(notice.component.clone()),
+                            )
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .text_size(px(12.))
+                                    .line_height(px(16.))
+                                    .text_color(rgb(t.third))
+                                    .child(notice.origin.clone()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(px(12.))
+                            .line_height(px(18.))
+                            .text_color(rgb(t.second))
+                            .child(notice.license.clone()),
+                    ),
+            );
+        }
+        list
     }
 
     fn bytes(&self, n: u64) -> String {

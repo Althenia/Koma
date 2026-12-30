@@ -2,8 +2,8 @@
 //! space results take.
 
 use super::*;
-use engine::SetupView;
-use koma_desktop::restore::Feature;
+use engine::{ImportState, SetupView};
+use koma_desktop::restore::{Feature, Repair};
 
 /// Storage limits a person can choose, in GiB. None means no limit.
 const LIMITS: [Option<u64>; 7] = [
@@ -139,7 +139,10 @@ impl Desk {
                     "enhance-repair",
                     ButtonKind::Quiet,
                     "Check and repair",
-                    move |s, _, _| s.restore.engine.send(Request::Provision(installed.clone())),
+                    |s, _, cx| {
+                        s.restore.engine.send(Request::Repair);
+                        cx.notify();
+                    },
                 ))
                 .child(self.button(
                     cx,
@@ -164,6 +167,59 @@ impl Desk {
             |s, _, cx| s.pick_model_file(cx),
         ));
         page = page.child(setup);
+        if let Some(repair) = &snap.repair
+            && (!installed.is_empty() || matches!(repair, Repair::Failed(_)))
+        {
+            let (line, color) = match repair {
+                Repair::Checking => (self.tr("Checking…").to_owned(), t.second),
+                Repair::Intact => (self.tr("All installed files match.").to_owned(), t.second),
+                Repair::Repaired { models, files } => {
+                    let text = match (models.is_empty(), *files) {
+                        (true, 0) => self.tr("All installed files match.").to_owned(),
+                        (false, 0) => self
+                            .tr("Downloaded again: {name}")
+                            .replace("{name}", &models.join(", ")),
+                        (true, 1) => self
+                            .tr("Reinstalled the runtime (1 damaged file).")
+                            .to_owned(),
+                        (true, n) => self
+                            .tr("Reinstalled the runtime ({n} damaged files).")
+                            .replace("{n}", &n.to_string()),
+                        (false, 1) => format!(
+                            "{} {}",
+                            self.tr("Downloaded again: {name}")
+                                .replace("{name}", &models.join(", ")),
+                            self.tr("Reinstalled the runtime (1 damaged file)."),
+                        ),
+                        (false, n) => format!(
+                            "{} {}",
+                            self.tr("Downloaded again: {name}")
+                                .replace("{name}", &models.join(", ")),
+                            self.tr("Reinstalled the runtime ({n} damaged files).")
+                                .replace("{n}", &n.to_string()),
+                        ),
+                    };
+                    (text, t.second)
+                }
+                Repair::Failed(issue) => (self.fault_text(&issue.fault), t.amber),
+            };
+            page = page.child(meta(line, t).text_color(rgb(color)).py(px(4.)));
+        }
+        if let Some(import) = &snap.import {
+            let (line, color) = match import {
+                ImportState::Importing => (self.tr("Checking model file…").to_owned(), t.second),
+                ImportState::Imported(name) => {
+                    (self.tr("Added {name}.").replace("{name}", name), t.second)
+                }
+                ImportState::Unmatched => (
+                    self.tr("That file does not match any model in the manifest.")
+                        .to_owned(),
+                    t.amber,
+                ),
+                ImportState::Failed(fault) => (self.fault_text(fault), t.amber),
+            };
+            page = page.child(meta(line, t).text_color(rgb(color)).py(px(4.)));
+        }
         let disk = snap.disk;
         let limit = disk.limit.map(|b| b >> 30);
         page = page

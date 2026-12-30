@@ -22,7 +22,7 @@ pub mod store;
 pub use detect::{Bounds, Detection, Region};
 pub use fault::{Fault, Issue, Update};
 pub use hardware::{Choice, Device, Machine};
-pub use manifest::{Artifact, Feature, Manifest};
+pub use manifest::{Artifact, Feature, Manifest, Notice};
 pub use provision::{Phase, Plan};
 pub use store::Installed;
 
@@ -387,6 +387,14 @@ impl Service {
 
     pub fn status(&self) -> Status {
         self.inner.lock().status.clone()
+    }
+
+    /// License notices for the active runtime manifest, or the target manifest before install.
+    pub fn notices(&self) -> Vec<Notice> {
+        self.inner
+            .target()
+            .map(|(manifest, _)| manifest.notices)
+            .unwrap_or_else(|_| self.inner.options.manifest.notices.clone())
     }
 
     /// What installing `features` would download and occupy.
