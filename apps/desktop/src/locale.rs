@@ -1246,6 +1246,8 @@ labels! {
     "This book has no other versions." => ["此书没有其他版本。", "此書沒有其他版本。", "이 책의 다른 버전이 없습니다.", "Este livro não tem outras versões.", "Других версий нет."],
     "Versions could not be loaded." => ["无法加载版本。", "無法載入版本。", "버전을 불러오지 못했습니다.", "Não foi possível carregar as versões.", "Не удалось загрузить версии."],
     "Similar books" => ["相似书籍", "相似書籍", "비슷한 책", "Livros semelhantes", "Похожие книги"],
+    "This download" => ["这次下载", "這次下載", "이 다운로드", "Este download", "Эта загрузка"],
+    "Other ways" => ["其他方式", "其他方式", "다른 방법", "Outras formas", "Другие способы"],
     "How do you want this book?" => ["你想如何获取此书？", "你想如何取得此書？", "이 책을 어떻게 받을까요?", "Como você quer este livro?", "Как получить эту книгу?"],
     "Page by page, original images" => ["逐页下载，原图", "逐頁下載，原圖", "페이지별, 원본 이미지", "Página por página, imagens originais", "Постранично, оригиналы"],
     "Read it while it downloads" => ["边下载边阅读", "邊下載邊閱讀", "받으면서 읽기", "Leia enquanto baixa", "Читайте, пока качается"],

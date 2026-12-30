@@ -9,7 +9,6 @@ const ROW_GAP: f32 = 22.;
 const DAY: f32 = 54.;
 const DETAIL: f32 = 148.;
 const DETAIL_TEXT: f32 = 92.;
-const STEP: f32 = 32.;
 const FOOT: f32 = 32.;
 const HOME_COVER: f32 = 142.;
 const HOME_GAP: f32 = 32.;
@@ -81,38 +80,6 @@ pub struct Plan {
 pub struct Section {
     pub books: usize,
     pub paired: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Strip {
-    pub cover: f32,
-    pub titles: bool,
-    pub first: usize,
-    pub count: usize,
-}
-
-fn strip_cover(view: f32) -> (f32, bool) {
-    if view < 550. {
-        (40., false)
-    } else {
-        (72., true)
-    }
-}
-
-pub fn strip_height(view: f32) -> f32 {
-    let (cover, titles) = strip_cover(view);
-    cover * 1.5 + 28. + if titles { 23. } else { 0. }
-}
-
-pub fn strip(width: f32, view: f32, at: usize, total: usize) -> Strip {
-    let (cover, titles) = strip_cover(view);
-    let count = columns(width - 2. * (STEP + GUTTER), cover + 4.).min(total);
-    Strip {
-        cover,
-        titles,
-        first: at.saturating_sub(count / 2).min(total - count),
-        count,
-    }
 }
 
 pub fn turn(at: usize, total: usize, forward: bool) -> usize {
@@ -514,15 +481,12 @@ impl Plan {
         order
     }
 
-    pub fn show_book(&self, view: f32, strip: f32) -> Option<f32> {
-        let fits = self.band?.height + LEAD <= view;
-        self.opening(view, if fits { 0. } else { strip })
-    }
-
-    pub fn opening(&self, view: f32, strip: f32) -> Option<f32> {
+    /// Where the shelf scrolls so the opened book starts just under the top
+    /// and fills the view; when the book and its row both fit, the row stays.
+    pub fn show_book(&self, view: f32) -> Option<f32> {
         let band = self.band?;
         let row = band.row - LEAD;
-        let end = band.top + band.height - strip;
+        let end = band.top + band.height;
         let y = if end - row <= view {
             row
         } else {

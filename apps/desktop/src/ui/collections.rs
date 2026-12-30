@@ -439,7 +439,7 @@ impl Desk {
 
     pub(in crate::ui) fn reveal_book(&self) {
         let shelf = &self.shelves[self.tab];
-        if let Some(y) = shelf.plan.show_book(self.book_view(), self.strip_height()) {
+        if let Some(y) = shelf.plan.show_book(self.book_view()) {
             shelf.scroll_to(y);
         }
     }
@@ -488,7 +488,6 @@ impl Desk {
             })
         };
         let view = self.book_view();
-        let strip = self.strip_height();
         let shelf = &mut self.shelves[self.tab];
         let y = shelf.y();
         let kept = shelf.kept.take();
@@ -504,19 +503,19 @@ impl Desk {
         match (was.map(|(index, _)| index), open.map(|(index, _)| index)) {
             (None, Some(_)) => {
                 shelf.before = Some(y);
-                if let Some(y) = shelf.plan.show_book(view, strip) {
+                if let Some(y) = shelf.plan.show_book(view) {
                     shelf.scroll_to(y);
                 }
             }
             (Some(old), Some(new)) if old != new => {
                 let end = shelf.plan.band.map(|band| band.top + band.height);
                 let beside = kept.zip(end).map(|(below, end)| (end - below).max(0.));
-                if let Some(y) = beside.or_else(|| shelf.plan.show_book(view, strip)) {
+                if let Some(y) = beside.or_else(|| shelf.plan.show_book(view)) {
                     shelf.scroll_to(y);
                 }
             }
             (Some(_), Some(_)) if was != open || !known => {
-                if let Some(y) = shelf.plan.show_book(view, strip) {
+                if let Some(y) = shelf.plan.show_book(view) {
                     shelf.scroll_to(y);
                 }
             }
@@ -551,7 +550,7 @@ impl Desk {
         }
         let open = index
             .filter(|_| !beside)
-            .map(|index| (index, self.band_height() + self.strip_height()));
+            .map(|index| (index, self.band_height()));
         self.plan_shelf(open);
         if open.is_some() && self.shelves[self.tab].plan.band.is_none() {
             return self.lone_band(w, cx);
@@ -656,7 +655,6 @@ impl Desk {
             .pt(px(LEAD))
             .overflow_y_scroll()
             .child(div().flex_1().flex_shrink_0().min_h(px(height)).child(band))
-            .children(self.book_strip(cx))
             .into_any_element()
     }
 
@@ -718,11 +716,6 @@ impl Desk {
             .filter(|band| band.top + band.height > from && band.top - LEAD < to)
         {
             let book = self.book_band(w, cx);
-            let strip = self.strip_height();
-            let end = band.top + band.height;
-            let covers = (end > from && end - strip < to)
-                .then(|| self.book_strip(cx))
-                .flatten();
             body = body
                 .child(
                     div()
@@ -733,8 +726,7 @@ impl Desk {
                         .h(px(band.height))
                         .block_mouse_except_scroll()
                         .bg(rgb(t.raised))
-                        .child(div().w_full().h(px(band.height - strip)).child(book))
-                        .children(covers),
+                        .child(book),
                 )
                 .child(
                     svg()

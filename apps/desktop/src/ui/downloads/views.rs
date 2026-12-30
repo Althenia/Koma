@@ -1026,9 +1026,6 @@ impl Desk {
     pub(in crate::ui) fn job_actions(&self, url: &str, cx: &Context<Self>) -> AnyElement {
         let t = self.theme();
         let mut panel = column().w_full().gap(px(8.));
-        if let Some(pending) = self.transfers.pending.as_ref().filter(|g| g.url == url) {
-            panel = panel.child(self.download_picker(pending, cx));
-        }
         if let Some(confirm) = &self.transfers.confirm
             && self.confirm_includes(url)
         {

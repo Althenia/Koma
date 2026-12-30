@@ -1,5 +1,6 @@
 use koma_desktop::book::{
-    BookTab, Facts, TAG_SEARCHES, disk_size, height, link_label, links, opens_menu, page_span,
+    BookTab, DownloadStep, Facts, TAG_SEARCHES, disk_size, download_step, height, link_label,
+    links, opens_menu, page_span,
 };
 use koma_domain::Site;
 use std::fs;
@@ -24,8 +25,8 @@ fn design() -> Facts<'static> {
 #[test]
 fn each_site_offers_the_links_its_books_can_serve() {
     use BookTab::*;
-    assert_eq!(links(Site::Ex), [Pages, Comments, Versions, Rate]);
-    assert_eq!(links(Site::Nh), [Pages, Comments, Versions]);
+    assert_eq!(links(Site::Ex), [Pages, Download, Comments, Versions, Rate]);
+    assert_eq!(links(Site::Nh), [Pages, Download, Comments, Versions]);
     assert_eq!(links(Site::Local), [Pages, Rate]);
 }
 
@@ -125,23 +126,22 @@ fn page_previews_open_on_the_group_holding_the_current_page() {
 }
 
 #[test]
-fn the_book_grows_with_the_window_without_putting_actions_below_the_view() {
-    use koma_desktop::{
-        frame::BAR,
-        wall::{LEAD, strip_height},
-    };
+fn the_book_fills_the_window_under_the_top_bar() {
+    use koma_desktop::{frame::BAR, wall::LEAD};
     for window in [360., 540., 720., 768., 900., 1080., 1440.] {
         let viewport = window - BAR - 48.;
-        let strip = strip_height(window);
-        let book = height(viewport, strip, false);
-        assert!(book + LEAD <= viewport, "{window}");
-        assert_eq!(height(viewport, strip, true), viewport - LEAD);
-        assert_eq!(height(viewport, 0., false), viewport - LEAD);
-        if window >= 768. {
-            assert_eq!(book + strip + LEAD, viewport);
-            assert!(book > 420.);
-        } else if window <= 540. {
-            assert_eq!(book + LEAD, viewport);
-        }
+        assert_eq!(height(viewport), viewport - LEAD, "{window}");
     }
+    assert_eq!(height(0.), 0.);
+}
+
+#[test]
+fn one_download_press_starts_the_book_unless_a_choice_is_asked_for() {
+    use DownloadStep::*;
+    assert_eq!(download_step(false, false, false), Start);
+    assert_eq!(download_step(false, false, true), Choose);
+    assert_eq!(download_step(false, true, false), Watch);
+    assert_eq!(download_step(false, true, true), Watch);
+    assert_eq!(download_step(true, false, false), Saved);
+    assert_eq!(download_step(true, true, true), Saved);
 }

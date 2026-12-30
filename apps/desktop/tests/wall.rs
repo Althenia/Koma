@@ -1,6 +1,6 @@
 use koma_desktop::wall::{
     LEAD, LINE, Measure, Plan, Section, Spec, Tile, cover_width, home, offers_top, panel_count,
-    strip, strip_height, text_lines, turn, wall,
+    text_lines, turn, wall,
 };
 use koma_domain::{CardTags, Density, Layout};
 
@@ -206,17 +206,17 @@ fn scrolling_moves_only_as_far_as_the_cover_or_book_needs() {
     assert_eq!(plan.reveal(40, y, VIEW), y);
     assert!(near(plan.reveal(40, 9000., VIEW), low.top - LEAD));
     assert_eq!(plan.reveal(999, 50., VIEW), 50.);
-    assert_eq!(plan.opening(VIEW, 0.), None);
+    assert_eq!(plan.show_book(VIEW), None);
 
     let open = wall(&spec(Layout::Gallery), &[200], Some((40, 500.)), shapes);
     let band = open.band.unwrap();
-    let y = open.opening(VIEW, 0.).unwrap();
+    let y = open.show_book(VIEW).unwrap();
     assert!(near(y, open.tile(40).unwrap().top - LEAD));
     assert!(band.top + band.height <= y + VIEW);
 
     let tall = wall(&spec(Layout::Gallery), &[200], Some((40, 1400.)), shapes);
     let band = tall.band.unwrap();
-    let y = tall.opening(VIEW, 0.).unwrap();
+    let y = tall.show_book(VIEW).unwrap();
     assert!(y <= band.top && band.top < y + VIEW);
 }
 
@@ -310,29 +310,6 @@ fn tags_wrap_to_the_lines_they_need() {
 }
 
 #[test]
-fn the_strip_shows_only_the_covers_that_fit_around_the_opened_book() {
-    for (width, at, total) in [
-        (1376., 0, 5000),
-        (1376., 2500, 5000),
-        (1376., 4999, 5000),
-        (752., 40, 100),
-        (752., 1, 3),
-        (90., 7, 20),
-    ] {
-        let strip = strip(width, VIEW, at, total);
-        assert!((strip.first..strip.first + strip.count).contains(&at));
-        assert!(strip.first + strip.count <= total);
-        assert!(strip.count as f32 * strip.cover <= width);
-        assert!(strip.count < 20);
-    }
-    assert_eq!(strip(752., VIEW, 1, 3).count, 3);
-    let middle = strip(1376., VIEW, 2500, 5000);
-    assert_eq!(middle.first + middle.count / 2, 2500);
-    assert!(strip(1376., 500., 0, 9).cover < middle.cover);
-    assert!(strip_height(500.) < strip_height(VIEW));
-}
-
-#[test]
 fn previous_and_next_go_round_the_shelf() {
     assert_eq!(turn(3, 9, true), 4);
     assert_eq!(turn(3, 9, false), 2);
@@ -354,16 +331,17 @@ fn home_turns_only_to_books_it_shows() {
 }
 
 #[test]
-fn the_strip_never_pushes_the_opened_row_out_of_view() {
-    let height = strip_height(VIEW);
-    let bare = wall(&spec(Layout::Gallery), &[200], Some((40, 408.)), shapes);
-    let with = wall(
+fn an_opened_book_starts_just_under_the_top_and_fills_the_view() {
+    let view = 784.;
+    let plan = wall(
         &spec(Layout::Gallery),
         &[200],
-        Some((40, 408. + height)),
+        Some((40, view - LEAD)),
         shapes,
     );
-    assert_eq!(with.opening(784., height), bare.opening(784., 0.));
+    let band = plan.band.unwrap();
+    assert_eq!(band.height, view - LEAD);
+    assert_eq!(plan.show_book(view), Some(band.top - LEAD));
 }
 
 #[test]

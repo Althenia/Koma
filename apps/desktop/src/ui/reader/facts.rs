@@ -15,9 +15,9 @@ pub enum BookTab {
 pub fn links(site: Site) -> &'static [BookTab] {
     use BookTab::*;
     match site {
-        Site::Nh => &[Pages, Comments, Versions],
+        Site::Nh => &[Pages, Download, Comments, Versions],
         Site::Local => &[Pages, Rate],
-        _ => &[Pages, Comments, Versions, Rate],
+        _ => &[Pages, Download, Comments, Versions, Rate],
     }
 }
 
@@ -124,12 +124,33 @@ pub fn page_span(at: usize, per: usize, total: usize) -> (usize, usize) {
     (start, (start + per - 1).min(total))
 }
 
-/// The neighboring books can sit below the fold; the actions on this one cannot.
-pub fn height(viewport: f32, strip: f32, all_comments: bool) -> f32 {
-    let room = (viewport - crate::wall::LEAD).max(0.);
-    if all_comments || room - strip < 430. {
-        room
+/// An opened book takes the whole view under the top bar, so its actions,
+/// tabs and the download decision never share the height with other books.
+pub fn height(viewport: f32) -> f32 {
+    (viewport - crate::wall::LEAD).max(0.)
+}
+
+/// What one press of Download does.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DownloadStep {
+    /// Already saved: show it in Downloads.
+    Saved,
+    /// Already queued: show its progress.
+    Watch,
+    /// Settings ask for a quality or group first: show the choices.
+    Choose,
+    /// Queue it with the saved choices and show its progress.
+    Start,
+}
+
+pub fn download_step(saved: bool, queued: bool, asks: bool) -> DownloadStep {
+    if saved {
+        DownloadStep::Saved
+    } else if queued {
+        DownloadStep::Watch
+    } else if asks {
+        DownloadStep::Choose
     } else {
-        room - strip
+        DownloadStep::Start
     }
 }

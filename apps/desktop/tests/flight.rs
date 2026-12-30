@@ -24,7 +24,7 @@ fn cover(open: Option<usize>, index: usize, y: f32) -> Frame {
         ratio: 1.5,
         tag_lines: 1,
     });
-    let y = open.map_or(y, |_| plan.opening(VIEW, 0.).unwrap());
+    let y = open.map_or(y, |_| plan.show_book(VIEW).unwrap());
     let tile = plan.tile(index).unwrap();
     Frame {
         left: tile.left,

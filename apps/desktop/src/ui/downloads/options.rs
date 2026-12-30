@@ -18,14 +18,14 @@ fn bounded(value: usize, delta: i32, top: usize) -> usize {
 }
 
 impl Desk {
-    pub(super) fn group_name(&self, name: &str) -> String {
+    pub(in crate::ui) fn group_name(&self, name: &str) -> String {
         if name.is_empty() {
             self.tr("No group").to_owned()
         } else {
             name.to_owned()
         }
     }
-    pub(super) fn ordered_groups(&self) -> Vec<String> {
+    pub(in crate::ui) fn ordered_groups(&self) -> Vec<String> {
         let mut groups = self.lib.transfer_options.groups.clone();
         if self.lib.transfer_options.newest_group_first {
             groups.reverse();
@@ -554,85 +554,5 @@ impl Desk {
             )
             .child(options.when(narrow, |d| d.w_full()));
         self.popover(Some(900.), body)
-    }
-    pub(super) fn download_picker(&self, g: &Gallery, cx: &Context<Self>) -> Div {
-        let t = self.theme();
-        let opts = &self.lib.transfer_options;
-        let timeout = self.stepper(
-            cx,
-            "picker-timeout",
-            format!("{} s", self.transfers.pending_timeout),
-            |s, delta, _, _| {
-                s.transfers.pending_timeout =
-                    stepped(&TIMEOUTS, s.transfers.pending_timeout, delta);
-            },
-        );
-        let mut body = column()
-            .gap(px(8.))
-            .child(title(format!("{} · {}", self.tr("Download"), g.title)).truncate())
-            .child(setting_row("Give up on a page after", "", timeout, t));
-        if g.site != Site::Nh {
-            let quality = self.choices(
-                cx,
-                "picker-quality",
-                &["Original", "Smaller"],
-                usize::from(!self.transfers.pending_original),
-                |s, i, _, _| s.transfers.pending_original = i == 0,
-            );
-            body = body.child(setting_row("Pictures", "", quality, t));
-        }
-        let columns = opts
-            .group_columns
-            .clamp(1, 6)
-            .min(if self.narrow() { 2 } else { 6 });
-        let groups: Vec<String> = if opts.choose_group {
-            std::iter::once(String::new())
-                .chain(self.ordered_groups())
-                .collect()
-        } else {
-            vec![opts.preferred_group().to_owned()]
-        };
-        let mut choices = column().gap(px(8.));
-        for line in groups.chunks(columns) {
-            let mut cells = row().gap(px(8.));
-            for group in line {
-                let book = g.clone();
-                let name = group.clone();
-                let label = if opts.choose_group {
-                    self.group_name(group)
-                } else {
-                    self.tr("Queue in {group}")
-                        .replace("{group}", &self.group_name(group))
-                };
-                cells = cells.child(self.button(
-                    cx,
-                    format!("pick-group-{group}"),
-                    if opts.preferred_group() == group {
-                        ButtonKind::Primary
-                    } else {
-                        ButtonKind::Secondary
-                    },
-                    label,
-                    move |s, _, _| {
-                        let (original, timeout) =
-                            (s.transfers.pending_original, s.transfers.pending_timeout);
-                        s.enqueue_download(
-                            book.clone(),
-                            Some(original),
-                            Some(&name),
-                            Some(timeout),
-                        );
-                    },
-                ));
-            }
-            choices = choices.child(cells);
-        }
-        body.child(choices).child(row().child(self.button(
-            cx,
-            "cancel-picker",
-            ButtonKind::Quiet,
-            "Cancel",
-            |s, _, _| s.transfers.pending = None,
-        )))
     }
 }

@@ -573,13 +573,7 @@ impl Desk {
         } else {
             offer.detail.clone()
         };
-        self.way(
-            offer.title.clone(),
-            detail,
-            "",
-            false,
-            actions.into_any_element(),
-        )
+        self.way(offer.title.clone(), detail, actions.into_any_element())
     }
 
     pub(super) fn source_review(&self, g: &Gallery, cx: &Context<Self>) -> Option<Div> {
@@ -761,7 +755,7 @@ impl Desk {
                         },
                     )
                 };
-                panel = panel.child(self.way(label, detail, "", false, end));
+                panel = panel.child(self.way(label, detail, end));
             }
             if g.site == Site::Ex {
                 let set_up =
@@ -771,8 +765,6 @@ impl Desk {
                 panel = panel.child(self.way(
                     "Archive bot",
                     "A service you authorize fetches the archive",
-                    "",
-                    false,
                     set_up,
                 ));
             }

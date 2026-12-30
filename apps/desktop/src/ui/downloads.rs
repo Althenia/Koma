@@ -118,9 +118,6 @@ pub(super) struct Transfers {
     group: Option<String>,
     managing: Option<String>,
     naming: Option<Option<String>>,
-    pub(super) pending: Option<Gallery>,
-    pending_original: bool,
-    pending_timeout: u64,
     confirm: Option<Confirmation>,
     selected: [HashSet<String>; 3],
     tab: DownloadTab,
@@ -152,9 +149,6 @@ impl Transfers {
             group: None,
             managing: None,
             naming: None,
-            pending: None,
-            pending_original: false,
-            pending_timeout: 30,
             confirm: None,
             selected: Default::default(),
             tab: Default::default(),
@@ -185,7 +179,6 @@ impl Transfers {
         self.phase = None;
         self.group = None;
         self.confirm = None;
-        self.pending = None;
         self.held = false;
         self.long_press = None;
     }
@@ -274,25 +267,6 @@ impl Desk {
         }
         true
     }
-    pub(super) fn download(&mut self, g: Gallery) {
-        if !self.can_queue(&g) {
-            return;
-        }
-        self.transfers.confirm = None;
-        self.transfers.pending = None;
-        if self.offline(&g) {
-            self.status = "Already saved. The ZIP was not replaced.".into();
-            return;
-        }
-        if self.lib.transfer_options.needs_picker(g.site) {
-            self.transfers.pending_original =
-                self.lib.transfer_options.original || g.site == Site::Nh;
-            self.transfers.pending_timeout = self.lib.transfer_options.timeout;
-            self.transfers.pending = Some(g);
-        } else {
-            self.enqueue_download(g, None, None, None);
-        }
-    }
     pub(in crate::ui) fn download_as(&mut self, g: Gallery, original: bool, group: String) {
         if !self.can_queue(&g) {
             return;
@@ -327,7 +301,6 @@ impl Desk {
         if let (Some(timeout), Some(job)) = (timeout, self.lib.transfers.last_mut()) {
             job.plan.timeout = timeout;
         }
-        self.transfers.pending = None;
         self.invalidate();
         self.pump_downloads();
     }

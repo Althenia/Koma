@@ -32,9 +32,9 @@ see-*,home-section-*,Home,Home rows,library,cmd+1,change,
 read-{scope}-*,read-*,Book card,Wall,library,,change,
 {scope}-tag-*,*-tag-*,Card tags,Wall,library,,change,
 off-shelf-*,menu-remove,"Favorites, Read later, History cards",Wall,library,cmd+8,change,
-gallery-prev,strip-previous,Gallery view,"Opened book, covers strip",library,press:*-{url0},change,
-gallery-next,strip-next,Gallery view,"Opened book, covers strip",library,press:*-{url0},change,
-film-*,strip-*,Gallery view,"Opened book, covers strip",library,press:*-{url0},change,
+gallery-prev,strip-previous,Gallery view,"Opened book, tab row, previous book",library,press:*-{url0},change,
+gallery-next,strip-next,Gallery view,"Opened book, tab row, next book",library,press:*-{url0},change,
+film-*,-,Gallery view,"The book fills the height: previous and next book in its tab row, Esc returns to the wall at the same place",library,press:*-{url0},none,
 shelf-top,wall-top,Return to top,Wall,library,,change,appears after scrolling a long wall
 sort,sort-*,Library toolbar,Library count bar: sort and view,library,cmd+4,change,
 mode-sort,sort-*,Library toolbar,Library count bar: sort and view,library,cmd+4,change,
@@ -288,11 +288,11 @@ save-metadata,,Groups and options panel,"Downloads, Groups and options",download
 files-*,review-*,Groups and options panel,"Downloads, Groups and options",downloads,cmd+5,change,
 recover-files,,Groups and options panel,"Downloads, Groups and options",downloads,cmd+5;press:transfer-options;press:download-options,change,
 tag-refresh-all,,Groups and options panel,"Downloads, Groups and options",downloads,cmd+5;press:transfer-options;press:download-options,change,
-picker-timeout,,Download picker,Download picker,library,,change,needs results from a live site
-picker-quality,,Download picker,Download picker,library,,change,needs results from a live site
-queue-selected-quality,pick-group-*,Download picker,Download picker,library,,change,needs results from a live site
-pick-group-*,,Download picker,Download picker,library,,change,needs results from a live site
-cancel-picker,,Download picker,Download picker,library,,change,needs results from a live site
+picker-timeout,timeout-*,Download picker,"Opened book, Download tab, page timeout of a queued download",library,,change,needs a queued download
+picker-quality,download-quality,Download picker,"Opened book, Download tab, Pictures",library,,change,needs an ExHentai book not yet downloaded
+queue-selected-quality,download-start,Download picker,"Opened book, Download tab",library,,change,needs a book not yet downloaded
+pick-group-*,book-group,Download picker,"Opened book, Download tab, Group",library,,change,needs a book not yet downloaded
+cancel-picker,-,Download picker,"No separate picker: the choices stay in the Download tab, another tab leaves them",library,,none,
 detail-read,,Detail page,Opened book and its menu,library,press:*-{url0},change,
 detail-save,menu-keep,Detail page,Book menu,library,press:*-{url0};press:detail-menu,change,
 detail-favorite,,Detail page,Opened book and its menu,library,press:*-{url0},change,
@@ -303,7 +303,8 @@ detail-cancel,,Detail page,"Book menu, confirmation",library,press:*-{url0};pres
 detail-back,-,Detail page,Esc closes the book in place,library,press:*-{url0},none,
 detail-copy,,Detail page,Opened book and its menu,library,press:*-{url0},change,
 detail-transfers,,Detail page,Opened book and its menu,library,press:*-{url0},change,
-detail-download,,Detail page,Opened online book beside Read,library,press:*-{url1},change,
+detail-download,,Detail page,"Opened online book beside Read, one press downloads",library,press:*-{url1},change,
+book-tab-Download,,Detail page,"Opened online book, tab row",library,press:*-{url1},change,
 detail-record,menu-record,Detail page,Book menu,library,press:*-{url0};press:detail-menu,change,
 preview-*,,Detail page,Opened book and its menu,library,press:*-{url0},change,
 preview-prev,,Detail page,Opened book and its menu,library,press:*-{url0},change,
