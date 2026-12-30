@@ -11,6 +11,7 @@ sources:
   - {id: targets, resource: 'repo:///docs/coverage/Behaviors.csv', title: Windows checklist}
   - {id: providers, resource: 'repo:///docs/coverage/Providers.csv', title: Provider evidence}
   - {id: cases, resource: 'repo:///docs/FEATURE-MATRIX.md', title: Integration scenarios}
+  - {id: restoration, resource: 'repo:///docs/coverage/Restoration.csv', title: Restoration requirements}
 ---
 
 # Koma source coverage
@@ -54,8 +55,13 @@ H09 opens `koma-gallery:` links. H15 sends images through Windows Share. Koma is
 
 Snapshot codes identify files without granting folder access. Verify remote delivery and deletion separately.[^targets]
 
+## Restoration
+
+`Restoration.csv` maps each restoration requirement of the 0.4.0-alpha.5 work to its code, its checks and the last result. It is separate from the 564 original targets, which stay unchanged.[^restoration]
+
 [^leads]: Folio-Coverage.csv, ID and Reference.
 [^targets]: Behaviors.csv, Feature ID and implementation.
 [^providers]: Providers.csv, one row per ID.
 [^cases]: docs/FEATURE-MATRIX.md, scenario IDs.
 [^tests]: docs/verification/tests.csv, Test and platform results.
+[^restoration]: Restoration.csv, one row per requirement.

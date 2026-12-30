@@ -41,6 +41,26 @@ When the window is wider than tall, the reader shows two pages side by side, mir
 
 Pages turn with a page flip. Click or tap either side, use the arrow keys, Page Up/Page Down or Home/End, or drag a page edge and let go past half way. Esc puts a dragged page back. Choose **Fade** or **Off** under **Page turn**. With reduced motion on, pages turn at once.
 
+## Enhance pages
+
+Koma can find mosaics, rebuild them, remove blur and enlarge pages, all on this computer. Only books whose pages are on the device can be enhanced: local books and downloaded ones. Pages are never uploaded.
+
+- **From the reader**, open **This page** (O) and choose **Enhance…**. Pick this page, the pages on screen or the whole book.
+- **From a book**, open its menu and choose **Enhance…** for the whole book.
+- **From the Library**, Cmd-click (Ctrl-click on Windows) books, Shift-click a run, or press X on the selected cover, then choose **Enhance…** in the bar at the bottom. Esc clears the choice.
+
+**Auto** finds mosaics, rebuilds the ones it is confident about and removes blur only where it measures blur. Turn steps on or off yourself, or choose **Only find mosaics, change no pixels**. Before you start, the sheet shows the steps in order, the page count, the space the results take and the graphics device. **Remember for this book** keeps the recipe for that book; **Use for all books** makes it the default.
+
+The first time, Koma downloads its own runtime and models into its own folder and shows the size, progress, **Pause**, **Resume** and **Stop setup**. You can keep reading. The pages you asked for continue by themselves when setup is done. Downloads lists enhancing work with Pause, Resume, Retry failed, Compare and Stop.
+
+Rebuilt areas are generated. They approximate what the mosaic hid and are labeled that way.
+
+### Compare and correct
+
+Choose **Compare with the original** on a page, or **Compare** in Downloads. Both pictures share one view: drag the split, press F to fit or 1 for actual pixels, scroll with Cmd or Ctrl to zoom, hold Space for the original, press M for the mask. Correct the mask with Add (A), Erase (E), Leave out or take in (X) and Expand (G); undo with Cmd+Z. **Run this area again (R)** makes a new version with the seed shown; pick versions on the right, then **Use this version** (Enter) or **Discard**. **Export…** writes the book in reading order to a new folder or CBZ, each page as its chosen version or its original. **Revert this book to its originals** removes the results; the original files are never changed.
+
+The reader shows chosen versions in place of the originals without changing the page order, spreads, direction, bookmarks or your place. **Show enhanced pages** in the book menu switches back to the originals. Settings → Enhancement holds the default recipe, the runtime and models, and the storage limit for previews.
+
 ## Updates
 
 When a newer version is out, press **Update**. Koma keeps the old version until the new one has opened. **Later** keeps the downloaded update until Koma closes.
@@ -76,3 +96,17 @@ In the reader:
 | I / P / U / Esc | Controls / turn by itself / reload / back, or put back a dragged page |
 | E (Windows) | Sharpen the picture |
 | [ / ] | Previous / next book |
+
+In the comparison view:
+
+| Keys | Action |
+| --- | --- |
+| ←/→ | Previous / next page |
+| Shift+←/→ | Move the split |
+| Alt+arrows | Pan |
+| F / 1 / = / - | Fit / actual pixels / zoom in / out |
+| Space (hold) / O / M | Original while held / original / mask |
+| H / A / E / X / G | Move / add / erase / leave out or take in / expand |
+| [ / ] | Smaller / larger brush |
+| Cmd+Z / Shift+Cmd+Z | Undo / redo mask edits |
+| R / Enter / Esc | Run the area again / use this version / back to reading |

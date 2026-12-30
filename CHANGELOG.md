@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Enhance pages on this computer from the reader, a book's menu or several books picked in the Library. **Auto** finds mosaics, rebuilds the confident ones and removes blur where it measures; each step, detection alone and 2× or 4× enlarging can be chosen. The sheet shows the steps, page count, storage and graphics device first, and remembers a default and per-book recipes.
+- The first enhancement downloads Koma's own runtime and models with progress, pause, resume and stop, while you keep reading. Enhancing work appears in Downloads; Settings → Enhancement manages the runtime, models and storage.
+- Compare a page with its original under one zoom, with a draggable split, the mask on top, mask correction with undo, seeded reruns, versions, and export to a new folder or CBZ. Generated detail is labeled as an approximation. Chosen versions show in the reader without changing order, spreads or your place; reverting restores the originals, which are never changed.
+
 ## [0.4.0-alpha.4](docs/releases/v0.4.0-alpha.4.md) (pre-release)
 
 - Make your own Library folders. Drag a cover onto the folder tray that appears while you drag, or choose **Move to folder…** on any book. Removing a folder keeps its books.
