@@ -17,6 +17,7 @@ fn revisions() -> Revisions {
 #[test]
 fn steps_run_in_fixed_order_and_disabled_ones_are_skipped() {
     let mut r = Recipe::auto();
+    r.deblur = Some(DeblurSettings::default());
     r.upscale = Some(UpscaleSettings { scale: Scale::X4 });
     assert_eq!(
         r.ops(),
@@ -39,10 +40,13 @@ fn steps_run_in_fixed_order_and_disabled_ones_are_skipped() {
 }
 
 #[test]
-fn auto_preset_detects_reconstructs_and_gates_deblur_without_upscaling() {
+fn auto_preset_detects_and_reconstructs_and_leaves_deblur_and_upscaling_off() {
+    // No published quality model gates deblur yet, so Auto never deblurs: a sharp page
+    // under Auto keeps every byte outside the accepted mask.
     let r = Recipe::auto();
     assert_eq!(r.preset, Preset::Auto);
-    assert!(r.deblur.unwrap().auto);
+    assert_eq!(r.ops(), vec![Op::Detect, Op::Reconstruct]);
+    assert!(r.deblur.is_none());
     assert!(r.upscale.is_none());
     assert!(r.validate().is_ok());
 }

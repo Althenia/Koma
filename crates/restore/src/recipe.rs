@@ -157,13 +157,14 @@ impl Default for Recipe {
 }
 
 impl Recipe {
-    /// One click: find mosaics, reconstruct confident ones, deblur only blurred parts, no upscale.
+    /// One click: find mosaics and reconstruct confident ones; no deblur, no upscale.
     pub fn auto() -> Self {
         Self {
             preset: Preset::Auto,
             detect: Some(DetectSettings::default()),
             reconstruct: Some(ReconstructSettings::default()),
-            deblur: Some(DeblurSettings::default()),
+            // Off until a published no-reference quality model can gate it.
+            deblur: None,
             upscale: None,
         }
     }

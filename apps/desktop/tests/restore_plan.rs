@@ -64,15 +64,19 @@ fn rebuilding_needs_mosaics_found_and_finding_alone_changes_no_pixels() {
 
 #[test]
 fn the_effective_recipe_lists_steps_in_their_fixed_order() {
-    let all = set_scale(&toggle(&Recipe::auto(), Step::Upscale, true), Scale::X4);
+    let all = set_scale(
+        &toggle(
+            &toggle(&Recipe::auto(), Step::Deblur, true),
+            Step::Upscale,
+            true,
+        ),
+        Scale::X4,
+    );
     assert_eq!(
         effective(&all),
         vec!["Find", "Rebuild", "Deblur", "Enlarge 4×"]
     );
-    assert_eq!(
-        effective(&Recipe::auto()),
-        vec!["Find", "Rebuild", "Deblur"]
-    );
+    assert_eq!(effective(&Recipe::auto()), vec!["Find", "Rebuild"]);
     assert!(effective(&Recipe::none()).is_empty());
 }
 
@@ -89,7 +93,7 @@ fn deblur_strength_and_scope_and_seed_are_kept_within_range() {
     assert_eq!(seed("dice"), None);
     assert_eq!(seed(""), None);
     // A disabled deblur switched back on gets a visible strength again.
-    let mut off = Recipe::auto();
+    let mut off = toggle(&Recipe::auto(), Step::Deblur, true);
     off.deblur.as_mut().unwrap().strength = 0.;
     assert!(toggle(&off, Step::Deblur, true).enabled(Op::Deblur));
 }
