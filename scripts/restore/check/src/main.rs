@@ -8,7 +8,13 @@
 //! restore-check <root> repair | rollback | update | status | remove
 //! ```
 //!
-//! `<root>` is the runtime folder (what Koma keeps below its data folder).
+//! `<root>` is the runtime folder (what Koma keeps below its data folder). Flags before
+//! it, for checks only:
+//!
+//! * `--cpu` hides the GPU, as on a computer without one;
+//! * `--offline` sends every download and update check to an unreachable address;
+//! * `--remote <http://127.0.0.1:port/manifest.json>` checks for updates at a local
+//!   server, still requiring the release signature.
 
 use koma_desktop::restore::{Feature, Job, JobState, Options, Repair, Service, Setup, Work};
 use std::{
@@ -19,7 +25,27 @@ use std::{
 };
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let mut flags = Flags::default();
+    while let Some(flag) = args.first().filter(|a| a.starts_with("--")).cloned() {
+        args.remove(0);
+        match flag.as_str() {
+            "--cpu" => flags.cpu = true,
+            "--offline" => flags.offline = true,
+            "--remote" if !args.is_empty() => {
+                let url = args.remove(0);
+                if !url.starts_with("http://127.0.0.1:") {
+                    eprintln!("--remote takes only a loopback http address");
+                    return ExitCode::from(2);
+                }
+                flags.remote = Some(url);
+            }
+            other => {
+                eprintln!("unknown flag {other}");
+                return ExitCode::from(2);
+            }
+        }
+    }
     let (Some(root), Some(command)) = (args.first(), args.get(1)) else {
         eprintln!("usage: restore-check <root> <command> [arguments]");
         return ExitCode::from(2);
@@ -30,7 +56,7 @@ fn main() -> ExitCode {
         .get(5)
         .and_then(|s| s.parse::<u64>().ok())
         .map(Duration::from_secs);
-    let service = Service::open(options(&root, idle));
+    let service = Service::open(options(&root, idle, &flags));
     let ok = match command.as_str() {
         "plan" => plan(&service, rest),
         "provision" => provision(&service, rest),
@@ -68,9 +94,27 @@ fn main() -> ExitCode {
     }
 }
 
-fn options(root: &Path, idle: Option<Duration>) -> Options {
+#[derive(Default)]
+struct Flags {
+    cpu: bool,
+    offline: bool,
+    remote: Option<String>,
+}
+
+fn options(root: &Path, idle: Option<Duration>, flags: &Flags) -> Options {
     let mut options = Options::for_user(root);
     options.root = root.to_path_buf();
+    if flags.cpu {
+        options.machine.gpu = None;
+    }
+    if flags.offline {
+        options.address = std::sync::Arc::new(|_| "https://127.0.0.1:9/offline".to_owned());
+        options.remote = Some("https://127.0.0.1:9/manifest.json".to_owned());
+    }
+    if let Some(remote) = &flags.remote {
+        options.remote = Some(remote.clone());
+        options.https_only = false;
+    }
     if let Some(idle) = idle {
         options.idle_unload = idle;
         options.idle_stop = idle * 3;
@@ -215,7 +259,13 @@ fn run(service: &Service, rest: &[String], idle: Option<Duration>) -> bool {
     if let Some(idle) = idle {
         // Idle unload, then idle stop, observed through the engine state.
         let started = Instant::now();
+        let mut engine = String::new();
         while started.elapsed() < idle * 4 {
+            let now = format!("{:?}", service.status().engine);
+            if now != engine {
+                println!("idle {:.0}s engine {now}", started.elapsed().as_secs_f64());
+                engine = now;
+            }
             thread::sleep(Duration::from_secs(1));
         }
         println!("idle_waited_s {}", started.elapsed().as_secs());

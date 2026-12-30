@@ -397,6 +397,19 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
+/// Copies a finished `produced` file to `output` so that `output` never holds a partial
+/// file: the bytes go to `<output>.part` first, reach the disk, then take its name.
+pub fn publish(produced: &Path, output: &Path) -> io::Result<()> {
+    let staged = output.with_extension("png.part");
+    fs::copy(produced, &staged)?;
+    // Flushing needs a handle with write access on Windows.
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&staged)
+        .and_then(|f| f.sync_all())?;
+    fs::rename(&staged, output)
+}
+
 /// Removes a folder tree without following links out of it.
 pub fn remove_tree(path: &Path) -> io::Result<()> {
     match fs::remove_dir_all(path) {

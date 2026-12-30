@@ -801,3 +801,21 @@ fn smoke_test_page_is_a_valid_png_of_the_asked_size() {
     let decoded = image::load_from_memory(&bytes).unwrap();
     assert_eq!((decoded.width(), decoded.height()), (32, 20));
 }
+
+#[test]
+fn a_finished_image_is_published_whole_and_replaces_an_older_one() {
+    let folder = TempDir::new().unwrap();
+    let produced = folder.path().join("produced.png");
+    let output = folder.path().join("pages").join("p.png");
+    fs::create_dir_all(output.parent().unwrap()).unwrap();
+    fs::write(&output, b"older").unwrap();
+    fs::write(&produced, b"\x89PNG new page").unwrap();
+    koma_desktop::restore::store::publish(&produced, &output).unwrap();
+    assert_eq!(fs::read(&output).unwrap(), b"\x89PNG new page");
+    assert!(!output.with_extension("png.part").exists());
+    let names: Vec<_> = fs::read_dir(output.parent().unwrap())
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(names, vec![std::ffi::OsString::from("p.png")]);
+}

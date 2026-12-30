@@ -1109,12 +1109,7 @@ impl Worker {
             if let Some(folder) = job.output.parent() {
                 fs::create_dir_all(folder).map_err(disk)?;
             }
-            let staged = job.output.with_extension("png.part");
-            fs::copy(&produced, &staged).map_err(disk)?;
-            fs::File::open(&staged)
-                .and_then(|f| f.sync_all())
-                .map_err(disk)?;
-            fs::rename(&staged, &job.output).map_err(disk)?;
+            store::publish(&produced, &job.output).map_err(disk)?;
             Ok(size)
         });
         let _ = fs::remove_file(&produced);
