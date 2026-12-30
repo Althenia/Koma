@@ -1,0 +1,13 @@
+[package]
+name = "restore-check"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Drives Koma's restoration runtime service on a real machine for platform checks."
+
+# Not part of the Koma workspace; builds against apps/desktop as a library.
+[workspace]
+
+[dependencies]
+koma-desktop = { path = "../../../apps/desktop" }
+serde_json = "1"

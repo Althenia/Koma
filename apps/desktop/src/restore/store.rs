@@ -4,7 +4,7 @@
 //! <root>/state.json        active and previous set
 //! <root>/downloads/        <sha256>.part while downloading
 //! <root>/blobs/            verified model files by SHA-256, hard-linked into sets
-//! <root>/sets/<id>/        installed sets: python, ComfyUI, models, set.json
+//! <root>/sets/<id>/        installed sets: python, comfy, models, set.json, files.json
 //! <root>/staging/<id>/     a set being installed; renamed into sets/ after its smoke test
 //! <root>/work/             the runtime's input, output, temp, user and log folders
 //! <root>/runtime.json      the process Koma started, for cleanup after a crash
@@ -116,6 +116,11 @@ impl Store {
     /// Marks a staged set complete and moves it into `sets/`.
     pub fn commit_staged(&self, id: &str, manifest: &Manifest) -> io::Result<PathBuf> {
         let staged = self.staging().join(id);
+        let inventory = inventory(&staged)?;
+        write_atomic(
+            &staged.join(INVENTORY),
+            serde_json::to_vec(&inventory)?.as_slice(),
+        )?;
         write_atomic(
             &staged.join("set.json"),
             serde_json::to_vec_pretty(manifest)?.as_slice(),
@@ -318,6 +323,53 @@ impl Store {
         Ok(())
     }
 
+    /// Installed files of set `id` that are missing or changed since it was installed,
+    /// relative to the set. Models are checked by [`Store::damaged_models`].
+    pub fn damaged_files(&self, id: &str) -> io::Result<Vec<String>> {
+        let set = self.set_dir(id);
+        let Ok(text) = fs::read_to_string(set.join(INVENTORY)) else {
+            return Ok(Vec::new());
+        };
+        let recorded: std::collections::BTreeMap<String, (u64, String)> =
+            serde_json::from_str(&text)?;
+        let mut damaged = Vec::new();
+        for (relative, (size, sha256)) in recorded {
+            let path = below(&set, &relative)?;
+            let intact = fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() == size)
+                && fetch::sha256_file(&path).is_ok_and(|sum| sum == sha256);
+            if !intact {
+                damaged.push(relative);
+            }
+        }
+        Ok(damaged)
+    }
+
+    /// Model files of `features` whose blob or set copy is missing or doesn't match the
+    /// manifest. Returns their manifest names.
+    pub fn damaged_models(&self, id: &str, profile: &Profile, features: &[Feature]) -> Vec<String> {
+        let models = self.set_dir(id).join("models");
+        profile
+            .models_for(features)
+            .filter(|model| {
+                let linked = below(&models, &model.dest).ok();
+                !fetch::intact(&self.blob(&model.artifact), &model.artifact)
+                    || !linked.is_some_and(|path| fetch::intact(&path, &model.artifact))
+            })
+            .map(|model| model.artifact.name.clone())
+            .collect()
+    }
+
+    /// Deletes a damaged model's blob and set copy so the next install fetches it again.
+    pub fn discard_model(&self, id: &str, profile: &Profile, name: &str) -> io::Result<()> {
+        for model in profile.models.iter().filter(|m| m.artifact.name == name) {
+            let _ = fs::remove_file(self.blob(&model.artifact));
+            let _ = fs::remove_file(self.part(&model.artifact));
+            let linked = below(&self.set_dir(id).join("models"), &model.dest)?;
+            let _ = fs::remove_file(linked);
+        }
+        Ok(())
+    }
+
     /// Deletes interrupted staging folders and the runtime's scratch files.
     pub fn tidy(&self) -> io::Result<()> {
         if self.staging().exists() {
@@ -351,4 +403,38 @@ pub fn remove_tree(path: &Path) -> io::Result<()> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
         other => other,
     }
+}
+
+/// The record of a set's own files, written when it is installed.
+const INVENTORY: &str = "files.json";
+
+/// Size and SHA-256 of every file below `set` except models (checked against the
+/// manifest), Python caches and the records themselves.
+fn inventory(set: &Path) -> io::Result<std::collections::BTreeMap<String, (u64, String)>> {
+    let mut files = std::collections::BTreeMap::new();
+    let mut pending = vec![set.to_path_buf()];
+    while let Some(folder) = pending.pop() {
+        for entry in fs::read_dir(&folder)? {
+            let entry = entry?;
+            let path = entry.path();
+            let kind = entry.file_type()?;
+            let relative = path
+                .strip_prefix(set)
+                .map_err(io::Error::other)?
+                .to_string_lossy()
+                .replace('\\', "/");
+            if kind.is_dir() {
+                if relative != "models" && entry.file_name() != "__pycache__" {
+                    pending.push(path);
+                }
+            } else if kind.is_file()
+                && !matches!(relative.as_str(), "set.json" | INVENTORY)
+                && path.extension().is_none_or(|e| e != "pyc")
+            {
+                let size = entry.metadata()?.len();
+                files.insert(relative, (size, fetch::sha256_file(&path)?));
+            }
+        }
+    }
+    Ok(files)
 }

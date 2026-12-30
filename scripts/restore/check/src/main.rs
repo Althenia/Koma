@@ -1,0 +1,241 @@
+//! Drives `koma_desktop::restore::Service` the way Koma does, for checks on a real
+//! computer. Every line it prints starts with a word and is meant for a log.
+//!
+//! ```text
+//! restore-check <root> plan [upscale|decensor]...
+//! restore-check <root> provision [upscale|decensor]...
+//! restore-check <root> run <decensor|x2|x4> <input.png> <output.png> [seed] [times] [idle-seconds]
+//! restore-check <root> repair | rollback | update | status | remove
+//! ```
+//!
+//! `<root>` is the runtime folder (what Koma keeps below its data folder).
+
+use koma_desktop::restore::{Feature, Job, JobState, Options, Repair, Service, Setup, Work};
+use std::{
+    path::{Path, PathBuf},
+    process::ExitCode,
+    thread,
+    time::{Duration, Instant},
+};
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let (Some(root), Some(command)) = (args.first(), args.get(1)) else {
+        eprintln!("usage: restore-check <root> <command> [arguments]");
+        return ExitCode::from(2);
+    };
+    let rest = &args[2..];
+    let root = PathBuf::from(root);
+    let idle = rest
+        .get(5)
+        .and_then(|s| s.parse::<u64>().ok())
+        .map(Duration::from_secs);
+    let service = Service::open(options(&root, idle));
+    let ok = match command.as_str() {
+        "plan" => plan(&service, rest),
+        "provision" => provision(&service, rest),
+        "run" => run(&service, rest, idle),
+        "repair" => repair(&service),
+        "rollback" => {
+            service.rollback();
+            thread::sleep(Duration::from_secs(1));
+            true
+        }
+        "update" => {
+            let outcome = service.check_update();
+            println!("update {outcome:?}");
+            outcome.is_ok()
+        }
+        "remove" => {
+            let outcome = service.remove();
+            println!("remove {outcome:?}");
+            outcome.is_ok()
+        }
+        "status" => true,
+        other => {
+            eprintln!("unknown command {other}");
+            false
+        }
+    };
+    print_status(&service);
+    let started = Instant::now();
+    service.shutdown();
+    println!("shutdown_ms {}", started.elapsed().as_millis());
+    if ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+fn options(root: &Path, idle: Option<Duration>) -> Options {
+    let mut options = Options::for_user(root);
+    options.root = root.to_path_buf();
+    if let Some(idle) = idle {
+        options.idle_unload = idle;
+        options.idle_stop = idle * 3;
+    }
+    options
+}
+
+fn features(names: &[String]) -> Vec<Feature> {
+    let mut features: Vec<Feature> = names
+        .iter()
+        .filter_map(|name| match name.as_str() {
+            "upscale" => Some(Feature::Upscale),
+            "decensor" => Some(Feature::Decensor),
+            _ => None,
+        })
+        .collect();
+    if features.is_empty() {
+        features.push(Feature::Upscale);
+    }
+    features
+}
+
+fn print_status(service: &Service) {
+    let status = service.status();
+    println!("choice {:?}", status.choice);
+    println!("installed {:?}", status.installed);
+    println!("setup {:?}", status.setup);
+    println!("engine {:?}", status.engine);
+    println!(
+        "device {}",
+        serde_json::to_string(&status.device).unwrap_or_default()
+    );
+    println!("decensor_blocker {:?}", status.decensor_blocker);
+    println!("usage_bytes {}", status.usage);
+    println!("update {:?}", status.update);
+    println!("repair {:?}", status.repair);
+}
+
+fn plan(service: &Service, names: &[String]) -> bool {
+    let plan = service.plan(&features(names));
+    println!("plan {plan:?}");
+    plan.is_ok()
+}
+
+fn provision(service: &Service, names: &[String]) -> bool {
+    let features = features(names);
+    if let Ok(plan) = service.plan(&features) {
+        println!("plan {plan:?}");
+    }
+    let started = Instant::now();
+    service.provision(&features);
+    let mut last = String::new();
+    let mut printed = Instant::now() - Duration::from_secs(60);
+    loop {
+        let status = service.status();
+        let line = format!("{:?}", status.setup);
+        if line != last && printed.elapsed() >= Duration::from_secs(5)
+            || status.setup == Setup::Ready
+        {
+            println!("progress {:.1}s {line}", started.elapsed().as_secs_f64());
+            last = line;
+            printed = Instant::now();
+        }
+        let installed = status
+            .installed
+            .as_ref()
+            .is_some_and(|i| features.iter().all(|f| i.features.contains(f)));
+        match status.setup {
+            Setup::Ready if installed => {
+                println!("provisioned_s {:.1}", started.elapsed().as_secs_f64());
+                return true;
+            }
+            Setup::Failed(issue) => {
+                println!("provision_failed {issue}");
+                return false;
+            }
+            Setup::Ready | Setup::NotInstalled
+                if started.elapsed() > Duration::from_secs(30) && !installed =>
+            {
+                println!("provision_stopped {:?}", status.decensor_blocker);
+                return false;
+            }
+            _ => {}
+        }
+        thread::sleep(Duration::from_millis(500));
+    }
+}
+
+fn run(service: &Service, rest: &[String], idle: Option<Duration>) -> bool {
+    let (Some(work), Some(input), Some(output)) = (rest.first(), rest.get(1), rest.get(2)) else {
+        eprintln!("run <decensor|x2|x4> <input.png> <output.png> [seed] [times] [idle-seconds]");
+        return false;
+    };
+    let seed = rest.get(3).and_then(|s| s.parse().ok()).unwrap_or(20);
+    let times: u32 = rest.get(4).and_then(|s| s.parse().ok()).unwrap_or(1);
+    let work = match work.as_str() {
+        "decensor" => Work::Decensor { seed },
+        "x2" => Work::Upscale { scale: 2 },
+        "x4" => Work::Upscale { scale: 4 },
+        other => {
+            eprintln!("unknown work {other}");
+            return false;
+        }
+    };
+    let mut ok = true;
+    for round in 1..=times {
+        let output = if times == 1 {
+            PathBuf::from(output)
+        } else {
+            let path = Path::new(output);
+            path.with_file_name(format!(
+                "{}-{round}.png",
+                path.file_stem().unwrap_or_default().to_string_lossy()
+            ))
+        };
+        let started = Instant::now();
+        let id = service.run(Job {
+            input: input.into(),
+            output: output.clone(),
+            work,
+            priority: 0,
+        });
+        let mut first_step = None;
+        let state = loop {
+            match service.job(id) {
+                Some(JobState::Running { value, .. }) if value > 0 && first_step.is_none() => {
+                    first_step = Some(started.elapsed());
+                }
+                Some(state) if state.finished() => break state,
+                _ => {}
+            }
+            thread::sleep(Duration::from_millis(100));
+        };
+        println!(
+            "job round={round} seconds={:.2} first_step_s={:.2} state={state:?} output={}",
+            started.elapsed().as_secs_f64(),
+            first_step.map_or(-1.0, |d| d.as_secs_f64()),
+            output.display()
+        );
+        ok &= matches!(state, JobState::Done { .. });
+    }
+    if let Some(idle) = idle {
+        // Idle unload, then idle stop, observed through the engine state.
+        let started = Instant::now();
+        while started.elapsed() < idle * 4 {
+            thread::sleep(Duration::from_secs(1));
+        }
+        println!("idle_waited_s {}", started.elapsed().as_secs());
+    }
+    ok
+}
+
+fn repair(service: &Service) -> bool {
+    let started = Instant::now();
+    service.repair();
+    loop {
+        match service.status().repair {
+            Some(Repair::Checking) | None => thread::sleep(Duration::from_millis(500)),
+            Some(outcome) => {
+                println!(
+                    "repair_s {:.1} {outcome:?}",
+                    started.elapsed().as_secs_f64()
+                );
+                return !matches!(outcome, Repair::Failed(_));
+            }
+        }
+    }
+}

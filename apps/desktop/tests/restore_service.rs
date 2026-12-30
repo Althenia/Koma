@@ -9,7 +9,8 @@
 
 use ed25519_dalek::{Signer, SigningKey};
 use koma_desktop::restore::{
-    Engine, Fault, Feature, Job, JobState, Machine, Options, Service, Setup, Update, Work, fetch,
+    Engine, Fault, Feature, Job, JobState, Machine, Options, Repair, Service, Setup, Update, Work,
+    fetch,
     manifest::{self, Accel, Artifact, Manifest, ModelFile, Os, Profile, Source, Upscale},
     process::{self, Owned, Record},
 };
@@ -1168,4 +1169,100 @@ fn the_stand_in_rejects_requests_without_the_token() {
     let _ = stream.read_to_string(&mut answer);
     assert!(answer.starts_with("HTTP/1.1 403"), "{answer}");
     let _ = fs::metadata(root.path()).map(|m| m.permissions().mode());
+}
+
+fn repaired(service: &Service) -> Repair {
+    service.repair();
+    wait("the repair", Duration::from_secs(120), || {
+        service.status().repair.filter(|r| *r != Repair::Checking)
+    })
+}
+
+fn installed_service(files: &Files, root: &Path) -> Service {
+    let service = Service::open(options(root, test_manifest(files, 1, "")));
+    service.provision(&[Feature::Upscale]);
+    wait("setup", Duration::from_secs(60), || {
+        (service.status().setup == Setup::Ready).then_some(())
+    });
+    service
+}
+
+#[test]
+fn an_intact_install_needs_no_repair() {
+    let files = file_server();
+    let root = TempDir::new().unwrap();
+    let service = installed_service(&files, root.path());
+    let set = set_dir(root.path(), &service);
+    assert!(set.join("files.json").is_file());
+    assert_eq!(repaired(&service), Repair::Intact);
+}
+
+#[test]
+fn a_damaged_model_is_fetched_again_and_used() {
+    let files = file_server();
+    let root = TempDir::new().unwrap();
+    let service = installed_service(&files, root.path());
+    let set = set_dir(root.path(), &service);
+    // Hard links share the bytes, so this damages the blob too.
+    let model = set.join("models/upscale_models/up2x.pth");
+    let mut bytes = fs::read(&model).unwrap();
+    bytes[0] ^= 0xff;
+    fs::write(&model, &bytes).unwrap();
+    assert_eq!(
+        repaired(&service),
+        Repair::Repaired {
+            models: vec!["up2x.pth".into()],
+            files: 0
+        }
+    );
+    assert_eq!(fs::read(&model).unwrap(), vec![2; 1000]);
+    assert_eq!(repaired(&service), Repair::Intact);
+    let id = service.run(Job {
+        input: page(root.path(), "p.png", 4, 4),
+        output: root.path().join("o.png"),
+        work: Work::Upscale { scale: 2 },
+        priority: 0,
+    });
+    assert!(matches!(finished(&service, id), JobState::Done { .. }));
+}
+
+#[test]
+fn a_damaged_runtime_file_reinstalls_the_set() {
+    let files = file_server();
+    let root = TempDir::new().unwrap();
+    let service = installed_service(&files, root.path());
+    let set = set_dir(root.path(), &service);
+    let source = set.join("comfy/main.py");
+    fs::write(&source, b"# changed\n").unwrap();
+    fs::remove_file(set.join("python/lib/python3.12/site-packages/demo/__init__.py")).unwrap();
+    assert_eq!(
+        repaired(&service),
+        Repair::Repaired {
+            models: vec![],
+            files: 2
+        }
+    );
+    assert_eq!(fs::read(&source).unwrap(), b"# stand-in\n");
+    assert!(
+        set.join("python/lib/python3.12/site-packages/demo/__init__.py")
+            .is_file()
+    );
+    assert_eq!(service.status().installed.unwrap().serial, 1);
+    assert_eq!(repaired(&service), Repair::Intact);
+}
+
+#[test]
+fn a_repair_that_cannot_download_keeps_the_installed_set() {
+    let files = file_server();
+    let root = TempDir::new().unwrap();
+    let service = installed_service(&files, root.path());
+    let set = set_dir(root.path(), &service);
+    fs::write(set.join("comfy/main.py"), b"# changed\n").unwrap();
+    files.files.lock().unwrap().clear();
+    match repaired(&service) {
+        Repair::Failed(issue) => assert_eq!(issue.fault, Fault::Offline, "{issue}"),
+        other => panic!("{other:?}"),
+    }
+    assert!(set.join("python/bin/python3").is_file());
+    assert_eq!(service.status().installed.unwrap().serial, 1);
 }

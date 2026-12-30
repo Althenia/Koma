@@ -185,6 +185,8 @@ pub struct Request<'a> {
     pub report: &'a (dyn Fn(Phase) + Sync),
     /// Whether to start the staged runtime and test it before activation.
     pub smoke: bool,
+    /// Installs the set again even when it is the active one (repair).
+    pub rebuild: bool,
     pub ready_within: Duration,
 }
 
@@ -202,7 +204,8 @@ pub fn provision(request: &Request) -> Result<(Installed, Option<Device>), Probl
         ..
     } = request;
     report(Phase::Checking);
-    let plan = plan(store, manifest, profile, features);
+    let mut plan = plan(store, manifest, profile, features);
+    plan.reuse &= !request.rebuild;
     let free = hardware::free_space(store.root()).unwrap_or(u64::MAX);
     let needed = plan.download + if plan.reuse { 0 } else { plan.disk };
     let margin = 1 << 30;
@@ -297,6 +300,11 @@ pub fn provision(request: &Request) -> Result<(Installed, Option<Device>), Probl
     });
     let device = match outcome {
         Ok(device) => device,
+        Err(problem) if request.rebuild => {
+            // The set in use stays as it is; only the attempt goes.
+            let _ = remove_tree(&staged);
+            return Err(problem);
+        }
         Err(problem) => {
             let _ = store.refuse(&plan.set_id);
             return Err(problem);

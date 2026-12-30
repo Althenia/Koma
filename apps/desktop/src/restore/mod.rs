@@ -70,6 +70,34 @@ pub struct Status {
     pub usage: u64,
     /// The outcome of the last update check.
     pub update: Option<Update>,
+    /// The outcome of the last [`Service::repair`].
+    pub repair: Option<Repair>,
+}
+
+/// Checking installed files against what was installed and the manifest.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Repair {
+    Checking,
+    /// Everything matched.
+    Intact,
+    /// Damaged models (manifest names) were fetched again; `files` damaged runtime
+    /// files meant the set was installed again.
+    Repaired {
+        models: Vec<String>,
+        files: usize,
+    },
+    Failed(Issue),
+}
+
+/// How much [`Inner::install`] does when the features are already installed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Install {
+    /// Nothing.
+    Missing,
+    /// Fetches and links models that are absent.
+    Refresh,
+    /// Installs the whole set again.
+    Rebuild,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -177,6 +205,7 @@ struct Shared {
     wanted: Option<Vec<Feature>>,
     unload: bool,
     rollback: bool,
+    repair: bool,
     shutdown: bool,
 }
 
@@ -229,6 +258,7 @@ impl Service {
             decensor_blocker: None,
             usage: store.usage(),
             update: None,
+            repair: None,
         };
         let inner = Arc::new(Inner {
             agent: fetch::agent(options.https_only),
@@ -241,6 +271,7 @@ impl Service {
                 wanted: None,
                 unload: false,
                 rollback: false,
+                repair: false,
                 shutdown: false,
             }),
             wake: Condvar::new(),
@@ -358,6 +389,16 @@ impl Service {
     /// Forgets finished jobs.
     pub fn clear_finished(&self) {
         self.inner.lock().jobs.retain(|_, e| !e.state.finished());
+    }
+
+    /// Checks every installed file and fetches or reinstalls what is damaged. The
+    /// runtime stops for it; the outcome appears in [`Status::repair`].
+    pub fn repair(&self) {
+        let mut shared = self.inner.lock();
+        shared.repair = true;
+        shared.status.repair = Some(Repair::Checking);
+        drop(shared);
+        self.inner.wake.notify_all();
     }
 
     /// Releases models and device memory now.
@@ -496,7 +537,7 @@ impl Inner {
     }
 
     /// Installs `features` (adding to what is installed). Returns the active set.
-    fn install(&self, features: &[Feature]) -> Result<Installed, Issue> {
+    fn install(&self, features: &[Feature], mode: Install) -> Result<Installed, Issue> {
         let _installing = self.installing.lock().unwrap_or_else(|e| e.into_inner());
         let (manifest, profile_id) = self.target()?;
         let profile = manifest
@@ -515,6 +556,7 @@ impl Inner {
         }
         wanted.sort();
         if let Some((installed, _)) = self.store.active()
+            && mode == Install::Missing
             && wanted.iter().all(|f| installed.features.contains(f))
         {
             return Ok(installed);
@@ -546,6 +588,7 @@ impl Inner {
             address: &address,
             report: &report,
             smoke: self.options.smoke,
+            rebuild: mode == Install::Rebuild,
             ready_within: self.options.ready_within,
         };
         let outcome = provision::provision(&request);
@@ -589,6 +632,37 @@ impl Inner {
                 Err(issue)
             }
         }
+    }
+
+    /// Finds damaged models and runtime files of the active set and replaces them.
+    fn repair(&self) -> Result<Repair, Issue> {
+        let (installed, manifest) = self.store.active().ok_or(Fault::NotInstalled)?;
+        let profile = manifest
+            .profile(&installed.profile)
+            .ok_or(Fault::NoProfile)?
+            .clone();
+        let files = self.store.damaged_files(&installed.id).map_err(disk)?;
+        let models = self
+            .store
+            .damaged_models(&installed.id, &profile, &installed.features);
+        if files.is_empty() && models.is_empty() {
+            return Ok(Repair::Intact);
+        }
+        for name in &models {
+            self.store
+                .discard_model(&installed.id, &profile, name)
+                .map_err(disk)?;
+        }
+        let mode = if files.is_empty() {
+            Install::Refresh
+        } else {
+            Install::Rebuild
+        };
+        self.install(&installed.features, mode)?;
+        Ok(Repair::Repaired {
+            models,
+            files: files.len(),
+        })
     }
 
     fn update(&self) -> Result<Option<Installed>, Issue> {
@@ -643,6 +717,19 @@ impl Inner {
             .profile(&installed.profile)
             .ok_or(Fault::NoProfile)?
             .clone();
+        // A set that failed Koma's test isn't fetched again.
+        if self
+            .store
+            .state()
+            .refused
+            .contains(&provision::set_id(&manifest, &profile))
+        {
+            let id = provision::set_id(&manifest, &profile);
+            return Err(Issue::new(
+                Fault::SmokeFailed,
+                format!("{id} was refused before"),
+            ));
+        }
         let _installing = self.installing.lock().unwrap_or_else(|e| e.into_inner());
         let control = Control::new();
         let address = self.options.address.clone();
@@ -658,6 +745,7 @@ impl Inner {
             address: &address,
             report: &report,
             smoke: self.options.smoke,
+            rebuild: false,
             ready_within: self.options.ready_within,
         };
         let outcome = provision::provision(&request).map_err(|p| p.issue());
@@ -711,6 +799,14 @@ impl Worker {
                 shared.rollback = false;
                 drop(shared);
                 self.rollback();
+                continue;
+            }
+            if shared.repair {
+                shared.repair = false;
+                drop(shared);
+                self.stop_runtime();
+                let outcome = self.inner.repair().unwrap_or_else(Repair::Failed);
+                self.inner.lock().status.repair = Some(outcome);
                 continue;
             }
             if shared.unload {
@@ -775,13 +871,13 @@ impl Worker {
     fn provision(&mut self, wanted: Vec<Feature>) {
         // Base runtime and upscaling first: the device test decides whether the large
         // reconstruction models are worth downloading.
-        let mut result = self.inner.install(&[Feature::Upscale]);
+        let mut result = self.inner.install(&[Feature::Upscale], Install::Missing);
         if result.is_ok() && wanted.contains(&Feature::Decensor) {
             self.inner.refresh_blocker();
             let blocker = self.inner.lock().status.decensor_blocker.clone();
             result = match blocker {
                 Some(fault) => Err(fault.into()),
-                None => self.inner.install(&wanted),
+                None => self.inner.install(&wanted, Install::Missing),
             };
         }
         let mut shared = self.inner.lock();

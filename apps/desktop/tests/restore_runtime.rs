@@ -581,13 +581,12 @@ fn a_third_set_removes_the_oldest_and_reports_the_freed_bytes() {
     stage(&store, "b", 20_000);
     store.activate(installed("b", 2)).unwrap();
     stage(&store, "c", 30_000);
+    let oldest = install::size(&store.set_dir("a"));
+    assert!(oldest > 10_000, "the set's records count too");
     let freed = store.activate(installed("c", 3)).unwrap();
     assert!(!store.set_dir("a").exists());
     assert!(store.set_dir("b").exists() && store.set_dir("c").exists());
-    let manifest_size = fs::metadata(store.set_dir("b").join("set.json"))
-        .unwrap()
-        .len();
-    assert_eq!(freed, 10_000 + manifest_size);
+    assert_eq!(freed, oldest);
 }
 
 #[test]
