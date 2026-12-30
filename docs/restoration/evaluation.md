@@ -175,3 +175,98 @@ Crops of the first Pepper&Carrot page (320 × 320 at native resolution) were ins
 - **Detection overlays:** masks follow the mosaic cells exactly, including irregular edges. Missed cells are mostly edge cells over painted background that the mosaic barely changed.
 
 Reconstruction output (generated detail) is produced by the runtime and assessed there.
+
+### Run 2: second held-out run
+
+Command, on the Windows 11 PC (CPU only, Rust 1.101) with a release build of commit `fafb8d2`, on the pages and seeds recorded in the run 2 protocol:
+
+```sh
+cargo run --release -p koma-restore --example evaluate -- <run-2 pages> <out-dir> "" 3000
+```
+
+The whole run took 2 min 51 s. All counts are from that single run. Nothing was tuned on these pages before or after the run.
+
+#### Verdict against the thresholds
+
+| Check | Threshold | Run 1 | Run 2 | Run 2 verdict |
+| --- | --- | --- | --- | --- |
+| Region precision | ≥ 0.95 | 0.886 (226/255) | 0.910 (252/277) | **Failed** |
+| Region recall | ≥ 0.90 | 0.628 (226/360) | 0.700 (252/360) | **Failed** |
+| Mean mask IoU of matched regions | ≥ 0.80 | 0.815 | 0.886 | Passed |
+| Matched regions accepted by Auto | ≥ 85 % | 70 % (158/226) | 81 % (205/252) | **Failed** |
+| Clean pages with an Auto region | ≤ 1 % | 0 % (0/144) | 1.4 % (2/144) | **Failed** |
+| Clean pages with any region | ≤ 5 % | 0.7 % (1/144) | 6.3 % (9/144) | **Failed** |
+| Deblur PSNR gain over the blurred page | ≥ +1.0 dB mean, above sharpen-only | Failed in 1 of 6 sets | +1.73 dB mean over all sets and above sharpen-only on that mean (21.92 dB against 20.90 dB); per set, synthetic defocus σ = 2.5 gains only +0.77 dB and synthetic defocus σ = 1.5 is 0.25 dB below sharpen-only | **Failed** in 2 of 6 sets |
+| Deblur SSIM gain | > 0 mean | Passed | +0.032 to +0.118 in every set | Passed |
+| Sharp pages byte-identical under gating | ≥ 95 % | 87.5 % (21/24) | 100 % (24/24) | Passed |
+
+As in run 1, the deblur PSNR check is read per set, so a single set below the bar fails it.
+
+#### Detection on mosaicked pages
+
+| Family | Pages | True regions | Predicted | Matched | FP | FN | Precision | Recall | Mean IoU | Auto | ms/page |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Synthetic mosaic | 48 | 96 | 79 | 72 | 7 | 24 | 0.911 (72/79) | 0.750 (72/96) | 0.895 | 94 % (68/72) | 121 |
+| Synthetic mosaic + JPEG | 48 | 96 | 58 | 52 | 6 | 44 | 0.897 (52/58) | 0.542 (52/96) | 0.898 | 87 % (45/52) | 112 |
+| Synthetic mosaic + resize + JPEG | 48 | 96 | 61 | 56 | 5 | 40 | 0.918 (56/61) | 0.583 (56/96) | 0.839 | 50 % (28/56) | 58 |
+| P&C colour mosaic | 12 | 18 | 19 | 18 | 1 | 0 | 0.947 (18/19) | 1.000 (18/18) | 0.904 | 100 % (18/18) | 262 |
+| P&C grey mosaic | 12 | 18 | 19 | 18 | 1 | 0 | 0.947 (18/19) | 1.000 (18/18) | 0.905 | 100 % (18/18) | 262 |
+| P&C mosaic + JPEG 75 | 12 | 18 | 21 | 18 | 3 | 0 | 0.857 (18/21) | 1.000 (18/18) | 0.906 | 94 % (17/18) | 266 |
+| P&C mosaic + resize 0.75 + JPEG 85 | 12 | 18 | 20 | 18 | 2 | 0 | 0.900 (18/20) | 1.000 (18/18) | 0.899 | 61 % (11/18) | 156 |
+| **All** | 192 | 360 | 277 | 252 | 25 | 108 | 0.910 (252/277) | 0.700 (252/360) | 0.886 | 81 % (205/252) | 132 |
+
+Of the 25 unmatched predictions, 18 overlap a true mosaic (one mosaic split in two, or only part of it found) and 7 lie elsewhere; 11 of the 25 were Auto.
+
+#### Detection on clean pages
+
+| Family | Pages | With any region | With an Auto region | ms/page |
+| --- | --- | --- | --- | --- |
+| Synthetic clean | 48 | 0 | 0 | 117 |
+| Synthetic clean + JPEG 10/20/35 | 48 | 7 | 2 | 100 |
+| Look-alike pages | 24 | 0 | 0 | 200 |
+| P&C clean colour | 12 | 1 | 0 | 251 |
+| P&C clean grey | 12 | 1 | 0 | 250 |
+| **All** | 144 | 9 | 2 | 147 |
+
+The two Auto regions on clean pages are synthetic seed 3000 at JPEG quality 10 and seed 3022 at quality 20. The other seven clean-page regions went to review: synthetic seeds 3001, 3009, 3018, 3037 and 3047 after heavy JPEG, and the same Pepper&Carrot page (the ninth) in colour and in grey.
+
+#### Deblur
+
+| Set | Blur | Pages | Estimate (median) | Blurred PSNR / SSIM | Sharpen-only PSNR / SSIM | Deblurred PSNR / SSIM | Gain over blurred | Pages improved |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Synthetic | Defocus { sigma: 1.5 } | 12 | Defocus { sigma: 1.3593018 } | 17.71 dB / 0.759 | 19.26 dB / 0.826 | 19.01 dB / 0.826 | +1.30 dB / +0.067 | 12/12 |
+| Synthetic | Defocus { sigma: 2.5 } | 12 | Defocus { sigma: 2.2803447 } | 15.61 dB / 0.624 | 16.01 dB / 0.649 | 16.38 dB / 0.692 | +0.77 dB / +0.068 | 12/12 |
+| Synthetic | Motion { length: 9.0, angle: 30.0 } | 12 | Motion { length: 9.097052, angle: 29.548582 } | 16.51 dB / 0.693 | 16.69 dB / 0.707 | 18.49 dB / 0.810 | +1.98 dB / +0.118 | 12/12 |
+| P&C | Defocus { sigma: 1.5 } | 12 | Defocus { sigma: 1.4013153 } | 24.98 dB / 0.850 | 26.50 dB / 0.888 | 27.16 dB / 0.903 | +2.18 dB / +0.053 | 11/12 |
+| P&C | Defocus { sigma: 2.5 } | 12 | Defocus { sigma: 2.4138384 } | 22.69 dB / 0.764 | 23.21 dB / 0.784 | 24.75 dB / 0.836 | +2.06 dB / +0.072 | 12/12 |
+| P&C | Motion { length: 9.0, angle: 30.0 } | 12 | Motion { length: 8.9520645, angle: 25.40927 } | 23.65 dB / 0.817 | 23.73 dB / 0.823 | 25.71 dB / 0.849 | +2.06 dB / +0.032 | 8/12 |
+
+Mean deblur time was 638 ms per megapixel on this machine.
+
+#### Upscaling baselines
+
+| Set | Scale | Pages | Bicubic PSNR / SSIM | Bicubic + sharpen PSNR / SSIM |
+| --- | --- | --- | --- | --- |
+| Synthetic | 2× | 12 | 20.89 dB / 0.886 | 21.78 dB / 0.909 |
+| Synthetic | 4× | 12 | 16.47 dB / 0.682 | 16.78 dB / 0.705 |
+| P&C | 2× | 12 | 28.26 dB / 0.925 | 28.99 dB / 0.936 |
+| P&C | 4× | 12 | 23.69 dB / 0.805 | 24.05 dB / 0.818 |
+
+#### Order on mixed defects
+
+| Order | Pages | True regions | Matched | Predicted | Mean IoU |
+| --- | --- | --- | --- | --- | --- |
+| Detect first (Koma's order) | 12 | 12 | 6 | 6 | 0.870 |
+| Deblur first | 12 | 12 | 7 | 7 | 0.896 |
+
+### What run 2 shows
+
+- **Real-art mosaics are found reliably.** On new Pepper&Carrot pages recall was 1.000 in all four families with mean IoU about 0.90, and Auto took 100 % of plain colour and grey mosaics.
+- **Synthetic recall improved but stays below the bar.** It rose to 0.750 on plain mosaics. After JPEG it was 0.542 and after resizing 0.583. The 40 resized misses split 12 at a reduction of 0.6 (each of those pages lost its only mosaic), 10 at 0.7 and 18 at 0.83; reduction makes cells fractional and blurs their outline.
+- **The new cue costs clean-page safety under heavy JPEG.** At quality 10–20, block artefacts can form flat patches on a lattice, and 2 of 48 such pages reached Auto. Run 1, without the cue, had no clean page in Auto.
+- **Deblur gating is now safe on sharp pages** (24/24 byte-identical). Gains held on real art (+2.06 to +2.18 dB). Synthetic defocus σ = 2.5 gained only +0.77 dB. Synthetic defocus σ = 1.5 trails the unsharp mask by 0.25 dB in PSNR, with equal SSIM.
+
+### Native-resolution inspection (run 2)
+
+- **Deblur, first Pepper&Carrot page, motion and defocus σ = 2.5:** edges are crisp with no halos, ringing bands or doubled contours; no lettering is invented; strokes come out slightly heavier than the original.
+- **Clean-page region on the ninth Pepper&Carrot page:** the review region covers a patch of dark, blocky painted foliage whose flat strokes resemble mosaic cells. It went to review, not Auto.
