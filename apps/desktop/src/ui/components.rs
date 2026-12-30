@@ -590,8 +590,15 @@ impl RenderOnce for Menu {
                             });
                         }
                     })
-                    .on_click(move |_, w, cx| {
-                        cx.stop_propagation();
+                    .on_click({
+                        let (desk, act) = (desk.clone(), act.clone());
+                        move |_, w, cx| {
+                            cx.stop_propagation();
+                            run_item(&desk, &act, w, cx);
+                        }
+                    })
+                    // See labeled_trigger: a screen reader's click runs the item itself.
+                    .on_a11y_action(AccessibleAction::Click, move |_, w, cx| {
                         run_item(&desk, &act, w, cx);
                     })
                     .child(div().flex_1().min_w_0().truncate().child(label))
@@ -652,6 +659,9 @@ impl Desk {
         let t = self.theme();
         let id = id.into();
         let label = local_label(label, cx);
+        let f = Rc::new(f);
+        let spoken = f.clone();
+        let desk = cx.weak_entity();
         div()
             .id(id.clone())
             .accessibility_id(id)
@@ -671,6 +681,14 @@ impl Desk {
                 f(desk, w, c);
                 c.notify();
             }))
+            // A screen reader asks for a click by control. Without this, GPUI clicks the
+            // control's centre, which misses a control scrolled out of view, so nothing happens.
+            .on_a11y_action(AccessibleAction::Click, move |_, w, cx| {
+                let _ = desk.update(cx, |desk, c| {
+                    spoken(desk, w, c);
+                    c.notify();
+                });
+            })
     }
     pub(super) fn text_trigger(
         &self,

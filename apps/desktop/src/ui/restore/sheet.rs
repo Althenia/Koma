@@ -266,14 +266,15 @@ impl Desk {
 
     fn sheet_actions(&self, sheet: &Sheet, cx: &Context<Self>) -> Div {
         let pages = self.sheet_pages(sheet);
-        let go = if plan::detect_only(&self.runnable(&sheet.recipe)) {
-            self.tr("Find mosaics on {n} pages")
-        } else {
-            self.tr("Enhance {n} pages")
+        let go = match (plan::detect_only(&self.runnable(&sheet.recipe)), pages == 1) {
+            (true, true) => self.tr("Find mosaics on 1 page"),
+            (true, false) => self.tr("Find mosaics on {n} pages"),
+            (false, true) => self.tr("Enhance 1 page"),
+            (false, false) => self.tr("Enhance {n} pages"),
         }
         .replace("{n}", &pages.to_string());
         let ready = pages > 0 && !sheet.recipe.is_noop();
-        let mut actions = row().flex_wrap().gap_x(px(20.)).gap_y(px(6.)).mt(px(18.));
+        let mut actions = row().flex_wrap().gap_x(px(20.)).gap_y(px(6.));
         if ready {
             actions = actions.child(self.action(
                 cx,
@@ -312,8 +313,7 @@ impl Desk {
         }
         body = body
             .child(self.step_rows(sheet, cx))
-            .child(self.summary(sheet))
-            .child(self.sheet_actions(sheet, cx));
+            .child(self.summary(sheet));
         if !self.restore.notice.is_empty() {
             body = body.child(told(self.restore.notice.clone(), t).mt(px(10.)));
         }
@@ -323,7 +323,13 @@ impl Desk {
     /// The sheet beside the reader.
     pub(in crate::ui) fn enhance_panel(&self, cx: &Context<Self>) -> AnyElement {
         match &self.restore.sheet {
-            Some(sheet) => self.side_panel(cx, "Enhance", self.sheet_body(sheet, cx)),
+            // The run button stays in view, so it is never scrolled out of reach.
+            Some(sheet) => self.side_panel_with(
+                cx,
+                "Enhance",
+                self.sheet_body(sheet, cx),
+                Some(self.sheet_actions(sheet, cx)),
+            ),
             None => self.side_panel(cx, "Enhance", column()),
         }
     }
@@ -371,6 +377,14 @@ impl Desk {
                     .px(px(28.))
                     .pb(px(22.))
                     .child(self.sheet_body(sheet, cx)),
+            )
+            .child(
+                self.sheet_actions(sheet, cx)
+                    .flex_none()
+                    .px(px(28.))
+                    .py(px(12.))
+                    .border_t_1()
+                    .border_color(rgb(t.rule)),
             )
     }
 }

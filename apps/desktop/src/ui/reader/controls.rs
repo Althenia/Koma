@@ -437,6 +437,17 @@ impl Desk {
         title: &'static str,
         body: Div,
     ) -> AnyElement {
+        self.side_panel_with(cx, title, body, None)
+    }
+    /// A side panel whose `footer` stays in view below the scrolling body, for the action
+    /// the panel exists for.
+    pub(in crate::ui) fn side_panel_with(
+        &self,
+        cx: &Context<Self>,
+        title: &'static str,
+        body: Div,
+        footer: Option<Div>,
+    ) -> AnyElement {
         let t = self.theme();
         column()
             .absolute()
@@ -476,6 +487,14 @@ impl Desk {
                     .pb(px(20.))
                     .child(body),
             )
+            .children(footer.map(|footer| {
+                footer
+                    .flex_none()
+                    .px(px(28.))
+                    .py(px(12.))
+                    .border_t_1()
+                    .border_color(rgb(t.rule))
+            }))
             .into_any_element()
     }
     pub(super) fn number(
