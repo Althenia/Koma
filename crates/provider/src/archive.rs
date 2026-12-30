@@ -281,25 +281,55 @@ pub fn archive(
     archive_from_pages(g, folder, png, |n| page(g, n), progress)
 }
 
+/// Removes the pages and partial files a transfer left in its folder, then the folder unless
+/// something else is in it.
+///
+/// On Windows another program, such as a virus scanner, can hold a removed file open or briefly
+/// add a file of its own beside one of ours (seen as `2.PAGE.tmp`). So a folder that looks busy is
+/// looked at again for up to two seconds, and once removed it is waited for until it is no
+/// longer listed, which would otherwise block a retry that makes it again.
 fn clear_staging(staging: &Path, pages: usize) -> Result<()> {
-    let mut keep = false;
-    for entry in fs::read_dir(staging)? {
-        let entry = entry?;
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        let page = name
-            .strip_suffix(".page")
-            .and_then(|n| n.parse::<usize>().ok());
-        let owned = page.is_some_and(|n| (1..=pages).contains(&n))
-            || (name.starts_with("koma-") && name.ends_with(".part"));
-        if owned && entry.file_type()?.is_file() {
-            fs::remove_file(entry.path())?;
-        } else {
-            keep = true;
+    use std::time::{Duration, Instant};
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        let mut keep = false;
+        for entry in fs::read_dir(staging)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            let page = name
+                .strip_suffix(".page")
+                .and_then(|n| n.parse::<usize>().ok());
+            let owned = page.is_some_and(|n| (1..=pages).contains(&n))
+                || (name.starts_with("koma-") && name.ends_with(".part"));
+            let removed = match entry.file_type() {
+                Ok(kind) if owned && kind.is_file() => fs::remove_file(entry.path()),
+                Ok(_) => {
+                    keep = true;
+                    Ok(())
+                }
+                Err(e) => Err(e),
+            };
+            match removed {
+                Err(e) if e.kind() != ErrorKind::NotFound => return Err(e.into()),
+                _ => {}
+            }
         }
+        match fs::remove_dir(staging) {
+            Ok(()) => break,
+            Err(e) if e.kind() == ErrorKind::DirectoryNotEmpty => {
+                if Instant::now() >= deadline {
+                    return if keep { Ok(()) } else { Err(e.into()) };
+                }
+            }
+            Err(e) => return Err(e.into()),
+        }
+        std::thread::sleep(Duration::from_millis(10));
     }
-    if !keep {
-        fs::remove_dir(staging)?;
+    while Instant::now() < deadline
+        && !matches!(fs::symlink_metadata(staging), Err(e) if e.kind() == ErrorKind::NotFound)
+    {
+        std::thread::sleep(Duration::from_millis(10));
     }
     Ok(())
 }
