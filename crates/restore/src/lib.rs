@@ -1,14 +1,14 @@
 //! Local page restoration for Koma.
 //!
-//! This crate holds everything about restoration that is plain Rust: the
-//! [`Recipe`] a person chooses, mosaic [`detect`]ion, [`Mask`]s and their
-//! edits, the [`composite`] contract around a generative model, real
-//! [`deblur`] by deconvolution, tiled blending for [`tile`]d upscaling, the
-//! [`VariantKey`] that names a result, the persisted per-page [`Queue`] of
-//! jobs, the on-disk [`Store`] of variants and [`export`] of chosen pages.
+//! This crate holds the pure-Rust restoration contracts: the [`Recipe`] a person chooses,
+//! model-output [`detect`]ion results, [`Mask`]s and their edits, the [`composite`] contract
+//! around a generative model, [`deblur`] strength and area blending, tiled blending for
+//! [`tile`]d upscaling, the [`VariantKey`] that names a result, the persisted per-page
+//! [`Queue`] of jobs, the on-disk [`Store`] of variants and [`export`] of chosen pages.
 //!
-//! Model inference (MOSS-I2I reconstruction and super-resolution) runs in the
-//! desktop runtime; it hands this crate pixels and gets pixels back.
+//! Model inference (mosaic detection, MOSS-I2I reconstruction, Restormer deblur and
+//! Real-CUGAN super-resolution) runs in the desktop runtime; it hands this crate pixels and
+//! structured masks and gets pixels back.
 
 pub mod baseline;
 pub mod composite;
@@ -16,13 +16,11 @@ pub mod deblur;
 pub mod detect;
 mod error;
 pub mod export;
-mod fft;
 mod geometry;
 pub mod job;
 pub mod key;
 pub mod mask;
 pub mod metrics;
-mod patch;
 mod raster;
 pub mod recipe;
 pub mod store;
@@ -30,8 +28,7 @@ pub mod synth;
 pub mod tile;
 
 pub use composite::{ContextPlan, ModelSize};
-pub use deblur::{Blur, DeblurReport};
-pub use detect::{Detection, Detector};
+pub use detect::Detection;
 pub use error::{Error, Result};
 pub use export::{ExportItem, ExportReport, ExportTarget};
 pub use geometry::Rect;

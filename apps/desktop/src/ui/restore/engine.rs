@@ -202,7 +202,12 @@ impl Probe {
                 status.repair
             };
             let missing: Vec<_> = snap
-                .installable(&[Feature::Decensor, Feature::Upscale])
+                .installable(&[
+                    Feature::Detect,
+                    Feature::Decensor,
+                    Feature::Deblur,
+                    Feature::Upscale,
+                ])
                 .into_iter()
                 .filter(|f| !snap.features.contains(f))
                 .collect();

@@ -677,7 +677,6 @@ restore-last,,New,"Reader, Enhance sheet, range: To page",library,press:*-{url0}
 restore-auto,,New,"Enhance sheet, Use Auto",library,press:*-{url0};press:detail-read;key:o;press:reader-enhance,change,
 restore-step-*,,New,"Enhance sheet, step switches",library,press:*-{url0};press:detail-read;key:o;press:reader-enhance,change,
 restore-strength,,New,"Enhance sheet, Deblur strength",library,press:*-{url0};press:detail-read;key:o;press:reader-enhance,change,
-restore-where,,New,"Enhance sheet, Deblur Local or Whole page",library,press:*-{url0};press:detail-read;key:o;press:reader-enhance,change,
 restore-scale,,New,"Enhance sheet, Enlarge 2× or 4×",library,press:*-{url0};press:detail-read;key:o;press:reader-enhance;press:restore-step-Upscale,change,
 restore-detect-only,,New,"Enhance sheet, Only find mosaics",library,press:*-{url0};press:detail-read;key:o;press:reader-enhance,change,
 restore-run,,New,"Enhance sheet, Enhance n pages",library,press:*-{url0};press:detail-read;key:o;press:reader-enhance,change,

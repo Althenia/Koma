@@ -106,7 +106,9 @@ impl Failure {
 /// Model work the pipeline hands out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Work {
+    Detect,
     Reconstruct { seed: u64 },
+    Deblur,
     Upscale { scale: u32 },
 }
 
@@ -795,6 +797,33 @@ fn model_step(
     Ok(raster)
 }
 
+fn detect_step(
+    call: &Call,
+    input: &Raster,
+    settings: &koma_restore::DetectSettings,
+    progress: &dyn Fn(f32),
+) -> Result<PageMasks, Failure> {
+    let Call {
+        inner,
+        folder,
+        visible,
+        stop,
+    } = *call;
+    fs::create_dir_all(folder).map_err(|_| Failure::Storage)?;
+    let source = folder.join("detect-in.png");
+    let output = folder.join("detect-out.json");
+    let png = input.encode_png().map_err(|_| Failure::Storage)?;
+    fs::write(&source, png).map_err(|_| Failure::Storage)?;
+    inner
+        .model
+        .run(Work::Detect, &source, &output, visible, progress, stop)?;
+    let raw = koma_restore::detect::ModelOutput::read(&output).map_err(|_| Failure::ModelOutput)?;
+    raw.check(input).map_err(|_| Failure::ModelOutput)?;
+    koma_restore::Detection::from_model(&raw, settings)
+        .map(koma_restore::Detection::into_masks)
+        .map_err(|_| Failure::ModelOutput)
+}
+
 fn process(
     inner: &Inner,
     job: &koma_restore::Job,
@@ -825,7 +854,8 @@ fn process(
         stop: &stop,
     };
     let ops = recipe.ops();
-    let share = 1. / ops.len().max(1) as f32;
+    let total = ops.len().max(1) as f32;
+    let mut done_steps = 0f32;
     let mut masks = read_masks(&inner.root, &job.page);
     if masks
         .as_ref()
@@ -833,74 +863,104 @@ fn process(
     {
         masks = None;
     }
-    if masks.is_none() && recipe.enabled(Op::Detect) {
-        let found = koma_restore::Detector::new(recipe.detect.unwrap_or_default())
-            .detect(&raster)
-            .into_masks();
-        write_masks(&inner.root, &job.page, &found).map_err(|_| Failure::Storage)?;
-        masks = Some(found);
+    if recipe.enabled(Op::Detect) {
+        if masks.is_none() {
+            let found = detect_step(&call, &raster, &recipe.detect.unwrap_or_default(), &|p| {
+                step((done_steps + p) / total)
+            })?;
+            write_masks(&inner.root, &job.page, &found).map_err(|_| Failure::Storage)?;
+            masks = Some(found);
+        }
+        done_steps += 1.;
+        step(done_steps / total);
     }
-    step(share);
     let keyed = keyed_mask(masks.as_ref());
     let mut changed = false;
-    if let Some(settings) = recipe.reconstruct
-        && let Some(mask) = masks
+    if let Some(settings) = recipe.reconstruct {
+        if let Some(mask) = masks
             .as_ref()
             .map(PageMasks::accepted)
             .filter(|m| !m.is_empty())
-    {
-        let seed = settings.seed;
-        let mut part = 0;
-        let rebuilt = composite::reconstruct(
-            &raster,
-            &mask,
-            settings.context,
-            ModelSize::default(),
-            settings.feather,
-            |input, _| {
-                part += 1;
-                let out = model_step(
-                    &call,
-                    &format!("rebuild-{part}"),
-                    Work::Reconstruct { seed },
-                    input,
-                    &|p| step(share * (1. + p)),
-                )
-                .map_err(|f| koma_restore::Error::Invalid(f.code().into()))?;
-                Ok(
-                    if (out.width, out.height) == (input.width, input.height)
-                        || (out.width % input.width == 0 && out.height % input.height == 0)
-                    {
-                        out
-                    } else {
-                        out.resize(input.width, input.height)
-                    },
-                )
-            },
-        )
-        .map_err(|e| match e {
-            koma_restore::Error::Invalid(code) => {
-                Failure::from_code(&code).unwrap_or(Failure::ModelOutput)
+        {
+            let seed = settings.seed;
+            let mut part = 0;
+            let rebuilt = composite::reconstruct(
+                &raster,
+                &mask,
+                settings.context,
+                ModelSize::default(),
+                settings.feather,
+                |input, _| {
+                    part += 1;
+                    let out = model_step(
+                        &call,
+                        &format!("rebuild-{part}"),
+                        Work::Reconstruct { seed },
+                        input,
+                        &|p| step((done_steps + p) / total),
+                    )
+                    .map_err(|f| koma_restore::Error::Invalid(f.code().into()))?;
+                    Ok(
+                        if (out.width, out.height) == (input.width, input.height)
+                            || (out.width % input.width == 0 && out.height % input.height == 0)
+                        {
+                            out
+                        } else {
+                            out.resize(input.width, input.height)
+                        },
+                    )
+                },
+            )
+            .map_err(|e| match e {
+                koma_restore::Error::Invalid(code) => {
+                    Failure::from_code(&code).unwrap_or(Failure::ModelOutput)
+                }
+                _ => Failure::ModelOutput,
+            })?;
+            if let Some(rebuilt) = rebuilt {
+                raster = rebuilt;
+                changed = true;
             }
-            _ => Failure::ModelOutput,
-        })?;
-        if let Some(rebuilt) = rebuilt {
-            raster = rebuilt;
-            changed = true;
         }
+        done_steps += 1.;
+        step(done_steps / total);
     }
     if stop() {
         return Err(Failure::WorkerStopped);
     }
     if let Some(settings) = recipe.deblur.filter(|d| d.strength > 0.) {
-        let (sharper, report) = deblur::deblur(&raster, &settings);
+        let sharper = match settings.scope {
+            koma_restore::Scope::Area(area) => {
+                let area = area.clamp(raster.width, raster.height);
+                if area.width == 0 || area.height == 0 {
+                    raster.clone()
+                } else {
+                    let context = area.pad(64, raster.width, raster.height);
+                    let sub = raster.crop(context).map_err(|_| Failure::Unreadable)?;
+                    let out = model_step(&call, "deblur", Work::Deblur, &sub, &|p| {
+                        step((done_steps + p) / total)
+                    })?;
+                    deblur::apply_area(&raster, area, &out, context, settings.strength)
+                        .map_err(|_| Failure::ModelOutput)?
+                }
+            }
+            koma_restore::Scope::Global | koma_restore::Scope::Local => {
+                let out = model_step(&call, "deblur", Work::Deblur, &raster, &|p| {
+                    step((done_steps + p) / total)
+                })?;
+                deblur::apply(&raster, &out, settings.strength).map_err(|_| Failure::ModelOutput)?
+            }
+        };
         if sharper.data != raster.data {
             raster = sharper;
             changed = true;
         }
-        let _ = report;
+        done_steps += 1.;
+        step(done_steps / total);
     }
-    step(share * (ops.len().saturating_sub(1)) as f32);
+    if stop() {
+        return Err(Failure::WorkerStopped);
+    }
     if let Some(upscale) = recipe.upscale {
         raster = model_step(
             &call,
@@ -909,9 +969,11 @@ fn process(
                 scale: upscale.scale.factor(),
             },
             &raster,
-            &|p| step(1. - share + share * p),
+            &|p| step((done_steps + p) / total),
         )?;
         changed = true;
+        done_steps += 1.;
+        step(done_steps / total);
     }
     if !recipe.makes_pixels() {
         return Ok(Outcome::Skipped(Skip::MasksOnly));
@@ -941,7 +1003,13 @@ impl Model for super::Service {
         stop: &dyn Fn() -> bool,
     ) -> Result<(), Failure> {
         let work = match work {
+            Work::Detect => super::Work::Detect {
+                model: super::DetectModel::HentaiMrcnn268,
+            },
             Work::Reconstruct { seed } => super::Work::Decensor { seed },
+            Work::Deblur => super::Work::Deblur {
+                model: super::DeblurModel::RestormerMotion,
+            },
             Work::Upscale { scale } => super::Work::Upscale { scale },
         };
         let id = super::Service::run(
@@ -974,9 +1042,10 @@ impl Model for super::Service {
     fn ready(&self, op: Op) -> bool {
         let status = self.status();
         let feature = match op {
+            Op::Detect => super::Feature::Detect,
             Op::Reconstruct => super::Feature::Decensor,
+            Op::Deblur => super::Feature::Deblur,
             Op::Upscale => super::Feature::Upscale,
-            _ => return true,
         };
         status.setup == super::Setup::Ready
             && status
@@ -985,13 +1054,36 @@ impl Model for super::Service {
     }
 
     fn revisions(&self) -> Revisions {
-        let status = self.status();
         let mut revisions = Revisions::default();
-        if let Some(installed) = status.installed {
-            revisions
-                .models
-                .insert(Op::Reconstruct, installed.set.clone());
-            revisions.models.insert(Op::Upscale, installed.set.clone());
+        if let Some((installed, manifest)) = self.active_installed() {
+            let profile = manifest.profile(&installed.profile);
+            let detect = profile
+                .and_then(|p| {
+                    p.detect
+                        .iter()
+                        .find(|d| d.id == super::DetectModel::HentaiMrcnn268.id())
+                })
+                .map(|d| format!("{}:{}", d.id, d.sha256))
+                .unwrap_or_else(|| installed.set.clone());
+            let reconstruct = profile
+                .and_then(|p| p.decensor.as_ref())
+                .map(|d| format!("{}:{}", d.adapter, d.adapter_sha256))
+                .unwrap_or_else(|| installed.set.clone());
+            let deblur = profile
+                .and_then(|p| {
+                    p.deblur
+                        .iter()
+                        .find(|d| d.id == super::DeblurModel::RestormerMotion.id())
+                })
+                .map(|d| format!("{}:{}", d.id, d.sha256))
+                .unwrap_or_else(|| installed.set.clone());
+            let upscale = profile
+                .map(|p| format!("{}:{}", p.upscale.x2_sha256, p.upscale.x4_sha256))
+                .unwrap_or_else(|| installed.set.clone());
+            revisions.models.insert(Op::Detect, detect);
+            revisions.models.insert(Op::Reconstruct, reconstruct);
+            revisions.models.insert(Op::Deblur, deblur);
+            revisions.models.insert(Op::Upscale, upscale);
             revisions.runtime = installed.id;
         }
         revisions

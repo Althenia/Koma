@@ -98,7 +98,9 @@ impl Desk {
             t,
         ));
         for (feature, label) in [
+            (Feature::Detect, "Finding mosaics"),
             (Feature::Decensor, "Rebuilding mosaics"),
+            (Feature::Deblur, "Removing blur"),
             (Feature::Upscale, "Enlarging 2× and 4×"),
         ] {
             let on = snap.features.contains(&feature);
@@ -116,7 +118,12 @@ impl Desk {
         }
         let mut setup = row().gap(px(20.)).flex_wrap().py(px(10.));
         let installed = snap.features.clone();
-        let all = snap.installable(&[Feature::Decensor, Feature::Upscale]);
+        let all = snap.installable(&[
+            Feature::Detect,
+            Feature::Decensor,
+            Feature::Deblur,
+            Feature::Upscale,
+        ]);
         if all.iter().any(|f| !installed.contains(f)) {
             setup = setup.child(self.action(
                 cx,

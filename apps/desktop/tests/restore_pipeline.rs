@@ -7,10 +7,11 @@ use koma_desktop::restore::pipeline::{
     BatchState, Failure, Model, Pipeline, Snapshot, Source, Work,
 };
 use koma_restore::{
-    ExportTarget, Mask, PageMasks, Recipe, Rect, Region, Review, Revisions, Scale, UpscaleSettings,
+    DeblurSettings, ExportTarget, Mask, Op, PageMasks, Recipe, Rect, Region, Review, Revisions,
+    Scale, Scope, UpscaleSettings,
 };
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io,
     path::Path,
     sync::{
@@ -28,8 +29,10 @@ struct Stand {
     /// Hold every call until the pipeline says stop.
     hold: AtomicBool,
     held: AtomicUsize,
-    /// The model steps are not installed yet.
-    missing: AtomicBool,
+    /// Steps whose models are not installed yet.
+    missing: Mutex<HashSet<Op>>,
+    /// Regions `Work::Detect` returns: `(class, score, bounds)`.
+    detected: Mutex<Vec<(String, f32, Rect)>>,
 }
 
 impl Model for Stand {
@@ -60,11 +63,55 @@ impl Model for Stand {
             return Err(f);
         }
         progress(0.5);
+        if let Work::Detect = work {
+            let dir = output.parent().unwrap();
+            let stem = output.file_stem().unwrap().to_string_lossy();
+            let mut regions = Vec::new();
+            for (k, (class, score, bounds)) in self.detected.lock().unwrap().iter().enumerate() {
+                let mask_name = format!("{stem}-{k}.png");
+                let mask_img =
+                    image::GrayImage::from_pixel(bounds.width, bounds.height, image::Luma([255]));
+                mask_img
+                    .save(dir.join(&mask_name))
+                    .map_err(|_| Failure::ModelOutput)?;
+                regions.push(serde_json::json!({
+                    "class": class,
+                    "score": score,
+                    "bounds": {
+                        "x": bounds.x,
+                        "y": bounds.y,
+                        "width": bounds.width,
+                        "height": bounds.height,
+                    },
+                    "mask": mask_name,
+                }));
+            }
+            let doc = serde_json::json!({
+                "model": "stand-in",
+                "revision": "stand-in/1",
+                "width": picture.width(),
+                "height": picture.height(),
+                "regions": regions,
+            });
+            std::fs::write(output, serde_json::to_vec(&doc).unwrap())
+                .map_err(|_| Failure::ModelOutput)?;
+            return Ok(());
+        }
         let out = match work {
+            Work::Detect => unreachable!(),
             Work::Reconstruct { .. } => {
                 let mut p = picture.clone();
                 p.pixels_mut()
                     .for_each(|px| *px = image::Rgba([128, 128, 128, 255]));
+                p
+            }
+            Work::Deblur => {
+                let mut p = picture.clone();
+                p.pixels_mut().for_each(|px| {
+                    px.0[0] = px.0[0].saturating_add(20);
+                    px.0[1] = px.0[1].saturating_add(20);
+                    px.0[2] = px.0[2].saturating_add(20);
+                });
                 p
             }
             Work::Upscale { scale } => image::imageops::resize(
@@ -76,8 +123,8 @@ impl Model for Stand {
         };
         out.save(output).map_err(|_| Failure::ModelOutput)
     }
-    fn ready(&self, _op: koma_restore::Op) -> bool {
-        !self.missing.load(Ordering::SeqCst)
+    fn ready(&self, op: koma_restore::Op) -> bool {
+        !self.missing.lock().unwrap().contains(&op)
     }
     fn revisions(&self) -> Revisions {
         Revisions {
@@ -195,13 +242,16 @@ fn calls(w: &World) -> usize {
 }
 
 #[test]
-fn finding_mosaics_alone_changes_no_pixels_and_never_calls_a_model() {
+fn finding_mosaics_alone_runs_detect_only_and_changes_no_pixels() {
     let w = world(&[("book", 2)]);
     w.pipeline
         .enqueue(&[("book".into(), vec![1, 2])], &Recipe::detect_only(), None);
     let s = settle(&w.pipeline, all_final);
     assert_eq!((s.batches[0].skipped, s.batches[0].done), (2, 0));
-    assert_eq!(calls(&w), 0);
+    let recorded = w.model.calls.lock().unwrap();
+    assert_eq!(recorded.len(), 2);
+    assert!(recorded.iter().all(|(work, _, _)| *work == Work::Detect));
+    drop(recorded);
     assert!(w.pipeline.variants("book", 1).is_empty());
     assert!(
         w.pipeline.masks("book", 1).is_some(),
@@ -500,9 +550,9 @@ fn storage_counts_previews_and_clearing_them_keeps_accepted_pages() {
 }
 
 #[test]
-fn work_that_needs_a_missing_model_waits_while_plain_steps_run() {
+fn work_that_needs_a_missing_model_waits_while_ready_steps_run() {
     let w = world(&[("book", 2)]);
-    w.model.missing.store(true, Ordering::SeqCst);
+    w.model.missing.lock().unwrap().insert(Op::Upscale);
     let mut enlarge = Recipe::none();
     enlarge.upscale = Some(UpscaleSettings { scale: Scale::X2 });
     w.pipeline
@@ -518,8 +568,83 @@ fn work_that_needs_a_missing_model_waits_while_plain_steps_run() {
         BatchState::Queued,
         "it waits instead of starting"
     );
-    assert_eq!(calls(&w), 0);
-    w.model.missing.store(false, Ordering::SeqCst);
+    assert_eq!(calls(&w), 1, "only detect ran while upscale waited");
+    assert_eq!(w.model.calls.lock().unwrap()[0].0, Work::Detect);
+    w.model.missing.lock().unwrap().remove(&Op::Upscale);
     settle(&w.pipeline, |s| s.batches.iter().any(|b| b.done == 1));
-    assert_eq!(calls(&w), 1, "it runs once the model is there");
+    assert_eq!(calls(&w), 2, "it runs once the model is there");
+}
+
+#[test]
+fn detect_then_reconstruct_rebuilds_only_auto_mosaic_regions() {
+    let w = world(&[("book", 1)]);
+    let auto_rect = Rect::new(24, 32, 20, 20);
+    let pending_rect = Rect::new(60, 12, 16, 16);
+    let bar_rect = Rect::new(8, 8, 12, 12);
+    *w.model.detected.lock().unwrap() = vec![
+        ("mosaic".into(), 0.98, auto_rect),
+        ("mosaic".into(), 0.88, pending_rect),
+        ("bar".into(), 0.99, bar_rect),
+    ];
+    w.pipeline
+        .enqueue(&[("book".into(), vec![1])], &Recipe::auto(), None);
+    let s = settle(&w.pipeline, all_final);
+    assert_eq!((s.batches[0].done, s.batches[0].failed), (1, 0));
+    let recorded = w.model.calls.lock().unwrap();
+    assert_eq!(recorded.len(), 2);
+    assert_eq!(recorded[0].0, Work::Detect);
+    assert!(matches!(recorded[1].0, Work::Reconstruct { .. }));
+    drop(recorded);
+    let masks = w.pipeline.masks("book", 1).expect("saved masks");
+    assert_eq!(masks.regions().len(), 2, "bar class is dropped");
+    assert_eq!(masks.pending().len(), 1);
+    let v = w.pipeline.variants("book", 1);
+    assert_eq!(v.len(), 1);
+    let original = image::load_from_memory(&page_png(1)).unwrap().to_rgb8();
+    let result = image::open(&v[0].path).unwrap().to_rgb8();
+    let feather = Recipe::auto().reconstruct.unwrap().feather;
+    let grown = koma_restore::composite::grown(&Mask::from_rect(W, H, auto_rect), feather);
+    for (x, y, px) in result.enumerate_pixels() {
+        if !grown.get(x, y) {
+            assert_eq!(px, original.get_pixel(x, y), "outside auto mask at {x},{y}");
+        } else if auto_rect.contains(x, y) {
+            assert_eq!(px.0, [128, 128, 128], "inside auto mask at {x},{y}");
+        }
+    }
+}
+
+#[test]
+fn deblur_area_blends_inside_and_keeps_outside_byte_identical() {
+    let w = world(&[("book", 1)]);
+    let area = Rect::new(20, 24, 30, 28);
+    let mut r = Recipe::none();
+    r.deblur = Some(DeblurSettings {
+        strength: 0.5,
+        scope: Scope::Area(area),
+        auto: false,
+    });
+    w.pipeline.enqueue(&[("book".into(), vec![1])], &r, None);
+    let s = settle(&w.pipeline, all_final);
+    assert_eq!((s.batches[0].done, s.batches[0].failed), (1, 0));
+    let recorded = w.model.calls.lock().unwrap();
+    assert_eq!(recorded.len(), 1);
+    assert_eq!(recorded[0].0, Work::Deblur);
+    drop(recorded);
+    let v = w.pipeline.variants("book", 1);
+    assert_eq!(v.len(), 1);
+    let original = image::load_from_memory(&page_png(1)).unwrap().to_rgb8();
+    let result = image::open(&v[0].path).unwrap().to_rgb8();
+    for (x, y, px) in result.enumerate_pixels() {
+        let orig = original.get_pixel(x, y);
+        if !area.contains(x, y) {
+            assert_eq!(px, orig, "outside area at {x},{y}");
+        } else {
+            for c in 0..3 {
+                let model = orig.0[c].saturating_add(20);
+                let want =
+                    (orig.0[c] as f32 + 0.5 * (model as f32 - orig.0[c] as f32)).round() as u8;
+                assert_eq!(px.0[c], want, "channel {c} inside area at {x},{y}");
+            }
+        }
+    }
 }

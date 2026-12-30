@@ -1,7 +1,7 @@
 //! The enhance sheet: which pages, Auto or chosen steps, and what the run will cost.
 
 use super::*;
-use koma_restore::{Op, Preset, Scale, Scope};
+use koma_restore::{Op, Preset, Scale};
 use plan::Step;
 
 impl Desk {
@@ -144,7 +144,6 @@ impl Desk {
             area = area.child(setting_row(step.label(), step.hint(), control, t));
             if step == Step::Deblur && on {
                 let strength = plan::strength(r);
-                let local = r.deblur.is_some_and(|d| d.scope == Scope::Local);
                 area = area.child(setting_row(
                     "Strength",
                     "",
@@ -155,22 +154,6 @@ impl Desk {
                         move |s, delta, _, _| {
                             s.edit_sheet(|sheet| {
                                 sheet.recipe = plan::set_strength(&sheet.recipe, strength + delta)
-                            })
-                        },
-                    ),
-                    t,
-                ));
-                area = area.child(setting_row(
-                    "Where",
-                    "Local keeps sharp parts of the page as they are",
-                    self.segmented(
-                        cx,
-                        "restore-where",
-                        &[self.tr("Local").into(), self.tr("Whole page").into()],
-                        usize::from(!local),
-                        |s, i, _, _| {
-                            s.edit_sheet(|sheet| {
-                                sheet.recipe = plan::set_local(&sheet.recipe, i == 0)
                             })
                         },
                     ),

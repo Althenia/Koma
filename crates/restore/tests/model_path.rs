@@ -217,3 +217,43 @@ fn deblur_refuses_an_output_of_another_size() {
         Err(Error::Invalid(_))
     ));
 }
+
+#[test]
+fn deblur_area_blends_inside_and_keeps_outside_and_alpha_byte_identical() {
+    let page = gradient(Layout::Rgba, 0);
+    let area = Rect::new(20, 16, 40, 32);
+    let context = area.pad(12, W, H);
+    let mut crop = page.crop(context).unwrap();
+    for px in crop.data.as_chunks_mut::<4>().0 {
+        px[0] = px[0].wrapping_add(40);
+        px[1] = px[1].wrapping_add(40);
+        px[2] = px[2].wrapping_add(40);
+        px[3] = 0; // model alpha must be ignored
+    }
+    let out = deblur::apply_area(&page, area, &crop, context, 0.5).unwrap();
+    assert_eq!(out.layout, Layout::Rgba);
+    for y in 0..H {
+        for x in 0..W {
+            let p = page.pixel(x, y);
+            let o = out.pixel(x, y);
+            assert_eq!(o[3], p[3], "alpha preserved at {x},{y}");
+            if !area.contains(x, y) {
+                assert_eq!(o, p, "outside area must stay byte-identical at {x},{y}");
+            } else {
+                let m = crop.pixel(x - context.x, y - context.y);
+                for c in 0..3 {
+                    let want = (p[c] as f32 + 0.5 * (m[c] as f32 - p[c] as f32)).round() as u8;
+                    assert_eq!(o[c], want, "channel {c} inside area at {x},{y}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn default_detect_thresholds_separate_auto_and_review() {
+    let d = DetectSettings::default();
+    assert_eq!(d.auto, koma_restore::detect::AUTO_SCORE);
+    assert_eq!(d.review, koma_restore::detect::REVIEW_SCORE);
+    assert!(d.review > 0.0 && d.review < d.auto && d.auto <= 1.0);
+}

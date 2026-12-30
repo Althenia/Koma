@@ -128,16 +128,29 @@ fn an_export_is_named_after_the_book_without_characters_disks_refuse() {
 #[test]
 fn a_computer_that_cannot_rebuild_still_finds_mosaics_and_never_installs_the_rebuilder() {
     let auto = Recipe::auto();
-    assert_eq!(features(&auto), vec![Feature::Decensor]);
+    assert_eq!(features(&auto), vec![Feature::Detect, Feature::Decensor]);
     let here = runnable(&auto, false);
     assert!(here.enabled(Op::Detect) && !here.enabled(Op::Reconstruct));
     assert_eq!(here.enabled(Op::Deblur), auto.enabled(Op::Deblur));
-    assert!(features(&here).is_empty());
+    assert_eq!(features(&here), vec![Feature::Detect]);
     assert_eq!(runnable(&auto, true), auto);
 
-    let both = [Feature::Decensor, Feature::Upscale];
-    assert_eq!(installable(&both, false), vec![Feature::Upscale]);
-    assert_eq!(installable(&both, true), both.to_vec());
+    let deblur_only = toggle(&Recipe::none(), Step::Deblur, true);
+    assert_eq!(features(&deblur_only), vec![Feature::Deblur]);
+    let upscale_only = toggle(&Recipe::none(), Step::Upscale, true);
+    assert_eq!(features(&upscale_only), vec![Feature::Upscale]);
+
+    let all = [
+        Feature::Detect,
+        Feature::Decensor,
+        Feature::Deblur,
+        Feature::Upscale,
+    ];
+    assert_eq!(
+        installable(&all, false),
+        vec![Feature::Detect, Feature::Deblur, Feature::Upscale]
+    );
+    assert_eq!(installable(&all, true), all.to_vec());
     assert!(installable(&[Feature::Decensor], false).is_empty());
     let only = Recipe::detect_only();
     assert_eq!(runnable(&only, false), only);

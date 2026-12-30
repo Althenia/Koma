@@ -698,13 +698,55 @@ pub fn defocus(page: &Raster, sigma: f32) -> Raster {
 
 /// Linear motion blur of `length` pixels at `angle` degrees.
 pub fn motion(page: &Raster, length: f32, angle: f32) -> Raster {
+    let taps = motion_taps(length, angle);
     let mut out = page.clone();
     let planes: Vec<_> = page
         .color_planes()
         .iter()
-        .map(|p| crate::deblur::convolve(p, &crate::deblur::Kernel::motion(length, angle)))
+        .map(|p| convolve_taps(p, &taps))
         .collect();
     out.set_color_planes(&planes);
+    out
+}
+
+fn motion_taps(length: f32, angle: f32) -> Vec<(i32, i32, f32)> {
+    let (s, c) = angle.to_radians().sin_cos();
+    let half = (length - 1.0).max(0.0) / 2.0;
+    let mut acc = std::collections::BTreeMap::<(i32, i32), f32>::new();
+    let n = (length * 8.0).ceil().max(1.0) as i32;
+    for i in 0..=n {
+        let t = -half + (2.0 * half) * i as f32 / n as f32;
+        let (x, y) = (t * c, t * s);
+        let (x0, y0) = (x.floor(), y.floor());
+        let (fx, fy) = (x - x0, y - y0);
+        for (dx, dy, w) in [
+            (0, 0, (1.0 - fx) * (1.0 - fy)),
+            (1, 0, fx * (1.0 - fy)),
+            (0, 1, (1.0 - fx) * fy),
+            (1, 1, fx * fy),
+        ] {
+            if w > 0.0 {
+                *acc.entry((x0 as i32 + dx, y0 as i32 + dy)).or_default() += w;
+            }
+        }
+    }
+    let sum: f32 = acc.values().sum();
+    acc.into_iter().map(|((x, y), w)| (x, y, w / sum)).collect()
+}
+
+fn convolve_taps(p: &crate::Plane, taps: &[(i32, i32, f32)]) -> crate::Plane {
+    use rayon::prelude::*;
+    let (w, h) = (p.width, p.height);
+    let mut out = crate::Plane::new(w, h);
+    out.data.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+        for (x, o) in row.iter_mut().enumerate() {
+            let mut s = 0.0;
+            for &(dx, dy, kw) in taps {
+                s += kw * p.clamped(x as isize - dx as isize, y as isize - dy as isize);
+            }
+            *o = s;
+        }
+    });
     out
 }
 

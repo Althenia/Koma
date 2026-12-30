@@ -158,13 +158,26 @@ fn keys_ignore_what_does_not_change_pixels() {
         base,
         VariantKey::new("aa", &page(), &custom, Some(&mask), &revisions()).id()
     );
-    // Without reconstruction neither the mask nor the seed nor the runtime matter.
+    // Without reconstruction neither the mask nor the seed matter, while the runtime revision
+    // still enters the key for model-backed steps like deblur.
     let mut plain = Recipe::none();
     plain.deblur = Some(DeblurSettings::default());
     let a = VariantKey::new("aa", &page(), &plain, Some(&mask), &revisions()).id();
+    assert_eq!(
+        a,
+        VariantKey::new("aa", &page(), &plain, None, &revisions()).id()
+    );
     let mut rt = revisions();
     rt.runtime = "runtime-9".into();
-    assert_eq!(a, VariantKey::new("aa", &page(), &plain, None, &rt).id());
+    assert_ne!(a, VariantKey::new("aa", &page(), &plain, None, &rt).id());
+    let mut deblur_rev = revisions();
+    deblur_rev
+        .models
+        .insert(Op::Deblur, "restormer-motion:abc".into());
+    assert_ne!(
+        a,
+        VariantKey::new("aa", &page(), &plain, None, &deblur_rev).id()
+    );
 }
 
 #[test]

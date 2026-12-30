@@ -16,9 +16,12 @@ pub enum Op {
 impl Op {
     pub const ORDER: [Op; 4] = [Op::Detect, Op::Reconstruct, Op::Deblur, Op::Upscale];
 
-    /// Steps that need a model in the runtime rather than plain Rust.
+    /// Steps that run a pinned model in the runtime.
     pub fn needs_model(self) -> bool {
-        matches!(self, Op::Reconstruct | Op::Upscale)
+        matches!(
+            self,
+            Op::Detect | Op::Reconstruct | Op::Deblur | Op::Upscale
+        )
     }
 }
 

@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "serial": 2,
+ "serial": 3,
  "set": "2026.12.31",
  "min_app": "0.4.0-alpha.4",
  "profiles": [
@@ -443,10 +443,10 @@
      "size": 19017
     },
     {
-     "name": "typer-0.32.0-py3-none-any.whl",
-     "url": "https://files.pythonhosted.org/packages/1d/88/8ed2c43b269f78ad0bc7537d2ec65492f71fafae2b1569a040895e5a626a/typer-0.32.0-py3-none-any.whl",
-     "sha256": "25b1bb0fc2be6150c178fbb2a81af132e661b0778869a565160aa6224c132105",
-     "size": 125012
+     "name": "typer-0.33.0-py3-none-any.whl",
+     "url": "https://files.pythonhosted.org/packages/6a/74/6b3b3586ebfc4a28faedf7ee8ca1c267913f51a9d781b712443b790f63b4/typer-0.33.0-py3-none-any.whl",
+     "sha256": "d4c1e13f5b76f7f97fd678f7da7fcefa7ec7c30a11e81715b33fbed97491e691",
+     "size": 125766
     },
     {
      "name": "typing_extensions-4.16.0-py3-none-any.whl",
@@ -515,6 +515,16 @@
       "size": 254262335
      },
      "dest": "koma_detect/hentai-mrcnn-268.onnx"
+    },
+    {
+     "feature": "deblur",
+     "artifact": {
+      "name": "restormer-motion.safetensors",
+      "url": "https://github.com/Althenia/Koma/releases/download/runtime-models/restormer-motion.safetensors",
+      "sha256": "578118ef9bf1aee9fa50f7e1361648ef9cef0ff42628e085bec480106d9c10b2",
+      "size": 104558592
+     },
+     "dest": "koma_deblur/restormer-motion.safetensors"
     },
     {
      "feature": "decensor",
@@ -631,6 +641,13 @@
      "id": "hentai-mrcnn-268",
      "file": "hentai-mrcnn-268.onnx",
      "sha256": "78760b67b3ed4c19ba6608d8c08b5f091630b89b1d08f91a56ee839e2a6d4345"
+    }
+   ],
+   "deblur": [
+    {
+     "id": "restormer-motion",
+     "file": "restormer-motion.safetensors",
+     "sha256": "578118ef9bf1aee9fa50f7e1361648ef9cef0ff42628e085bec480106d9c10b2"
     }
    ],
    "min_os": "14.0"
@@ -1164,10 +1181,10 @@
      "size": 19017
     },
     {
-     "name": "typer-0.32.0-py3-none-any.whl",
-     "url": "https://files.pythonhosted.org/packages/1d/88/8ed2c43b269f78ad0bc7537d2ec65492f71fafae2b1569a040895e5a626a/typer-0.32.0-py3-none-any.whl",
-     "sha256": "25b1bb0fc2be6150c178fbb2a81af132e661b0778869a565160aa6224c132105",
-     "size": 125012
+     "name": "typer-0.33.0-py3-none-any.whl",
+     "url": "https://files.pythonhosted.org/packages/6a/74/6b3b3586ebfc4a28faedf7ee8ca1c267913f51a9d781b712443b790f63b4/typer-0.33.0-py3-none-any.whl",
+     "sha256": "d4c1e13f5b76f7f97fd678f7da7fcefa7ec7c30a11e81715b33fbed97491e691",
+     "size": 125766
     },
     {
      "name": "typing_extensions-4.16.0-py3-none-any.whl",
@@ -1236,6 +1253,16 @@
       "size": 254262335
      },
      "dest": "koma_detect/hentai-mrcnn-268.onnx"
+    },
+    {
+     "feature": "deblur",
+     "artifact": {
+      "name": "restormer-motion.safetensors",
+      "url": "https://github.com/Althenia/Koma/releases/download/runtime-models/restormer-motion.safetensors",
+      "sha256": "578118ef9bf1aee9fa50f7e1361648ef9cef0ff42628e085bec480106d9c10b2",
+      "size": 104558592
+     },
+     "dest": "koma_deblur/restormer-motion.safetensors"
     },
     {
      "feature": "decensor",
@@ -1312,6 +1339,13 @@
      "id": "hentai-mrcnn-268",
      "file": "hentai-mrcnn-268.onnx",
      "sha256": "78760b67b3ed4c19ba6608d8c08b5f091630b89b1d08f91a56ee839e2a6d4345"
+    }
+   ],
+   "deblur": [
+    {
+     "id": "restormer-motion",
+     "file": "restormer-motion.safetensors",
+     "sha256": "578118ef9bf1aee9fa50f7e1361648ef9cef0ff42628e085bec480106d9c10b2"
     }
    ],
    "min_driver": "580.0"
@@ -1761,10 +1795,10 @@
      "size": 19017
     },
     {
-     "name": "typer-0.32.0-py3-none-any.whl",
-     "url": "https://files.pythonhosted.org/packages/1d/88/8ed2c43b269f78ad0bc7537d2ec65492f71fafae2b1569a040895e5a626a/typer-0.32.0-py3-none-any.whl",
-     "sha256": "25b1bb0fc2be6150c178fbb2a81af132e661b0778869a565160aa6224c132105",
-     "size": 125012
+     "name": "typer-0.33.0-py3-none-any.whl",
+     "url": "https://files.pythonhosted.org/packages/6a/74/6b3b3586ebfc4a28faedf7ee8ca1c267913f51a9d781b712443b790f63b4/typer-0.33.0-py3-none-any.whl",
+     "sha256": "d4c1e13f5b76f7f97fd678f7da7fcefa7ec7c30a11e81715b33fbed97491e691",
+     "size": 125766
     },
     {
      "name": "typing_extensions-4.16.0-py3-none-any.whl",
@@ -1833,6 +1867,16 @@
       "size": 254262335
      },
      "dest": "koma_detect/hentai-mrcnn-268.onnx"
+    },
+    {
+     "feature": "deblur",
+     "artifact": {
+      "name": "restormer-motion.safetensors",
+      "url": "https://github.com/Althenia/Koma/releases/download/runtime-models/restormer-motion.safetensors",
+      "sha256": "578118ef9bf1aee9fa50f7e1361648ef9cef0ff42628e085bec480106d9c10b2",
+      "size": 104558592
+     },
+     "dest": "koma_deblur/restormer-motion.safetensors"
     }
    ],
    "decensor": null,
@@ -1849,6 +1893,13 @@
      "id": "hentai-mrcnn-268",
      "file": "hentai-mrcnn-268.onnx",
      "sha256": "78760b67b3ed4c19ba6608d8c08b5f091630b89b1d08f91a56ee839e2a6d4345"
+    }
+   ],
+   "deblur": [
+    {
+     "id": "restormer-motion",
+     "file": "restormer-motion.safetensors",
+     "sha256": "578118ef9bf1aee9fa50f7e1361648ef9cef0ff42628e085bec480106d9c10b2"
     }
    ]
   }
@@ -1893,6 +1944,11 @@
    "component": "hent-AI censor detector, model 268 (ONNX export by vadik82; Mask R-CNN by Matterport)",
    "license": "MIT",
    "origin": "https://huggingface.co/vadik82/censor-mrcnn-onnx/tree/30b3c4f08810e2c4b3b0fc39fc6d522d930b64fa from https://github.com/natethegreate/hent-AI"
+  },
+  {
+   "component": "Restormer motion deblurring weights (converted to safetensors by scripts/restore/convert_deblur.py)",
+   "license": "MIT",
+   "origin": "https://github.com/swz30/Restormer/tree/68dc6ac472db26f16361150cb7a96a1bc87da93f"
   },
   {
    "component": "ONNX Runtime 1.32.0",

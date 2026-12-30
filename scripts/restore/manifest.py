@@ -36,7 +36,7 @@ ASSETS = ROOT / "apps" / "desktop" / "assets" / "restore"
 MANIFEST = ASSETS / "manifest.json"
 KEY = Path.home() / ".koma-release" / "runtime-manifest-ed25519.pem"
 
-SERIAL = 2
+SERIAL = 3
 SET = "2026.12.31"
 MIN_APP = "0.4.0-alpha.4"
 
@@ -70,6 +70,16 @@ HENTAI = ("vadik82/censor-mrcnn-onnx", "30b3c4f08810e2c4b3b0fc39fc6d522d930b64fa
 HENTAI_SHA256 = "78760b67b3ed4c19ba6608d8c08b5f091630b89b1d08f91a56ee839e2a6d4345"
 HENTAI_FILE = "hentai-mrcnn-268.onnx"
 ONNXRUNTIME = "1.32.0"
+
+# Restormer motion deblurring (swz30/Restormer, MIT), converted from the official
+# v1.0/motion_deblurring.pth to safetensors by scripts/restore/convert_deblur.py
+# (0.0 max float32 parity difference) and hosted on Koma's runtime-models release.
+RESTORMER_COMMIT = "68dc6ac472db26f16361150cb7a96a1bc87da93f"
+RESTORMER_MOTION_ID = "restormer-motion"
+RESTORMER_MOTION_FILE = "restormer-motion.safetensors"
+RESTORMER_MOTION_URL = "https://github.com/Althenia/Koma/releases/download/runtime-models/restormer-motion.safetensors"
+RESTORMER_MOTION_SHA256 = "578118ef9bf1aee9fa50f7e1361648ef9cef0ff42628e085bec480106d9c10b2"
+RESTORMER_MOTION_SIZE = 104_558_592
 
 SETTINGS = {
     "resolution": 1024,
@@ -257,6 +267,14 @@ def build(args) -> None:
     hentai = hf_artifact(*HENTAI, "detector.onnx", hf_files(*HENTAI), HENTAI_FILE)
     if hentai["sha256"] != HENTAI_SHA256:
         raise SystemExit("the hent-AI ONNX export changed upstream")
+    restormer_motion = artifact(
+        RESTORMER_MOTION_FILE,
+        RESTORMER_MOTION_URL,
+        RESTORMER_MOTION_SHA256,
+        RESTORMER_MOTION_SIZE,
+    )
+    if content_length(RESTORMER_MOTION_URL) != RESTORMER_MOTION_SIZE:
+        raise SystemExit("restormer-motion.safetensors size changed on runtime-models release")
     conditioning = {
         name: sha256((ASSETS / "conditioning" / name).read_bytes())
         for name in ("decensor_positive.safetensors", "decensor_negative.safetensors")
@@ -268,7 +286,10 @@ def build(args) -> None:
     ]
     profiles = []
     for spec in PROFILES:
-        models = [{"feature": "detect", "artifact": hentai, "dest": f"koma_detect/{HENTAI_FILE}"}]
+        models = [
+            {"feature": "detect", "artifact": hentai, "dest": f"koma_detect/{HENTAI_FILE}"},
+            {"feature": "deblur", "artifact": restormer_motion, "dest": f"koma_deblur/{RESTORMER_MOTION_FILE}"},
+        ]
         decensor = None
         if spec["dit"]:
             dit = vendor_dit if spec["dit"] == "vendor" else int8_dit
@@ -301,6 +322,7 @@ def build(args) -> None:
             "upscale": {"x2": CUGAN["x2"][0], "x2_sha256": CUGAN["x2"][1],
                         "x4": CUGAN["x4"][0], "x4_sha256": CUGAN["x4"][1], "tile": 512, "overlap": 32},
             "detect": [{"id": "hentai-mrcnn-268", "file": HENTAI_FILE, "sha256": HENTAI_SHA256}],
+            "deblur": [{"id": RESTORMER_MOTION_ID, "file": RESTORMER_MOTION_FILE, "sha256": RESTORMER_MOTION_SHA256}],
         }
         for key in ("min_os", "min_driver"):
             if key in spec:
@@ -321,6 +343,7 @@ def build(args) -> None:
             {"component": "MOSS-Image INT8 DiT (Comfy-Org)", "license": "Apache-2.0", "origin": f"https://huggingface.co/{COMFY_MOSS[0]}/tree/{COMFY_MOSS[1]}"},
             {"component": "Real-CUGAN weights (converted to safetensors by scripts/restore/convert_cugan.py, shipped with Koma)", "license": "MIT", "origin": "https://github.com/bilibili/ailab/tree/main/Real-CUGAN"},
             {"component": "hent-AI censor detector, model 268 (ONNX export by vadik82; Mask R-CNN by Matterport)", "license": "MIT", "origin": f"https://huggingface.co/{HENTAI[0]}/tree/{HENTAI[1]} from https://github.com/natethegreate/hent-AI"},
+            {"component": "Restormer motion deblurring weights (converted to safetensors by scripts/restore/convert_deblur.py)", "license": "MIT", "origin": f"https://github.com/swz30/Restormer/tree/{RESTORMER_COMMIT}"},
             {"component": f"ONNX Runtime {ONNXRUNTIME}", "license": "MIT", "origin": "https://github.com/microsoft/onnxruntime"},
             {"component": "CPython (python-build-standalone)", "license": "PSF-2.0", "origin": f"https://github.com/astral-sh/python-build-standalone/releases/tag/{PYTHON['release']}"},
             {"component": "PyTorch and Python packages", "license": "see each wheel's METADATA", "origin": "https://pypi.org, https://download.pytorch.org"},

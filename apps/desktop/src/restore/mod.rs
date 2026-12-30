@@ -389,6 +389,10 @@ impl Service {
         self.inner.lock().status.clone()
     }
 
+    pub(super) fn active_installed(&self) -> Option<(Installed, Manifest)> {
+        self.inner.store.active()
+    }
+
     /// License notices for the active runtime manifest, or the target manifest before install.
     pub fn notices(&self) -> Vec<Notice> {
         self.inner

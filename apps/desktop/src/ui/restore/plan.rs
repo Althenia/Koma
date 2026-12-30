@@ -245,11 +245,17 @@ pub fn seed(text: &str) -> Option<u64> {
     text.trim().parse().ok()
 }
 
-/// The runtime parts a recipe needs. Finding mosaics and removing blur need none.
+/// The runtime parts a recipe needs.
 pub fn features(recipe: &Recipe) -> Vec<Feature> {
     let mut f = vec![];
+    if recipe.detect.is_some() {
+        f.push(Feature::Detect);
+    }
     if recipe.reconstruct.is_some() {
         f.push(Feature::Decensor);
+    }
+    if recipe.enabled(Op::Deblur) {
+        f.push(Feature::Deblur);
     }
     if recipe.upscale.is_some() {
         f.push(Feature::Upscale);
