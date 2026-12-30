@@ -6,6 +6,7 @@ pub enum Section {
     Library,
     Reading,
     Downloads,
+    Enhancement,
     Blocked,
     Privacy,
     Network,
@@ -14,12 +15,13 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Accounts,
         Self::Appearance,
         Self::Library,
         Self::Reading,
         Self::Downloads,
+        Self::Enhancement,
         Self::Blocked,
         Self::Privacy,
         Self::Network,
@@ -34,6 +36,7 @@ impl Section {
             Self::Library => "Library",
             Self::Reading => "Reading",
             Self::Downloads => "Downloads",
+            Self::Enhancement => "Enhancement",
             Self::Blocked => "Blocked",
             Self::Privacy => "Privacy and lock",
             Self::Network => "Network",
@@ -57,6 +60,9 @@ impl Section {
                 "pages direction fit strips load ahead turn automatically next book zoom keys tap areas brightness width wheel enhance"
             }
             Self::Downloads => "folder pictures archives webp png speed limit restart zip",
+            Self::Enhancement => {
+                "enhance restore mosaic reconstruct deblur upscale sharpen models runtime graphics gpu cuda metal storage previews recipe auto"
+            }
             Self::Blocked => "block rules hide comments uploader title",
             Self::Privacy => {
                 "lock password touch id hello hide window covers images flagged history"

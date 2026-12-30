@@ -18,7 +18,7 @@ impl Desk {
     pub(super) fn side_width(&self) -> f32 {
         let beside = matches!(
             self.reader.panel,
-            Panel::Options | Panel::Keys | Panel::Sharper
+            Panel::Options | Panel::Keys | Panel::Sharper | Panel::Enhance
         );
         if beside && !self.narrow() { PANEL } else { 0. }
     }
@@ -763,6 +763,11 @@ impl Desk {
         };
         self.prepare_enhancement(cx);
         self.schedule_reader(w, cx);
+        let shown = self.screen(&g, self.page);
+        self.load_restored(&g, &shown, cx);
+        if let Some(view) = self.compare_view(cx) {
+            return view;
+        }
         let t = self.theme();
         let mut stage = div()
             .relative()
@@ -852,6 +857,7 @@ impl Desk {
             }
             Panel::Sharper => stage = stage.child(self.sharper_panel(cx)),
             Panel::Inspect => stage = stage.child(self.inspect_page(&g, cx)),
+            Panel::Enhance => stage = stage.child(self.enhance_panel(cx)),
         }
         if !self.reader.notice.is_empty() {
             stage = stage.child(

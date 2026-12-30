@@ -623,6 +623,7 @@ impl Desk {
                 .on(self.lib.later.contains(&g.url)),
         );
         items.push(item("menu-folder", "Move to folder…", Desk::pick_folder));
+        items.extend(self.restore_menu_items(g));
         items.push(MenuItem::rule());
         items.push(item("menu-similar", "Find similar titles", |s, g, w, c| {
             let title = s.book_title(&g);

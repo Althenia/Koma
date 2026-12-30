@@ -23,6 +23,7 @@ enum Panel {
     Keys,
     Sharper,
     Inspect,
+    Enhance,
 }
 
 #[derive(Clone, Copy)]
@@ -72,7 +73,7 @@ pub(super) struct Reader {
     confirm: Option<&'static str>,
     refreshing: bool,
     exporting: bool,
-    notice: String,
+    pub(super) notice: String,
     zoom: f32,
     pan: (f32, f32),
     offset: f32,
@@ -133,7 +134,7 @@ impl Reader {
         self.tap = None;
         self.tick = None;
     }
-    fn toggle_controls(&mut self, visible: bool) {
+    pub(super) fn toggle_controls(&mut self, visible: bool) {
         self.controls = visible;
         self.footer = visible;
         self.hide = None;
@@ -434,6 +435,14 @@ impl Desk {
         let p = self.lib.progress.get(&next.url).copied().unwrap_or(1);
         self.leave_reader(cx);
         self.open_reader(next, p, w, cx);
+    }
+    /// Opens the enhance sheet beside the page.
+    pub(in crate::ui) fn open_enhance_panel(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.open_panel(Panel::Enhance, w, cx);
+    }
+    /// The pages on the screen that starts at `p`.
+    pub(in crate::ui) fn screen_pages(&self, g: &Gallery, p: usize) -> Vec<usize> {
+        self.screen(g, p)
     }
     pub(super) fn close_reader_panel(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.reader.capture.take().is_some() {

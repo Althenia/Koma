@@ -1,0 +1,400 @@
+//! The connection to the local runtime and the page pipeline. Requests go to one background
+//! thread so the window never waits on files or the runtime; views read a snapshot that is
+//! refreshed whenever the pipeline reports a change or setup moves on.
+
+use super::*;
+use koma_desktop::restore::{
+    Fault, Feature, Options, Service, Setup,
+    hardware::Device,
+    pipeline::{Batch, Failure, Model, Pipeline, Source, Variant, Work},
+};
+use koma_restore::{PageMasks, Recipe, Revisions};
+use std::sync::{Mutex, OnceLock, mpsc};
+
+pub(super) use koma_desktop::restore::{Phase, Plan};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Disk {
+    pub(super) accepted: u64,
+    pub(super) previews: u64,
+    pub(super) limit: Option<u64>,
+    pub(super) free: Option<u64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) enum SetupView {
+    #[default]
+    NotInstalled,
+    Working(Phase),
+    Paused(Phase),
+    Ready,
+    Failed(Fault),
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Snapshot {
+    pub(super) setup: SetupView,
+    /// Installed and usable steps.
+    pub(super) features: Vec<Feature>,
+    /// What installing the missing steps would take.
+    pub(super) plan: Option<Plan>,
+    pub(super) device: Option<Device>,
+    /// Why reconstruction can't run on this computer.
+    pub(super) blocker: Option<Fault>,
+    /// Why no runtime fits this computer at all.
+    pub(super) unsupported: Option<Fault>,
+    pub(super) runtime_bytes: u64,
+    pub(super) batches: Vec<Batch>,
+    pub(super) disk: Disk,
+}
+
+impl Snapshot {
+    pub(super) fn ready_for(&self, features: &[Feature]) -> bool {
+        self.setup == SetupView::Ready && features.iter().all(|f| self.features.contains(f))
+    }
+}
+
+/// The steps of a recipe that need the runtime.
+pub(super) fn features(recipe: &Recipe) -> Vec<Feature> {
+    let mut f = vec![];
+    if recipe.reconstruct.is_some() {
+        f.push(Feature::Decensor);
+    }
+    if recipe.upscale.is_some() {
+        f.push(Feature::Upscale);
+    }
+    f
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum Request {
+    Provision(Vec<Feature>),
+    PauseSetup,
+    ResumeSetup,
+    CancelSetup,
+    RemoveRuntime,
+    ImportFile(PathBuf),
+    Enqueue {
+        books: Vec<(Gallery, Vec<usize>)>,
+        recipe: Recipe,
+        visible: Option<(String, usize)>,
+    },
+    Visible(Option<(String, usize)>),
+    PauseBatch(u64),
+    ResumeBatch(u64),
+    CancelBatch(u64),
+    RetryFailed(u64),
+    Rerun {
+        book: Gallery,
+        page: usize,
+        masks: PageMasks,
+        recipe: Recipe,
+        seed: u64,
+    },
+    SaveMasks {
+        book: String,
+        page: usize,
+        masks: PageMasks,
+    },
+    Accept(String),
+    Discard(String),
+    RevertBook(String),
+    ClearPreviews,
+    Limit(Option<u64>),
+    Unload,
+}
+
+/// Books the pipeline may read, and where downloads live.
+#[derive(Default)]
+struct Shelf {
+    books: HashMap<String, Gallery>,
+    folder: PathBuf,
+}
+
+/// The runtime, started on the request thread the first time anything needs it.
+struct Lazy(Arc<OnceLock<Service>>);
+
+impl Lazy {
+    fn get(&self) -> &Service {
+        self.0
+            .get_or_init(|| Service::open(Options::for_user(&root())))
+    }
+}
+
+impl Model for Lazy {
+    fn run(
+        &self,
+        work: Work,
+        input: &std::path::Path,
+        output: &std::path::Path,
+        visible: bool,
+        progress: &dyn Fn(f32),
+        stop: &dyn Fn() -> bool,
+    ) -> Result<(), Failure> {
+        Model::run(self.get(), work, input, output, visible, progress, stop)
+    }
+    fn revisions(&self) -> Revisions {
+        self.get().revisions()
+    }
+    fn ready(&self, op: koma_restore::Op) -> bool {
+        Model::ready(self.get(), op)
+    }
+}
+
+pub(super) struct Probe {
+    pipeline: Option<Arc<Pipeline>>,
+    service: Arc<OnceLock<Service>>,
+}
+
+impl Probe {
+    /// Reads the current state of setup, the device, jobs and storage.
+    pub(super) fn read(&self) -> Snapshot {
+        let mut snap = Snapshot::default();
+        if let Some(service) = self.service.get() {
+            let status = service.status();
+            snap.setup = match status.setup {
+                Setup::NotInstalled => SetupView::NotInstalled,
+                Setup::Working(p) => SetupView::Working(p),
+                Setup::Paused(p) => SetupView::Paused(p),
+                Setup::Ready => SetupView::Ready,
+                Setup::Failed(issue) => SetupView::Failed(issue.fault),
+            };
+            snap.features = status
+                .installed
+                .as_ref()
+                .map(|i| i.features.clone())
+                .unwrap_or_default();
+            snap.device = status.device;
+            snap.blocker = status.decensor_blocker;
+            snap.unsupported = status.choice.err();
+            snap.runtime_bytes = status.usage;
+            let missing: Vec<_> = [Feature::Decensor, Feature::Upscale]
+                .into_iter()
+                .filter(|f| !snap.features.contains(f))
+                .collect();
+            if !missing.is_empty() && snap.setup != SetupView::Ready {
+                snap.plan = service.plan(&missing).ok();
+            }
+        }
+        if let Some(p) = &self.pipeline {
+            let s = p.snapshot();
+            snap.batches = s.batches;
+            snap.disk = Disk {
+                accepted: s.usage.accepted,
+                previews: s.usage.previews,
+                limit: s.limit,
+                free: koma_desktop::restore::hardware::free_space(&root()),
+            };
+        }
+        snap
+    }
+}
+
+pub(in crate::ui) struct Engine {
+    pub(super) snapshot: Snapshot,
+    pipeline: Option<Arc<Pipeline>>,
+    service: Arc<OnceLock<Service>>,
+    shelf: Arc<Mutex<Shelf>>,
+    requests: Option<mpsc::Sender<Request>>,
+    /// Set when the request thread changed something a view shows.
+    pub(super) changed: Option<async_channel::Receiver<()>>,
+    registered: bool,
+    waking: std::cell::Cell<bool>,
+}
+
+impl Default for Engine {
+    fn default() -> Self {
+        Self::open()
+    }
+}
+
+fn handle(request: Request, pipeline: &Pipeline, service: &Lazy) {
+    let s = || service.get();
+    match request {
+        Request::Provision(features) => s().provision(&features),
+        Request::PauseSetup => s().pause(),
+        Request::ResumeSetup => s().resume(),
+        Request::CancelSetup => s().stop_setup(),
+        Request::RemoveRuntime => {
+            let _ = s().remove();
+        }
+        Request::ImportFile(path) => {
+            let _ = s().import(&path);
+        }
+        Request::Enqueue {
+            books,
+            recipe,
+            visible,
+        } => {
+            let books: Vec<_> = books.into_iter().map(|(g, pages)| (g.url, pages)).collect();
+            pipeline.enqueue(&books, &recipe, visible);
+        }
+        Request::Visible(visible) => pipeline.set_visible(visible),
+        Request::PauseBatch(b) => pipeline.pause(b),
+        Request::ResumeBatch(b) => pipeline.resume(b),
+        Request::CancelBatch(b) => pipeline.cancel(b),
+        Request::RetryFailed(b) => pipeline.retry_failed(b),
+        Request::Rerun {
+            book,
+            page,
+            masks,
+            recipe,
+            seed,
+        } => {
+            let _ = pipeline.rerun_region(&book.url, page, &masks, &recipe, seed);
+        }
+        Request::SaveMasks { book, page, masks } => {
+            let _ = pipeline.save_masks(&book, page, &masks);
+        }
+        Request::Accept(id) => {
+            let _ = pipeline.accept(&id);
+        }
+        Request::Discard(id) => {
+            let _ = pipeline.discard(&id);
+        }
+        Request::RevertBook(book) => {
+            let _ = pipeline.revert_book(&book);
+        }
+        Request::ClearPreviews => {
+            let _ = pipeline.clear_previews();
+        }
+        Request::Limit(limit) => {
+            let _ = pipeline.set_limit(limit);
+        }
+        Request::Unload => s().unload(),
+    }
+}
+
+impl Engine {
+    fn open() -> Self {
+        let service = Arc::new(OnceLock::new());
+        let shelf = Arc::new(Mutex::new(Shelf::default()));
+        let reader = shelf.clone();
+        let source: Source = Arc::new(move |book: &str, page: usize| {
+            let (g, folder) = {
+                let shelf = reader.lock().unwrap_or_else(|e| e.into_inner());
+                let g = shelf.books.get(book).cloned();
+                (g, shelf.folder.clone())
+            };
+            let g = g.ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
+            net::read_page(&g, page, &folder).map_err(std::io::Error::other)
+        });
+        let model = Arc::new(Lazy(service.clone()));
+        let Ok(pipeline) = Pipeline::open(&root().join("Restoration"), model, source) else {
+            return Self {
+                snapshot: Snapshot::default(),
+                pipeline: None,
+                service,
+                shelf,
+                requests: None,
+                changed: None,
+                registered: false,
+                waking: Default::default(),
+            };
+        };
+        let pipeline = Arc::new(pipeline);
+        let changed = pipeline.changed.clone();
+        let (tx, rx) = mpsc::channel::<Request>();
+        let worker = pipeline.clone();
+        let lazy = Lazy(service.clone());
+        let _ = std::thread::Builder::new()
+            .name("koma-restore-requests".into())
+            .spawn(move || {
+                while let Ok(request) = rx.recv() {
+                    handle(request, &worker, &lazy);
+                }
+            });
+        Self {
+            snapshot: Snapshot::default(),
+            pipeline: Some(pipeline),
+            service,
+            shelf,
+            requests: Some(tx),
+            changed: Some(changed),
+            registered: false,
+            waking: Default::default(),
+        }
+    }
+
+    pub(super) fn send(&mut self, request: Request) {
+        let books: Vec<Gallery> = match &request {
+            Request::Enqueue { books, .. } => books.iter().map(|(g, _)| g.clone()).collect(),
+            Request::Rerun { book, .. } => vec![book.clone()],
+            _ => vec![],
+        };
+        if !books.is_empty() {
+            let mut shelf = self.shelf.lock().unwrap_or_else(|e| e.into_inner());
+            for g in books {
+                shelf.books.insert(g.url.clone(), g);
+            }
+        }
+        if let Some(tx) = &self.requests {
+            let _ = tx.send(request);
+        }
+    }
+
+    /// Lets the pipeline read the books of the library, including work queued before a restart.
+    pub(super) fn register(&mut self, books: &[Gallery], folder: PathBuf) {
+        let mut shelf = self.shelf.lock().unwrap_or_else(|e| e.into_inner());
+        shelf.folder = folder;
+        if !self.registered {
+            self.registered = true;
+            for g in books {
+                shelf.books.insert(g.url.clone(), g.clone());
+            }
+        }
+    }
+
+    /// What reads the state off the window's thread.
+    pub(super) fn probe(&self) -> Probe {
+        Probe {
+            pipeline: self.pipeline.clone(),
+            service: self.service.clone(),
+        }
+    }
+
+    /// Starts the runtime in the background so its state can be shown.
+    pub(in crate::ui) fn wake(&self) {
+        let service = self.service.clone();
+        if service.get().is_none() && !self.waking.replace(true) {
+            std::thread::spawn(move || {
+                Lazy(service).get();
+            });
+        }
+    }
+
+    /// Stored results of a page, newest first.
+    pub(in crate::ui) fn variants(&self, book: &str, page: usize) -> Vec<Variant> {
+        self.pipeline
+            .as_ref()
+            .map(|p| p.variants(book, page))
+            .unwrap_or_default()
+    }
+    pub(in crate::ui) fn has_page(&self, book: &str, page: usize) -> bool {
+        !self.variants(book, page).is_empty()
+    }
+    pub(super) fn accepted(&self, book: &str, page: usize) -> Option<Variant> {
+        self.pipeline.as_ref()?.accepted(book, page)
+    }
+    pub(super) fn masks(&self, book: &str, page: usize) -> Option<PageMasks> {
+        self.pipeline.as_ref()?.masks(book, page)
+    }
+    pub(super) fn has_results(&self, book: &str) -> bool {
+        self.pipeline.as_ref().is_some_and(|p| p.has_results(book))
+    }
+    /// Runs on a background thread: it reads every page.
+    pub(super) fn exporter(&self) -> Option<Arc<Pipeline>> {
+        self.pipeline.clone()
+    }
+
+    /// Stops the runtime and every process it started, before Koma quits.
+    pub(in crate::ui) fn shutdown(&mut self) {
+        self.requests = None;
+        if let Some(p) = self.pipeline.take() {
+            p.stop();
+        }
+        if let Some(service) = self.service.get() {
+            service.shutdown();
+        }
+    }
+}

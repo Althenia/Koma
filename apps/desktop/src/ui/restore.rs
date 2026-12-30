@@ -1,0 +1,678 @@
+//! Local page restoration in the app: the enhance sheet, first-use setup, jobs, the comparison
+//! view with its mask editor, Settings and the enhanced pages the reader shows.
+
+use super::*;
+use koma_desktop::restore::{Fault, Feature, pipeline::Failure};
+use koma_desktop::{
+    pictures::size_text,
+    restore_lens::Tickets,
+    restore_plan::{self as plan, Target},
+};
+use koma_restore::{Defaults, Op, Recipe};
+
+mod compare;
+mod engine;
+mod jobs;
+mod preferences;
+mod setup;
+mod sheet;
+
+use engine::Request;
+
+/// Remembered between launches.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+struct Saved {
+    #[serde(default)]
+    defaults: Defaults,
+    /// Books a person switched back to their original pages while results exist.
+    #[serde(default)]
+    originals: Vec<String>,
+}
+
+/// Where the enhance sheet stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Seat {
+    /// Beside the page in the reader.
+    Reader,
+    /// Over book details or the library.
+    Layer,
+}
+
+pub(super) struct Sheet {
+    target: Target,
+    books: Vec<Gallery>,
+    recipe: Recipe,
+    seat: Seat,
+}
+
+pub(super) struct Restoration {
+    saved: Saved,
+    pub(super) engine: engine::Engine,
+    sheet: Option<Sheet>,
+    pub(super) compare: Option<compare::Compare>,
+    setup_open: bool,
+    /// Accepted results loaded for the reader, by book and page.
+    shown: HashMap<(String, usize), Arc<Image>>,
+    loading: HashSet<(String, usize)>,
+    tickets: Tickets,
+    notice: String,
+    /// Books picked on a library shelf for enhancing together, with the shelf they belong to.
+    picked: Vec<String>,
+    picked_tab: usize,
+    anchor: Option<usize>,
+    /// Steps the last request needs installed.
+    wanted: Vec<Feature>,
+    watching: bool,
+    /// The page last reported as on screen.
+    visible: Option<(String, usize)>,
+}
+
+fn saved_path() -> PathBuf {
+    root().join("Restoration").join("preferences.json")
+}
+
+impl Restoration {
+    pub(super) fn new() -> Self {
+        let saved = std::fs::read(saved_path())
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        Self {
+            saved,
+            engine: engine::Engine::default(),
+            sheet: None,
+            compare: None,
+            setup_open: false,
+            shown: HashMap::new(),
+            loading: HashSet::new(),
+            tickets: Tickets::default(),
+            notice: String::new(),
+            picked: vec![],
+            picked_tab: 0,
+            anchor: None,
+            wanted: vec![],
+            watching: false,
+            visible: None,
+        }
+    }
+    /// Whether the reader shows a book's accepted results.
+    pub(super) fn enhanced(&self, book: &str) -> bool {
+        !self.saved.originals.iter().any(|b| b == book)
+    }
+}
+
+/// Pages that live on this device can be enhanced; online pages are never sent anywhere.
+pub(super) fn on_device(desk: &Desk, g: &Gallery) -> bool {
+    g.pages > 0 && (g.site == Site::Local || desk.offline(g))
+}
+
+impl Desk {
+    fn save_restoration(&self, cx: &mut App) {
+        let saved = self.restore.saved.clone();
+        cx.background_spawn(async move {
+            let path = saved_path();
+            if let Some(folder) = path.parent()
+                && std::fs::create_dir_all(folder).is_ok()
+                && let Ok(bytes) = serde_json::to_vec_pretty(&saved)
+            {
+                let _ = koma_restore::store::write_atomic(&path, &bytes);
+            }
+        })
+        .detach();
+    }
+
+    /// Opens the enhance sheet for pages of the open book, beside the reader.
+    pub(super) fn enhance_in_reader(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(g) = self.active.clone() else {
+            return;
+        };
+        if !on_device(self, &g) {
+            self.reader.notice =
+                "Download this book first. Only pages on this device are enhanced.".into();
+            return;
+        }
+        let pages = self.screen_pages(&g, self.page);
+        let target = match (pages.first(), pages.last()) {
+            (Some(a), Some(b)) if a != b => Target::Range(*a.min(b), *a.max(b)),
+            _ => Target::Page(self.page),
+        };
+        let recipe = self.restore.saved.defaults.for_book(&g.url).clone();
+        self.restore.engine.wake();
+        self.restore.sheet = Some(Sheet {
+            target,
+            books: vec![g],
+            recipe,
+            seat: Seat::Reader,
+        });
+        self.open_enhance_panel(w, cx);
+    }
+
+    /// Opens the enhance sheet for whole books, from details or a library selection.
+    pub(super) fn enhance_books(&mut self, books: Vec<Gallery>, cx: &mut Context<Self>) {
+        let books: Vec<_> = books.into_iter().filter(|g| on_device(self, g)).collect();
+        if books.is_empty() {
+            self.status =
+                "Download these books first. Only pages on this device are enhanced.".into();
+            return;
+        }
+        let recipe = if let [g] = books.as_slice() {
+            self.restore.saved.defaults.for_book(&g.url).clone()
+        } else {
+            self.restore.saved.defaults.recipe.clone()
+        };
+        self.restore.engine.wake();
+        let target = if books.len() == 1 {
+            Target::Book
+        } else {
+            Target::Books(books.iter().map(|g| g.url.clone()).collect())
+        };
+        self.restore.sheet = Some(Sheet {
+            target,
+            books,
+            recipe,
+            seat: Seat::Layer,
+        });
+        cx.notify();
+    }
+
+    /// Esc closes the topmost restoration layer. Returns whether one was open.
+    pub(super) fn close_restoration(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.restore.setup_open {
+            self.restore.setup_open = false;
+        } else if self
+            .restore
+            .sheet
+            .as_ref()
+            .is_some_and(|s| s.seat == Seat::Layer)
+        {
+            self.restore.sheet = None;
+        } else if self.restore.compare.is_some() {
+            self.close_compare(cx);
+        } else if !self.restore.picked.is_empty() {
+            self.clear_picked();
+        } else {
+            return false;
+        }
+        self.focus.focus(w, cx);
+        cx.notify();
+        true
+    }
+
+    /// Queues the sheet's pages and, on first use, sets the runtime up first. The job starts
+    /// by itself once setup is done.
+    fn run_sheet(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(sheet) = self.restore.sheet.take() else {
+            return;
+        };
+        let books: Vec<_> = sheet
+            .books
+            .iter()
+            .map(|g| (g.clone(), sheet.target.pages(g.pages)))
+            .filter(|(_, pages)| !pages.is_empty())
+            .collect();
+        if books.is_empty() || sheet.recipe.is_noop() {
+            self.restore.sheet = Some(sheet);
+            return;
+        }
+        let visible = (sheet.seat == Seat::Reader)
+            .then(|| self.active.as_ref().map(|g| (g.url.clone(), self.page)))
+            .flatten();
+        let features = engine::features(&sheet.recipe);
+        if !self.restore.engine.snapshot.ready_for(&features) {
+            self.restore.wanted = features.clone();
+            self.restore.engine.send(Request::Provision(features));
+            self.restore.setup_open = true;
+        }
+        self.restore.engine.send(Request::Enqueue {
+            books,
+            recipe: sheet.recipe,
+            visible,
+        });
+        if sheet.seat == Seat::Reader {
+            self.close_reader_panel(w, cx);
+            self.reader.notice = "Queued. Your originals stay as they are.".into();
+        } else {
+            self.clear_picked();
+            self.status = "Queued. Your originals stay as they are.".into();
+        }
+        cx.notify();
+    }
+
+    fn remember_for_book(&mut self, cx: &mut Context<Self>) {
+        let Some(sheet) = &self.restore.sheet else {
+            return;
+        };
+        let recipe = sheet.recipe.clone();
+        for g in &sheet.books {
+            self.restore.saved.defaults.set_book(&g.url, recipe.clone());
+        }
+        self.restore.notice = "Remembered for this book.".into();
+        self.save_restoration(cx);
+    }
+
+    fn make_default(&mut self, cx: &mut Context<Self>) {
+        let Some(sheet) = &self.restore.sheet else {
+            return;
+        };
+        self.restore.saved.defaults.recipe = sheet.recipe.clone();
+        self.restore.notice = "Used for every book without its own recipe.".into();
+        self.save_restoration(cx);
+    }
+
+    /// Switches a book between its accepted results and its originals. Page order, spreads,
+    /// direction, bookmarks, position and history stay as they are: only the pictures change.
+    pub(super) fn show_enhanced(&mut self, book: &str, on: bool, cx: &mut Context<Self>) {
+        let originals = &mut self.restore.saved.originals;
+        originals.retain(|b| b != book);
+        if !on {
+            originals.push(book.to_owned());
+        }
+        self.save_restoration(cx);
+        cx.notify();
+    }
+
+    /// The picture the reader draws for a page: the accepted result when the book shows its
+    /// enhanced pages and the result is loaded, otherwise the original at once.
+    pub(super) fn restored_image(&self, g: &Gallery, page: usize) -> Option<Arc<Image>> {
+        if !self.restore.enhanced(&g.url) {
+            return None;
+        }
+        self.restore.shown.get(&(g.url.clone(), page)).cloned()
+    }
+
+    /// Loads accepted results for the pages on screen. A result that arrives after the person
+    /// turned the page or switched books is dropped, so a stale picture never appears.
+    pub(super) fn load_restored(&mut self, g: &Gallery, pages: &[usize], cx: &mut Context<Self>) {
+        let here = pages.first().map(|p| (g.url.clone(), *p));
+        if here != self.restore.visible && !self.restore.engine.snapshot.batches.is_empty() {
+            self.restore.visible.clone_from(&here);
+            self.restore.engine.send(Request::Visible(here));
+        }
+        if !self.restore.enhanced(&g.url) || !self.restore.engine.has_results(&g.url) {
+            return;
+        }
+        self.restore
+            .shown
+            .retain(|(book, page), _| *book == g.url && pages.contains(page));
+        for &page in pages {
+            let key = (g.url.clone(), page);
+            if self.restore.shown.contains_key(&key) || self.restore.loading.contains(&key) {
+                continue;
+            }
+            let Some(variant) = self.restore.engine.accepted(&g.url, page) else {
+                continue;
+            };
+            let ticket = self.restore.tickets.begin(&g.url, page, &variant.id);
+            self.restore.loading.insert(key.clone());
+            let path = variant.path.clone();
+            let task = cx.background_spawn(async move { std::fs::read(path) });
+            cx.spawn(async move |view, cx| {
+                let bytes = task.await;
+                let _ = view.update(cx, |s, cx| {
+                    s.restore.loading.remove(&key);
+                    if !s.restore.tickets.current(&ticket) {
+                        return;
+                    }
+                    if let Ok(bytes) = bytes {
+                        s.restore
+                            .shown
+                            .insert(key, Arc::new(Image::from_bytes(ImageFormat::Png, bytes)));
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
+    }
+
+    /// Leaving a book or the reader forgets its loaded results.
+    pub(super) fn forget_restored(&mut self, cx: &mut App) {
+        self.restore.tickets.forget();
+        self.restore.loading.clear();
+        for (_, image) in self.restore.shown.drain() {
+            ImageSource::Image(image).remove_asset(cx);
+        }
+    }
+
+    /// Book menu entries for enhancing, switching versions and reverting.
+    pub(super) fn restore_menu_items(&self, g: &Gallery) -> Vec<MenuItem> {
+        let mut items = vec![];
+        if !on_device(self, g) {
+            return items;
+        }
+        let book = g.clone();
+        items.push(MenuItem::new(
+            "menu-enhance",
+            "Enhance…",
+            move |s, _, c| s.enhance_books(vec![book.clone()], c),
+        ));
+        if self.restore.engine.has_results(&g.url) {
+            let url = g.url.clone();
+            let on = self.restore.enhanced(&g.url);
+            items.push(
+                MenuItem::new("menu-enhanced", "Show enhanced pages", move |s, _, c| {
+                    s.show_enhanced(&url, !on, c)
+                })
+                .on(on),
+            );
+            let url = g.url.clone();
+            items.push(
+                MenuItem::new("menu-revert", "Revert to originals", move |s, _, c| {
+                    s.restore.engine.send(Request::RevertBook(url.clone()));
+                    s.forget_restored(c);
+                    s.status = "Results removed. The original pages were never changed.".into();
+                })
+                .danger(),
+            );
+        }
+        items
+    }
+
+    /// The layer over everything for setup and for the sheet opened from details or a library
+    /// selection.
+    pub(super) fn restoration_layer(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let body = if self.restore.setup_open {
+            self.setup_sheet(cx)
+        } else {
+            let sheet = self
+                .restore
+                .sheet
+                .as_ref()
+                .filter(|s| s.seat == Seat::Layer)?;
+            self.sheet_card(sheet, cx)
+        };
+        let t = self.theme();
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(rgba(if t.is_dark() {
+                    0x0a0b0fb8
+                } else {
+                    0x191927 << 8 | 0x52
+                }))
+                .occlude()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|s, _, w, cx| {
+                        s.close_restoration(w, cx);
+                    }),
+                )
+                .child(
+                    self.popover(Some(560.), body)
+                        .max_h(px((self.viewport.1 - 48.).max(200.)))
+                        .rounded(px(4.)),
+                )
+                .into_any_element(),
+        )
+    }
+
+    fn device_line(&self) -> String {
+        match &self.restore.engine.snapshot.device {
+            Some(d) => {
+                let name = d.name.clone().unwrap_or_else(|| d.backend.to_uppercase());
+                if d.ok {
+                    self.tr("Runs on {name}").replace("{name}", &name)
+                } else {
+                    self.tr("{name} could not be verified. Runs on the processor.")
+                        .replace("{name}", &name)
+                }
+            }
+            None => self.tr("Checked with the first page").to_owned(),
+        }
+    }
+
+    /// A runtime fault in the reader's language.
+    pub(super) fn fault_text(&self, fault: &Fault) -> String {
+        let size = |n: &u64| self.bytes(*n);
+        match fault {
+            Fault::Offline => self.tr("No connection. Setup resumes where it stopped when you are back online.").into(),
+            Fault::NoRoom { needed, free } => self
+                .tr("Needs {needed}, {free} free. Free some room, then resume.")
+                .replace("{needed}", &size(needed))
+                .replace("{free}", &size(free)),
+            Fault::Damaged { component } => self
+                .tr("{name} did not match its checksum, so it was not used. Resume downloads it again.")
+                .replace("{name}", component),
+            Fault::Disk => self.tr("Koma could not write its enhancement folder. Check free space and permissions.").into(),
+            Fault::Unsupported | Fault::NoProfile => self.tr("Enhancement does not run on this computer yet.").into(),
+            Fault::OsTooOld { needed } => self
+                .tr("Enhancement needs macOS {version} or newer.")
+                .replace("{version}", needed),
+            Fault::NoGpu => self.tr("No NVIDIA graphics card was found. Only enlarging runs, on the processor.").into(),
+            Fault::Driver { found, needed } => self
+                .tr("The graphics driver is {found}; enhancement needs {needed} or newer. Update it, then try again.")
+                .replace("{found}", found)
+                .replace("{needed}", needed),
+            Fault::GpuTooOld { name } => self
+                .tr("{name} is too old for rebuilding mosaics. Enlarging and deblurring still run.")
+                .replace("{name}", name),
+            Fault::DeviceTest => self.tr("The graphics device failed Koma's test, so it is not used.").into(),
+            Fault::ProcessorOnly => self.tr("Rebuilding mosaics would take hours on the processor, so it is off here.").into(),
+            Fault::GraphicsMemory { available, needed } => self
+                .tr("Rebuilding needs {needed} of graphics memory; {available} is available.")
+                .replace("{needed}", &size(needed))
+                .replace("{available}", &size(available)),
+            Fault::NotInstalled => self.tr("The runtime is not installed. Set it up again.").into(),
+            Fault::Stopped => self.tr("Setup was stopped. Downloaded parts are kept.").into(),
+            Fault::StartFailed | Fault::WorkerStopped => self.tr("The runtime stopped. Koma restarts it with the next page.").into(),
+            Fault::OutOfMemory => self.tr("Graphics memory ran out. Close other apps that use the graphics card and retry.").into(),
+            Fault::SmokeFailed => self.tr("The new runtime failed Koma's test, so the one you had stays.").into(),
+            Fault::UnreadableInput | Fault::NotPng | Fault::NoOutput | Fault::Runtime => {
+                self.tr("The runtime could not finish this page.").into()
+            }
+            Fault::UpdateRefused => self.tr("A runtime update was not signed by Koma, so it was refused.").into(),
+            Fault::NeedsApp { version } => self
+                .tr("The next runtime needs Koma {version} or newer.")
+                .replace("{version}", version),
+            Fault::Install => self.tr("Installing the runtime failed. Resume to try again.").into(),
+        }
+    }
+
+    /// Starts reading enhancement state into the views; runs for as long as the window does.
+    pub(super) fn watch_restoration(&mut self, cx: &mut Context<Self>) {
+        if self.restore.watching {
+            return;
+        }
+        self.restore.watching = true;
+        let folder = self.downloads_dir();
+        self.restore.engine.register(&self.lib.entries, folder);
+        let probe = Arc::new(self.restore.engine.probe());
+        // Every change the pipeline reports shows at once.
+        if let Some(changed) = self.restore.engine.changed.clone() {
+            let read = probe.clone();
+            cx.spawn(async move |view, cx| {
+                while changed.recv().await.is_ok() {
+                    if !Self::read_restoration(&read, &view, cx).await {
+                        return;
+                    }
+                }
+            })
+            .detach();
+        }
+        // Setup and the device have no events; look again often while something runs.
+        cx.spawn(async move |view, cx| {
+            loop {
+                let Some(busy) = Self::read_restoration_busy(&probe, &view, cx).await else {
+                    return;
+                };
+                cx.background_executor()
+                    .timer(Duration::from_millis(if busy { 400 } else { 2000 }))
+                    .await;
+            }
+        })
+        .detach();
+    }
+
+    async fn read_restoration(
+        probe: &Arc<engine::Probe>,
+        view: &WeakEntity<Self>,
+        cx: &mut AsyncApp,
+    ) -> bool {
+        Self::read_restoration_busy(probe, view, cx).await.is_some()
+    }
+
+    /// Reads the state off the window's thread and shows it. None once the window is gone.
+    async fn read_restoration_busy(
+        probe: &Arc<engine::Probe>,
+        view: &WeakEntity<Self>,
+        cx: &mut AsyncApp,
+    ) -> Option<bool> {
+        let read = probe.clone();
+        let snapshot = cx.background_spawn(async move { read.read() }).await;
+        let busy = matches!(snapshot.setup, engine::SetupView::Working(_))
+            || snapshot.batches.iter().any(|b| {
+                matches!(
+                    b.state,
+                    koma_desktop::restore::pipeline::BatchState::Running
+                )
+            });
+        view.update(cx, |s, cx| {
+            if s.restore.engine.snapshot != snapshot {
+                s.restore.engine.snapshot = snapshot;
+                cx.notify();
+            }
+        })
+        .ok()?;
+        Some(busy)
+    }
+
+    fn bytes(&self, n: u64) -> String {
+        size_text(n)
+    }
+}
+
+impl Desk {
+    fn picks(&self) -> &[String] {
+        if self.restore.picked_tab == self.tab {
+            &self.restore.picked
+        } else {
+            &[]
+        }
+    }
+    pub(super) fn picked(&self, url: &str) -> bool {
+        self.picks().iter().any(|u| u == url)
+    }
+    pub(super) fn clear_picked(&mut self) {
+        self.restore.picked.clear();
+        self.restore.anchor = None;
+    }
+    /// Cmd or Ctrl adds or removes one book; Shift adds every book from the last one picked.
+    pub(super) fn pick_books(&mut self, index: usize, books: Vec<String>, add: bool) {
+        if self.restore.picked_tab != self.tab {
+            self.clear_picked();
+            self.restore.picked_tab = self.tab;
+        }
+        let picked = &mut self.restore.picked;
+        for url in books {
+            match picked.iter().position(|u| *u == url) {
+                Some(at) if !add => {
+                    picked.remove(at);
+                }
+                Some(_) => {}
+                None => picked.push(url),
+            }
+        }
+        self.restore.anchor = Some(index);
+    }
+    pub(super) fn pick_anchor(&self) -> Option<usize> {
+        self.restore
+            .anchor
+            .filter(|_| self.restore.picked_tab == self.tab)
+    }
+
+    /// The bar under a shelf while books are picked.
+    pub(super) fn pick_bar(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let count = self.picks().len();
+        if count == 0 {
+            return None;
+        }
+        let label = self
+            .tr(if count == 1 {
+                "1 book picked"
+            } else {
+                "{n} books picked"
+            })
+            .replace("{n}", &count.to_string());
+        let bar = row()
+            .flex_wrap()
+            .min_h(px(64.))
+            .px(px(24.))
+            .gap(px(30.))
+            .child(heading(label, 18.))
+            .child(self.action(
+                cx,
+                "pick-enhance",
+                ButtonKind::Primary,
+                Icon::Plus,
+                "Enhance…",
+                |s, _, cx| {
+                    let urls = s.picks().to_vec();
+                    let books: Vec<_> = s
+                        .lib
+                        .entries
+                        .iter()
+                        .filter(|g| urls.contains(&g.url))
+                        .cloned()
+                        .collect();
+                    s.enhance_books(books, cx);
+                },
+            ))
+            .child(
+                self.button(cx, "pick-clear", ButtonKind::Quiet, "Clear", |s, _, _| {
+                    s.clear_picked()
+                }),
+            )
+            .child(meta(
+                "Cmd or Ctrl-click picks a book, Shift-click a run, X the selected one",
+                self.theme(),
+            ));
+        Some(
+            self.popover(None, bar)
+                .mx(px(self.pad()))
+                .mb(px(24.))
+                .into_any_element(),
+        )
+    }
+}
+
+pub(super) fn failure_text(failure: Failure) -> &'static str {
+    match failure {
+        Failure::SourceMissing => "The original file is missing. Your library is unchanged.",
+        Failure::SourceChanged => "The original page changed. Its old results were removed.",
+        Failure::Unreadable => "This page is not a picture Koma can read.",
+        Failure::NotInstalled => "Waiting for setup to finish.",
+        Failure::GraphicsMemory => {
+            "Graphics memory ran out. Close other apps that use the graphics card and retry."
+        }
+        Failure::WorkerStopped => "The runtime stopped. Retry runs the pages again.",
+        Failure::ModelOutput => "The runtime could not finish this page.",
+        Failure::Storage => {
+            "Koma could not write its enhancement folder. Check free space and permissions."
+        }
+        Failure::Unsupported => "This computer can't run this step.",
+    }
+}
+
+pub(super) fn ops_text(desk: &Desk, ops: &[Op]) -> String {
+    plan::op_names(ops)
+        .into_iter()
+        .map(|s| desk.tr(s))
+        .collect::<Vec<_>>()
+        .join(" → ")
+}
+
+pub(super) fn steps_text(desk: &Desk, recipe: &Recipe) -> String {
+    let steps = plan::effective(recipe);
+    if steps.is_empty() {
+        return desk.tr("Nothing to do").to_owned();
+    }
+    steps
+        .into_iter()
+        .map(|s| desk.tr(s))
+        .collect::<Vec<_>>()
+        .join(" → ")
+}

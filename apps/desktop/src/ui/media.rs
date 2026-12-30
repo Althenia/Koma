@@ -53,7 +53,7 @@ pub(super) struct Media {
     page_sizes: (String, HashMap<usize, (u32, u32)>),
     pages: Loads,
     covers: Loads,
-    scale: f32,
+    pub(super) scale: f32,
     offline: HashSet<String>,
     copies: Copies,
     checks: Sender<Vec<BookPlaces>>,

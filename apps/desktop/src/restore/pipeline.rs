@@ -1,3 +1,999 @@
-//! The per-page restoration pipeline, built on [`super::Service::run`]. Owned by the
-//! interface: detect, crop, reconstruct, composite, deblur, upscale and commit to the
-//! variant store.
+//! The per-page restoration pipeline: detect, rebuild masked areas, deblur, enlarge, store.
+//!
+//! Pages are read from the library as they are and never written. One worker thread takes the
+//! next job from the persisted [`Queue`], the page a person looks at first, and runs the steps of
+//! its recipe in their fixed order. Plain-Rust steps run here; reconstruction and enlargement go
+//! to a [`Model`], normally the runtime [`super::Service`]. A result lands in the [`Store`] only
+//! while its run is still current, so a cancelled, paused or superseded run never shows up, and
+//! reconstruction never calls the model when no mask is accepted.
+
+use koma_restore::{
+    ExportItem, ExportReport, ExportTarget, Mask, ModelSize, Op, PageId, PageMasks, Queue, Raster,
+    Recipe, Revisions, Store, Usage, VariantKey, composite, deblur, digest,
+    job::JobState,
+    store::{Kind, write_atomic},
+};
+use std::{
+    collections::BTreeMap,
+    fs, io,
+    path::{Path, PathBuf},
+    sync::{Arc, Condvar, Mutex, MutexGuard},
+    thread::JoinHandle,
+};
+
+/// Why a page did not get a result. Each has its own words in the app and its own way back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Failure {
+    /// The original page could not be read.
+    SourceMissing,
+    /// The original changed since the job was queued; old results for it were removed.
+    SourceChanged,
+    /// The page is not a picture Koma can decode.
+    Unreadable,
+    /// The runtime or its models are not installed yet.
+    NotInstalled,
+    /// The graphics device ran out of memory.
+    GraphicsMemory,
+    /// The runtime process stopped while working.
+    WorkerStopped,
+    /// The model ran but returned no usable picture.
+    ModelOutput,
+    /// The results folder could not be written.
+    Storage,
+    /// This computer can't run the step, such as reconstruction without a capable graphics card.
+    Unsupported,
+}
+
+impl Failure {
+    /// Retrying the same job may succeed.
+    pub fn retryable(self) -> bool {
+        matches!(
+            self,
+            Self::GraphicsMemory | Self::WorkerStopped | Self::Storage
+        )
+    }
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::SourceMissing => "source-missing",
+            Self::SourceChanged => "source-changed",
+            Self::Unreadable => "unreadable",
+            Self::NotInstalled => "not-installed",
+            Self::GraphicsMemory => "graphics-memory",
+            Self::WorkerStopped => "worker-stopped",
+            Self::ModelOutput => "model-output",
+            Self::Storage => "storage",
+            Self::Unsupported => "unsupported",
+        }
+    }
+    pub fn from_code(code: &str) -> Option<Self> {
+        [
+            Self::SourceMissing,
+            Self::SourceChanged,
+            Self::Unreadable,
+            Self::NotInstalled,
+            Self::GraphicsMemory,
+            Self::WorkerStopped,
+            Self::ModelOutput,
+            Self::Storage,
+            Self::Unsupported,
+        ]
+        .into_iter()
+        .find(|f| f.code() == code)
+    }
+}
+
+impl Failure {
+    /// What a runtime fault means for one page.
+    pub fn of(fault: &super::Fault) -> Self {
+        use super::Fault as F;
+        match fault {
+            F::OutOfMemory | F::GraphicsMemory { .. } => Self::GraphicsMemory,
+            F::Disk => Self::Storage,
+            F::UnreadableInput | F::NotPng | F::NoOutput | F::Runtime => Self::ModelOutput,
+            F::Stopped | F::StartFailed | F::WorkerStopped => Self::WorkerStopped,
+            F::Unsupported
+            | F::OsTooOld { .. }
+            | F::NoGpu
+            | F::Driver { .. }
+            | F::GpuTooOld { .. }
+            | F::DeviceTest
+            | F::ProcessorOnly => Self::Unsupported,
+            _ => Self::NotInstalled,
+        }
+    }
+}
+
+/// Model work the pipeline hands out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Work {
+    Reconstruct { seed: u64 },
+    Upscale { scale: u32 },
+}
+
+/// Runs a model on a PNG file and writes a PNG file.
+pub trait Model: Send + Sync {
+    /// Blocks until the output is written. `progress` takes values from 0 to 1; once `stop`
+    /// says so the model gives up and returns any failure.
+    fn run(
+        &self,
+        work: Work,
+        input: &Path,
+        output: &Path,
+        visible: bool,
+        progress: &dyn Fn(f32),
+        stop: &dyn Fn() -> bool,
+    ) -> Result<(), Failure>;
+    /// Revisions of the installed models, which enter every result's key.
+    fn revisions(&self) -> Revisions;
+    /// Whether a step that needs a model can run now. Jobs that need a missing step wait
+    /// without starting, so they show as waiting rather than as stuck.
+    fn ready(&self, _op: Op) -> bool {
+        true
+    }
+}
+
+/// The next job to start: the page on screen first, then in order, skipping jobs whose
+/// model steps can't run yet.
+fn next_runnable(queue: &Queue, model: &dyn Model) -> Option<u64> {
+    if queue.held {
+        return None;
+    }
+    queue
+        .jobs()
+        .iter()
+        .filter(|j| j.state == JobState::Queued)
+        .filter(|j| {
+            j.recipe
+                .ops()
+                .into_iter()
+                .filter(|op| op.needs_model())
+                .all(|op| model.ready(op))
+        })
+        .min_by_key(|j| (queue.priority(j), j.id))
+        .map(|j| j.id)
+}
+
+/// Reads the bytes of page `index` (from 1) of a book, as stored.
+pub type Source = Arc<dyn Fn(&str, usize) -> io::Result<Vec<u8>> + Send + Sync>;
+
+/// Why a page was finished without a picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Skip {
+    /// Detection alone ran; its masks are kept for review.
+    MasksOnly,
+    /// Nothing on the page needed a change.
+    Clean,
+}
+
+impl Skip {
+    fn code(self) -> &'static str {
+        match self {
+            Self::MasksOnly => "masks-only",
+            Self::Clean => "clean",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BatchState {
+    Running,
+    Queued,
+    Paused,
+    Done,
+    Failed(Failure),
+    Cancelled,
+}
+
+/// One request: a page, a range or a book.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Batch {
+    pub id: u64,
+    pub book: String,
+    pub recipe: Recipe,
+    pub total: usize,
+    pub finished: usize,
+    pub done: usize,
+    pub skipped: usize,
+    pub failed: usize,
+    pub state: BatchState,
+    /// The page being worked on, from 1, and its progress from 0 to 1.
+    pub current: Option<(usize, f32)>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Snapshot {
+    pub batches: Vec<Batch>,
+    pub usage: Usage,
+    pub limit: Option<u64>,
+}
+
+/// A stored result of one page.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Variant {
+    pub id: String,
+    pub accepted: bool,
+    pub ops: Vec<Op>,
+    pub seed: u64,
+    pub width: u32,
+    pub height: u32,
+    pub bytes: u64,
+    pub path: PathBuf,
+}
+
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+struct Books {
+    /// Batch id to book and recipe.
+    batches: BTreeMap<u64, (String, Recipe)>,
+    next: u64,
+    /// SHA-256 of each job's original when it was queued.
+    #[serde(default)]
+    sources: BTreeMap<u64, String>,
+}
+
+struct State {
+    queue: Queue,
+    books: Books,
+    store: Store,
+    shutdown: bool,
+}
+
+struct Inner {
+    root: PathBuf,
+    model: Arc<dyn Model>,
+    source: Source,
+    state: Mutex<State>,
+    wake: Condvar,
+    changed: async_channel::Sender<()>,
+}
+
+pub struct Pipeline {
+    inner: Arc<Inner>,
+    worker: Option<JoinHandle<()>>,
+    /// Fires after any change a view may show.
+    pub changed: async_channel::Receiver<()>,
+}
+
+/// The id of page `page` (from 1) of `book`. Pages are known by their place in reading order.
+pub fn page_id(book: &str, page: usize) -> PageId {
+    let index = page.saturating_sub(1);
+    PageId::new(book, index as u32, index.to_string())
+}
+
+fn masks_path(root: &Path, page: &PageId) -> PathBuf {
+    root.join("masks").join(format!(
+        "{}.json",
+        digest(format!("{}\n{}", page.book, page.index).as_bytes())
+    ))
+}
+
+fn read_masks(root: &Path, page: &PageId) -> Option<PageMasks> {
+    serde_json::from_slice(&fs::read(masks_path(root, page)).ok()?).ok()
+}
+
+fn write_masks(root: &Path, page: &PageId, masks: &PageMasks) -> koma_restore::Result<()> {
+    write_atomic(&masks_path(root, page), &serde_json::to_vec(masks)?)
+}
+
+/// The mask that enters a result's key: a person's edits when there are any, otherwise the
+/// detection, which the key names on its own.
+fn keyed_mask(masks: Option<&PageMasks>) -> Option<Mask> {
+    masks
+        .filter(|m| !m.edits.is_empty())
+        .map(PageMasks::accepted)
+}
+
+impl Inner {
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    fn changed(&self) {
+        let _ = self.changed.try_send(());
+    }
+    fn save(&self, state: &State) {
+        let _ = state.queue.save(&self.root.join("queue.json"));
+        if let Ok(bytes) = serde_json::to_vec(&state.books) {
+            let _ = write_atomic(&self.root.join("batches.json"), &bytes);
+        }
+    }
+    fn running(&self, id: u64, run: u64) -> bool {
+        self.lock()
+            .queue
+            .get(id)
+            .is_some_and(|j| matches!(j.state, JobState::Running { run: r, .. } if r == run))
+    }
+}
+
+impl Pipeline {
+    /// Opens the results below `root` and starts the worker. Jobs a crash interrupted are
+    /// queued again.
+    pub fn open(root: &Path, model: Arc<dyn Model>, source: Source) -> koma_restore::Result<Self> {
+        fs::create_dir_all(root)?;
+        let (store, _) = Store::open(&root.join("results"))?;
+        let (queue, _) = Queue::load(&root.join("queue.json"))?;
+        let books = fs::read(root.join("batches.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        let _ = fs::remove_dir_all(root.join("work"));
+        let (tx, rx) = async_channel::bounded(1);
+        let inner = Arc::new(Inner {
+            root: root.to_path_buf(),
+            model,
+            source,
+            state: Mutex::new(State {
+                queue,
+                books,
+                store,
+                shutdown: false,
+            }),
+            wake: Condvar::new(),
+            changed: tx,
+        });
+        let worker = {
+            let inner = inner.clone();
+            std::thread::Builder::new()
+                .name("koma-restore".into())
+                .spawn(move || work(inner))?
+        };
+        Ok(Self {
+            inner,
+            worker: Some(worker),
+            changed: rx,
+        })
+    }
+
+    /// Queues pages of books with one recipe, one batch per book. The page on screen, if it is
+    /// among them, runs first. Work already done or queued with the same key is reused.
+    pub fn enqueue(
+        &self,
+        books: &[(String, Vec<usize>)],
+        recipe: &Recipe,
+        visible: Option<(String, usize)>,
+    ) -> Vec<u64> {
+        let revisions = self.inner.model.revisions();
+        let mut keyed = vec![];
+        for (book, pages) in books {
+            let mut jobs = vec![];
+            for &page in pages {
+                let Ok(bytes) = (self.inner.source)(book, page) else {
+                    continue;
+                };
+                let id = page_id(book, page);
+                let masks = read_masks(&self.inner.root, &id);
+                let key = VariantKey::new(
+                    &digest(&bytes),
+                    &id,
+                    recipe,
+                    keyed_mask(masks.as_ref()).as_ref(),
+                    &revisions,
+                );
+                jobs.push((id, key.id(), digest(&bytes)));
+            }
+            keyed.push((book.clone(), jobs));
+        }
+        let mut state = self.inner.lock();
+        let mut batches = vec![];
+        for (book, jobs) in keyed {
+            if jobs.is_empty() {
+                continue;
+            }
+            state.books.next += 1;
+            let batch = state.books.next;
+            state.books.batches.insert(batch, (book, recipe.clone()));
+            for (id, key, source) in jobs {
+                let job = state.queue.enqueue(&key, &id, recipe, batch);
+                state.books.sources.entry(job).or_insert(source);
+            }
+            batches.push(batch);
+        }
+        if let Some((book, page)) = visible {
+            state.queue.set_visible(Some(page_id(&book, page)));
+        }
+        self.inner.save(&state);
+        drop(state);
+        self.inner.wake.notify_all();
+        self.inner.changed();
+        batches
+    }
+
+    /// The page a person looks at runs before everything else.
+    pub fn set_visible(&self, visible: Option<(String, usize)>) {
+        self.inner
+            .lock()
+            .queue
+            .set_visible(visible.map(|(book, page)| page_id(&book, page)));
+    }
+
+    /// Saves a person's mask edits for a page.
+    pub fn save_masks(
+        &self,
+        book: &str,
+        page: usize,
+        masks: &PageMasks,
+    ) -> koma_restore::Result<()> {
+        write_masks(&self.inner.root, &page_id(book, page), masks)
+    }
+
+    /// Detected regions and edits of a page, once detection ran.
+    pub fn masks(&self, book: &str, page: usize) -> Option<PageMasks> {
+        read_masks(&self.inner.root, &page_id(book, page))
+    }
+
+    /// Runs a page again with corrected masks and a seed, ahead of other work. Older unfinished
+    /// work on the page is cancelled so it can't land after this.
+    pub fn rerun_region(
+        &self,
+        book: &str,
+        page: usize,
+        masks: &PageMasks,
+        recipe: &Recipe,
+        seed: u64,
+    ) -> koma_restore::Result<u64> {
+        let id = page_id(book, page);
+        write_masks(&self.inner.root, &id, masks)?;
+        let bytes = (self.inner.source)(book, page)?;
+        let source = digest(&bytes);
+        let recipe = recipe.with_seed(seed);
+        let key = VariantKey::new(
+            &source,
+            &id,
+            &recipe,
+            Some(&masks.accepted()),
+            &self.inner.model.revisions(),
+        )
+        .id();
+        let mut state = self.inner.lock();
+        state.queue.supersede(&id, &key);
+        state.books.next += 1;
+        let batch = state.books.next;
+        state
+            .books
+            .batches
+            .insert(batch, (book.to_owned(), recipe.clone()));
+        let job = state.queue.enqueue(&key, &id, &recipe, batch);
+        state.books.sources.entry(job).or_insert(source);
+        state.queue.set_visible(Some(id));
+        self.inner.save(&state);
+        drop(state);
+        self.inner.wake.notify_all();
+        self.inner.changed();
+        Ok(job)
+    }
+
+    fn with_batch(&self, f: impl FnOnce(&mut Queue)) {
+        let mut state = self.inner.lock();
+        f(&mut state.queue);
+        self.inner.save(&state);
+        drop(state);
+        self.inner.wake.notify_all();
+        self.inner.changed();
+    }
+    pub fn pause(&self, batch: u64) {
+        self.with_batch(|q| {
+            q.pause_batch(batch);
+        });
+    }
+    pub fn resume(&self, batch: u64) {
+        self.with_batch(|q| {
+            q.resume_batch(batch);
+        });
+    }
+    pub fn cancel(&self, batch: u64) {
+        self.with_batch(|q| {
+            q.cancel_batch(batch);
+        });
+    }
+    pub fn retry_failed(&self, batch: u64) {
+        self.with_batch(|q| {
+            q.retry_failed(Some(batch));
+        });
+    }
+
+    pub fn snapshot(&self) -> Snapshot {
+        let state = self.inner.lock();
+        let mut batches = vec![];
+        for (&id, (book, recipe)) in state.books.batches.iter().rev() {
+            let s = state.queue.summary(Some(id));
+            if s.total() == 0 {
+                continue;
+            }
+            let jobs = state.queue.jobs().iter().filter(|j| j.batch == id);
+            let current = jobs.clone().find_map(|j| match j.state {
+                JobState::Running { progress, .. } => Some((j.page.index as usize + 1, progress)),
+                _ => None,
+            });
+            let failure = jobs.clone().find_map(|j| match &j.state {
+                JobState::Failed { error } => Failure::from_code(error),
+                _ => None,
+            });
+            let state = if s.running > 0 {
+                BatchState::Running
+            } else if s.queued > 0 {
+                BatchState::Queued
+            } else if s.paused > 0 {
+                BatchState::Paused
+            } else if s.done + s.skipped == 0 && s.failed > 0 {
+                BatchState::Failed(failure.unwrap_or(Failure::WorkerStopped))
+            } else if s.cancelled == s.total() {
+                BatchState::Cancelled
+            } else {
+                BatchState::Done
+            };
+            batches.push(Batch {
+                id,
+                book: book.clone(),
+                recipe: recipe.clone(),
+                total: s.total(),
+                finished: s.finished(),
+                done: s.done,
+                skipped: s.skipped,
+                failed: s.failed,
+                state,
+                current,
+            });
+        }
+        Snapshot {
+            batches,
+            usage: state.store.usage(),
+            limit: state.store.limit(),
+        }
+    }
+
+    /// Stored results of a page, most recent first.
+    pub fn variants(&self, book: &str, page: usize) -> Vec<Variant> {
+        let id = page_id(book, page);
+        let state = self.inner.lock();
+        let mut found: Vec<_> = state.store.for_page(&id).cloned().collect();
+        found.sort_by_key(|e| std::cmp::Reverse(e.used));
+        found
+            .into_iter()
+            .map(|e| Variant {
+                path: state.store.path(&e.id),
+                accepted: e.kind == Kind::Accepted,
+                ops: e.key.settings.iter().map(|(op, _)| *op).collect(),
+                seed: e.key.seed,
+                width: e.width,
+                height: e.height,
+                bytes: e.bytes,
+                id: e.id,
+            })
+            .collect()
+    }
+
+    /// The result a person chose for a page.
+    pub fn accepted(&self, book: &str, page: usize) -> Option<Variant> {
+        self.variants(book, page).into_iter().find(|v| v.accepted)
+    }
+
+    /// Whether any page of a book has a stored result.
+    pub fn has_results(&self, book: &str) -> bool {
+        self.inner
+            .lock()
+            .store
+            .entries()
+            .any(|e| e.page().book == book)
+    }
+
+    /// Keeps a result for good and makes it the page's only accepted one.
+    pub fn accept(&self, id: &str) -> koma_restore::Result<()> {
+        let mut state = self.inner.lock();
+        let page = state
+            .store
+            .get(id)
+            .map(|e| e.page().clone())
+            .ok_or_else(|| koma_restore::Error::NotFound(format!("result {id}")))?;
+        let others: Vec<String> = state
+            .store
+            .for_page(&page)
+            .filter(|e| e.id != id && e.kind == Kind::Accepted)
+            .map(|e| e.id.clone())
+            .collect();
+        for other in others {
+            state.store.unaccept(&other)?;
+        }
+        state.store.accept(id)?;
+        drop(state);
+        self.inner.changed();
+        Ok(())
+    }
+
+    pub fn discard(&self, id: &str) -> koma_restore::Result<()> {
+        self.inner.lock().store.discard(id)?;
+        self.inner.changed();
+        Ok(())
+    }
+
+    /// Removes every result of a book and stops its unfinished work. Originals were never
+    /// touched, so the book reads as it did before.
+    pub fn revert_book(&self, book: &str) -> koma_restore::Result<()> {
+        let mut state = self.inner.lock();
+        let batches: Vec<u64> = state
+            .books
+            .batches
+            .iter()
+            .filter(|(_, (b, _))| b == book)
+            .map(|(id, _)| *id)
+            .collect();
+        for batch in batches {
+            state.queue.cancel_batch(batch);
+        }
+        state.store.revert_book(book)?;
+        self.inner.save(&state);
+        drop(state);
+        self.inner.changed();
+        Ok(())
+    }
+
+    pub fn clear_previews(&self) -> koma_restore::Result<()> {
+        self.inner.lock().store.clear_previews()?;
+        self.inner.changed();
+        Ok(())
+    }
+
+    pub fn set_limit(&self, limit: Option<u64>) -> koma_restore::Result<()> {
+        self.inner.lock().store.set_limit(limit)?;
+        self.inner.changed();
+        Ok(())
+    }
+
+    /// Writes `pages` pages of a book in reading order to a new folder or CBZ: each accepted
+    /// result as stored, every other page as its original. Nothing is re-encoded.
+    pub fn export(
+        &self,
+        book: &str,
+        pages: usize,
+        target: &ExportTarget,
+    ) -> koma_restore::Result<ExportReport> {
+        let accepted: Vec<Option<PathBuf>> = (1..=pages)
+            .map(|p| self.accepted(book, p).map(|v| v.path))
+            .collect();
+        koma_restore::export::export(target, pages, |i| {
+            if let Some(path) = &accepted[i] {
+                return Ok(ExportItem {
+                    bytes: fs::read(path)?,
+                    extension: "png".into(),
+                    restored: true,
+                });
+            }
+            let bytes = (self.inner.source)(book, i + 1)?;
+            let extension = ::image::guess_format(&bytes)
+                .ok()
+                .and_then(|f| f.extensions_str().first().copied())
+                .unwrap_or("jpg")
+                .to_owned();
+            Ok(ExportItem {
+                bytes,
+                extension,
+                restored: false,
+            })
+        })
+    }
+
+    /// Asks the worker to stop after the page it is on; its result is still kept.
+    pub fn stop(&self) {
+        self.inner.lock().shutdown = true;
+        self.inner.wake.notify_all();
+    }
+
+    pub fn shutdown(&mut self) {
+        self.stop();
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+impl Drop for Pipeline {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+fn work(inner: Arc<Inner>) {
+    loop {
+        let mut state = inner.lock();
+        let (job, run) = loop {
+            if state.shutdown {
+                return;
+            }
+            if let Some(id) = next_runnable(&state.queue, inner.model.as_ref())
+                && let Ok(run) = state.queue.start(id)
+                && let Some(job) = state.queue.get(id).cloned()
+            {
+                break (job, run);
+            }
+            // Setup finishing has no event here, so look again now and then.
+            state = inner
+                .wake
+                .wait_timeout(state, std::time::Duration::from_secs(2))
+                .map_or_else(|e| e.into_inner().0, |(s, _)| s);
+        };
+        let visible = state.queue.priority(&job) == koma_restore::Priority::Visible;
+        let queued = state.books.sources.get(&job.id).cloned();
+        inner.save(&state);
+        drop(state);
+        inner.changed();
+        let outcome = process(&inner, &job, run, visible, queued.as_deref());
+        let mut state = inner.lock();
+        let still = matches!(
+            state.queue.get(job.id).map(|j| &j.state),
+            Some(JobState::Running { run: r, .. }) if *r == run
+        );
+        if still {
+            let _ = match outcome {
+                Ok(Outcome::Result(result)) => {
+                    match state.store.commit(&result.0, &result.1, Kind::Preview) {
+                        Ok(entry) => state.queue.finish(job.id, run, &entry.id),
+                        Err(_) => state.queue.fail(job.id, run, Failure::Storage.code(), true),
+                    }
+                }
+                Ok(Outcome::Skipped(skip)) => state.queue.skip(job.id, run, skip.code()),
+                Err(Failure::SourceChanged) => {
+                    if let Ok(bytes) = (inner.source)(&job.page.book, job.page.index as usize + 1) {
+                        let _ = state.store.drop_changed_source(&job.page, &digest(&bytes));
+                    }
+                    state
+                        .queue
+                        .fail(job.id, run, Failure::SourceChanged.code(), false)
+                }
+                Err(failure) => state
+                    .queue
+                    .fail(job.id, run, failure.code(), failure.retryable()),
+            };
+        }
+        inner.save(&state);
+        drop(state);
+        let _ = fs::remove_dir_all(inner.root.join("work").join(job.id.to_string()));
+        inner.changed();
+    }
+}
+
+enum Outcome {
+    Result(Box<(VariantKey, Raster)>),
+    Skipped(Skip),
+}
+
+/// Where and how one job's model steps run.
+struct Call<'a> {
+    inner: &'a Inner,
+    folder: &'a Path,
+    visible: bool,
+    stop: &'a dyn Fn() -> bool,
+}
+
+fn model_step(
+    call: &Call,
+    name: &str,
+    work: Work,
+    input: &Raster,
+    progress: &dyn Fn(f32),
+) -> Result<Raster, Failure> {
+    let Call {
+        inner,
+        folder,
+        visible,
+        stop,
+    } = *call;
+    fs::create_dir_all(folder).map_err(|_| Failure::Storage)?;
+    let source = folder.join(format!("{name}-in.png"));
+    let output = folder.join(format!("{name}-out.png"));
+    let png = input.encode_png().map_err(|_| Failure::Storage)?;
+    fs::write(&source, png).map_err(|_| Failure::Storage)?;
+    inner
+        .model
+        .run(work, &source, &output, visible, progress, stop)?;
+    let bytes = fs::read(&output).map_err(|_| Failure::ModelOutput)?;
+    let mut raster = Raster::decode(&bytes).map_err(|_| Failure::ModelOutput)?;
+    if raster.layout != input.layout {
+        raster = Raster::from_image(match input.layout.channels() {
+            1 => ::image::DynamicImage::ImageLuma8(raster.to_image().to_luma8()),
+            2 => ::image::DynamicImage::ImageLumaA8(raster.to_image().to_luma_alpha8()),
+            3 => ::image::DynamicImage::ImageRgb8(raster.to_image().to_rgb8()),
+            _ => ::image::DynamicImage::ImageRgba8(raster.to_image().to_rgba8()),
+        });
+    }
+    Ok(raster)
+}
+
+fn process(
+    inner: &Inner,
+    job: &koma_restore::Job,
+    run: u64,
+    visible: bool,
+    queued: Option<&str>,
+) -> Result<Outcome, Failure> {
+    let page = job.page.index as usize + 1;
+    let bytes = (inner.source)(&job.page.book, page).map_err(|_| Failure::SourceMissing)?;
+    let source = digest(&bytes);
+    if queued.is_some_and(|q| q != source) {
+        return Err(Failure::SourceChanged);
+    }
+    let recipe = &job.recipe;
+    let stop = || !inner.running(job.id, run);
+    let step = |done: f32| {
+        let mut state = inner.lock();
+        let _ = state.queue.progress(job.id, run, done);
+        drop(state);
+        inner.changed();
+    };
+    let mut raster = Raster::decode(&bytes).map_err(|_| Failure::Unreadable)?;
+    let folder = inner.root.join("work").join(job.id.to_string());
+    let call = Call {
+        inner,
+        folder: &folder,
+        visible,
+        stop: &stop,
+    };
+    let ops = recipe.ops();
+    let share = 1. / ops.len().max(1) as f32;
+    let mut masks = read_masks(&inner.root, &job.page);
+    if masks
+        .as_ref()
+        .is_some_and(|m| (m.width, m.height) != (raster.width, raster.height))
+    {
+        masks = None;
+    }
+    if masks.is_none() && recipe.enabled(Op::Detect) {
+        let found = koma_restore::Detector::new(recipe.detect.unwrap_or_default())
+            .detect(&raster)
+            .into_masks();
+        write_masks(&inner.root, &job.page, &found).map_err(|_| Failure::Storage)?;
+        masks = Some(found);
+    }
+    step(share);
+    let keyed = keyed_mask(masks.as_ref());
+    let mut changed = false;
+    if let Some(settings) = recipe.reconstruct
+        && let Some(mask) = masks
+            .as_ref()
+            .map(PageMasks::accepted)
+            .filter(|m| !m.is_empty())
+    {
+        let seed = settings.seed;
+        let mut part = 0;
+        let rebuilt = composite::reconstruct(
+            &raster,
+            &mask,
+            settings.context,
+            ModelSize::default(),
+            settings.feather,
+            |input, _| {
+                part += 1;
+                let out = model_step(
+                    &call,
+                    &format!("rebuild-{part}"),
+                    Work::Reconstruct { seed },
+                    input,
+                    &|p| step(share * (1. + p)),
+                )
+                .map_err(|f| koma_restore::Error::Invalid(f.code().into()))?;
+                Ok(
+                    if (out.width, out.height) == (input.width, input.height)
+                        || (out.width % input.width == 0 && out.height % input.height == 0)
+                    {
+                        out
+                    } else {
+                        out.resize(input.width, input.height)
+                    },
+                )
+            },
+        )
+        .map_err(|e| match e {
+            koma_restore::Error::Invalid(code) => {
+                Failure::from_code(&code).unwrap_or(Failure::ModelOutput)
+            }
+            _ => Failure::ModelOutput,
+        })?;
+        if let Some(rebuilt) = rebuilt {
+            raster = rebuilt;
+            changed = true;
+        }
+    }
+    if stop() {
+        return Err(Failure::WorkerStopped);
+    }
+    if let Some(settings) = recipe.deblur.filter(|d| d.strength > 0.) {
+        let (sharper, report) = deblur::deblur(&raster, &settings);
+        if sharper.data != raster.data {
+            raster = sharper;
+            changed = true;
+        }
+        let _ = report;
+    }
+    step(share * (ops.len().saturating_sub(1)) as f32);
+    if let Some(upscale) = recipe.upscale {
+        raster = model_step(
+            &call,
+            "enlarge",
+            Work::Upscale {
+                scale: upscale.scale.factor(),
+            },
+            &raster,
+            &|p| step(1. - share + share * p),
+        )?;
+        changed = true;
+    }
+    if !recipe.makes_pixels() {
+        return Ok(Outcome::Skipped(Skip::MasksOnly));
+    }
+    if !changed {
+        return Ok(Outcome::Skipped(Skip::Clean));
+    }
+    let key = VariantKey::new(
+        &source,
+        &job.page,
+        recipe,
+        keyed.as_ref(),
+        &inner.model.revisions(),
+    );
+    Ok(Outcome::Result(Box::new((key, raster))))
+}
+
+/// The runtime as the pipeline's model: one runtime job per step, polled until it settles.
+impl Model for super::Service {
+    fn run(
+        &self,
+        work: Work,
+        input: &Path,
+        output: &Path,
+        visible: bool,
+        progress: &dyn Fn(f32),
+        stop: &dyn Fn() -> bool,
+    ) -> Result<(), Failure> {
+        let work = match work {
+            Work::Reconstruct { seed } => super::Work::Decensor { seed },
+            Work::Upscale { scale } => super::Work::Upscale { scale },
+        };
+        let id = super::Service::run(
+            self,
+            super::Job {
+                input: input.to_path_buf(),
+                output: output.to_path_buf(),
+                work,
+                priority: if visible { 10 } else { 0 },
+            },
+        );
+        loop {
+            if stop() {
+                self.cancel(id);
+                return Err(Failure::WorkerStopped);
+            }
+            match self.job(id) {
+                Some(super::JobState::Done { .. }) => return Ok(()),
+                Some(super::JobState::Running { value, max }) if max > 0 => {
+                    progress(value as f32 / max as f32)
+                }
+                Some(super::JobState::Failed(issue)) => return Err(Failure::of(&issue.fault)),
+                Some(super::JobState::Cancelled) | None => return Err(Failure::WorkerStopped),
+                _ => {}
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+
+    fn ready(&self, op: Op) -> bool {
+        let status = self.status();
+        let feature = match op {
+            Op::Reconstruct => super::Feature::Decensor,
+            Op::Upscale => super::Feature::Upscale,
+            _ => return true,
+        };
+        status.setup == super::Setup::Ready
+            && status
+                .installed
+                .is_some_and(|i| i.features.contains(&feature))
+    }
+
+    fn revisions(&self) -> Revisions {
+        let status = self.status();
+        let mut revisions = Revisions::default();
+        if let Some(installed) = status.installed {
+            revisions
+                .models
+                .insert(Op::Reconstruct, installed.set.clone());
+            revisions.models.insert(Op::Upscale, installed.set.clone());
+            revisions.runtime = installed.id;
+        }
+        revisions
+    }
+}

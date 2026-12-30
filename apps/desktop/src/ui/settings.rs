@@ -1449,6 +1449,9 @@ impl Desk {
         if section == Section::Blocked {
             self.find_tags(cx);
         }
+        if section == Section::Enhancement {
+            self.restore.engine.wake();
+        }
         if section != Section::Accounts {
             return;
         }
@@ -1495,6 +1498,7 @@ impl Desk {
             Section::Library => self.library_page(cx),
             Section::Reading => self.reading_settings(cx),
             Section::Downloads => self.downloads_page(cx),
+            Section::Enhancement => self.enhance_settings(cx),
             Section::Blocked => column().child(self.rule_settings(cx)),
             Section::Privacy => self.privacy_page(cx),
             Section::Network => self.connection_settings(cx),

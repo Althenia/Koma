@@ -111,6 +111,9 @@ impl Upscaler {
 
 impl Desk {
     pub(super) fn displayed_image(&self, g: &Gallery, p: usize) -> Option<Arc<Image>> {
+        if let Some(restored) = self.restored_image(g, p) {
+            return Some(restored);
+        }
         let original = self.image(g, p)?;
         let sr = &self.reader.sr;
         if sr.preview

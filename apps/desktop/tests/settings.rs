@@ -1,7 +1,7 @@
 use koma_desktop::options::{Section, account_line, found, neighbor};
 
 #[test]
-fn settings_lists_the_ten_pages_of_the_design_in_order() {
+fn settings_lists_the_eleven_pages_of_the_design_in_order() {
     assert_eq!(
         Section::ALL.map(Section::label),
         [
@@ -10,6 +10,7 @@ fn settings_lists_the_ten_pages_of_the_design_in_order() {
             "Library",
             "Reading",
             "Downloads",
+            "Enhancement",
             "Blocked",
             "Privacy and lock",
             "Network",
@@ -24,6 +25,7 @@ fn searching_settings_finds_the_page_that_holds_them() {
     assert_eq!(found("  PROXY "), [Section::Network]);
     assert_eq!(found("backup"), [Section::Storage]);
     assert_eq!(found("nhentai"), [Section::Accounts]);
+    assert_eq!(found("mosaic"), [Section::Enhancement]);
     assert_eq!(found(""), Section::ALL);
     assert!(found("zzzz").is_empty());
 }

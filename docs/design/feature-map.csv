@@ -669,3 +669,70 @@ move-to-new,,New,"Move to folder list, New folder…",library,key:shift+f10;pres
 move-out,,New,"Move to folder list, Take out of",library,key:shift+f10;press:menu-folder,change,
 drop-*,,New,"Drag tray while a cover is dragged, a folder",library,,change,drag only
 drop-new,,New,"Drag tray while a cover is dragged, New folder",library,,change,drag only
+reader-enhance,,New,"Reader, This page, Enhance…",library,press:*-{url0};press:detail-read;key:o,change,
+reader-compare,,New,"Reader, This page, Compare with the original",library,press:*-{url0};press:detail-read;key:o,change,needs an enhanced page
+restore-scope,,New,"Reader, Enhance sheet: This page, range or whole book",library,press:*-{url0};press:detail-read;key:o;press:reader-enhance,change,
+restore-first,,New,"Reader, Enhance sheet, range: From page",library,press:*-{url0};press:detail-read;key:o;press:reader-enhance;press:restore-scope,change,
+restore-last,,New,"Reader, Enhance sheet, range: To page",library,press:*-{url0};press:detail-read;key:o;press:reader-enhance;press:restore-scope,change,
+restore-auto,,New,"Enhance sheet, Use Auto",library,press:*-{url0};press:detail-read;key:o;press:reader-enhance,change,
+restore-step-*,,New,"Enhance sheet, step switches",library,press:*-{url0};press:detail-read;key:o;press:reader-enhance,change,
+restore-strength,,New,"Enhance sheet, Deblur strength",library,press:*-{url0};press:detail-read;key:o;press:reader-enhance,change,
+restore-where,,New,"Enhance sheet, Deblur Local or Whole page",library,press:*-{url0};press:detail-read;key:o;press:reader-enhance,change,
+restore-scale,,New,"Enhance sheet, Enlarge 2× or 4×",library,press:*-{url0};press:detail-read;key:o;press:reader-enhance;press:restore-step-Upscale,change,
+restore-detect-only,,New,"Enhance sheet, Only find mosaics",library,press:*-{url0};press:detail-read;key:o;press:reader-enhance,change,
+restore-run,,New,"Enhance sheet, Enhance n pages",library,press:*-{url0};press:detail-read;key:o;press:reader-enhance,change,
+restore-remember,,New,"Enhance sheet, Remember for this book",library,press:*-{url0};press:detail-read;key:o;press:reader-enhance,change,
+restore-default,,New,"Enhance sheet, Use for all books",library,press:*-{url0};press:detail-read;key:o;press:reader-enhance,change,
+restore-close,,New,"Enhance sheet over details or Library, Close",library,key:shift+f10;press:menu-enhance,change,
+menu-enhance,,New,"Book menu, Enhance…",library,key:shift+f10,change,
+menu-enhanced,,New,"Book menu, Show enhanced pages",library,key:shift+f10,change,needs an enhanced page
+menu-revert,,New,"Book menu, Revert to originals",library,key:shift+f10,change,needs an enhanced page
+pick-enhance,,New,"Library, picked books bar, Enhance…",library,key:x,change,
+pick-clear,,New,"Library, picked books bar, Clear",library,key:x,change,
+setup-close,,New,"Setting up enhancement, Close",library,,change,needs a first run that downloads the runtime
+setup-pause,,New,"Setting up enhancement, Pause",library,,change,needs a first run that downloads the runtime
+setup-resume,,New,"Setting up enhancement, Resume",library,,change,needs a paused or failed setup
+setup-cancel,,New,"Setting up enhancement, Stop setup",library,,change,needs a first run that downloads the runtime
+setup-done,,New,"Setting up enhancement, Done",library,,change,needs a finished setup
+enhance-setup,,New,"Downloads, Enhancing, Show setup",library,,change,needs a running setup
+enhance-pause-*,,New,"Downloads, Enhancing, Pause",library,,change,needs enhancing work
+enhance-resume-*,,New,"Downloads, Enhancing, Resume",library,,change,needs paused enhancing work
+enhance-retry-*,,New,"Downloads, Enhancing, Retry failed",library,,change,needs a failed page
+enhance-compare-*,,New,"Downloads, Enhancing, Compare",library,,change,needs an enhanced page
+enhance-cancel-*,,New,"Downloads, Enhancing, Stop",library,,change,needs enhancing work
+settings-Enhancement,,New,"Settings, Enhancement",library,cmd+9,change,
+enhance-default-auto,,New,"Settings, Enhancement: Back to Auto",library,cmd+9;press:settings-Enhancement,change,needs a changed default recipe
+enhance-forget-books,,New,"Settings, Enhancement: Forget book recipes",library,cmd+9;press:settings-Enhancement,change,needs a book with its own recipe
+enhance-setup-now,,New,"Settings, Enhancement: Set up now",library,cmd+9;press:settings-Enhancement,change,
+enhance-repair,,New,"Settings, Enhancement: Check and repair",library,cmd+9;press:settings-Enhancement,change,needs an installed runtime
+enhance-unload,,New,"Settings, Enhancement: Free graphics memory",library,cmd+9;press:settings-Enhancement,change,needs an installed runtime
+enhance-remove,,New,"Settings, Enhancement: Remove runtime and models",library,cmd+9;press:settings-Enhancement,change,needs an installed runtime
+enhance-import,,New,"Settings, Enhancement: Add a downloaded model file…",library,cmd+9;press:settings-Enhancement,change,
+enhance-clear-previews,,New,"Settings, Enhancement: Clear previews",library,cmd+9;press:settings-Enhancement,change,needs stored previews
+enhance-limit,,New,"Settings, Enhancement: storage limit",library,cmd+9;press:settings-Enhancement,change,
+compare-back,,New,"Compare, Back to reading",library,,change,needs an enhanced page
+compare-fit,,New,"Compare, Fit",library,,change,needs an enhanced page
+compare-actual,,New,"Compare, Actual pixels",library,,change,needs an enhanced page
+compare-zoom-out,,New,"Compare, Zoom out",library,,change,needs an enhanced page
+compare-zoom-in,,New,"Compare, Zoom in",library,,change,needs an enhanced page
+compare-original,,New,"Compare, Original",library,,change,needs an enhanced page
+compare-mask,,New,"Compare, Mask",library,,change,needs an enhanced page
+compare-split,,New,"Compare, split handle",library,,change,needs an enhanced page
+compare-move,,New,"Compare tools, Move",library,,change,needs an enhanced page
+compare-add,,New,"Compare tools, Add to mask",library,,change,needs an enhanced page
+compare-erase,,New,"Compare tools, Erase from mask",library,,change,needs an enhanced page
+compare-exclude,,New,"Compare tools, Leave out or take in",library,,change,needs an enhanced page
+compare-expand,,New,"Compare tools, Expand the mask",library,,change,needs an enhanced page
+compare-undo,,New,"Compare tools, Undo",library,,change,needs an enhanced page
+compare-version-*,,New,"Compare, Versions list",library,,change,needs an enhanced page
+compare-include-*,,New,"Compare, uncertain area, Take in",library,,change,needs an enhanced page
+compare-leave-*,,New,"Compare, uncertain area, Leave out",library,,change,needs an enhanced page
+compare-seed,,New,"Compare, Seed",library,,change,needs an enhanced page
+compare-new-seed,,New,"Compare, New seed",library,,change,needs an enhanced page
+compare-rerun,,New,"Compare, Run this area again",library,,change,needs an enhanced page
+compare-discard,,New,"Compare, Discard",library,,change,needs an enhanced page
+compare-accept,,New,"Compare, Use this version",library,,change,needs an enhanced page
+compare-export,,New,"Compare, Export…",library,,change,needs an enhanced page
+compare-export-folder,,New,"Compare, Export to a new folder",library,,change,needs an enhanced page
+compare-export-cbz,,New,"Compare, Export as a CBZ file",library,,change,needs an enhanced page
+compare-revert,,New,"Compare, Revert this book to its originals",library,,change,needs an enhanced page

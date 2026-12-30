@@ -625,6 +625,7 @@ impl Desk {
                     .when(!open && !empty && !folders && !tags, |d| d.mt(px(-4.)))
                     .child(wall),
             )
+            .children(self.pick_bar(cx))
             .into_any_element()
     }
 

@@ -1,0 +1,231 @@
+//! Settings → Enhancement: the default recipe, what is installed, the graphics device and the
+//! space results take.
+
+use super::*;
+use engine::SetupView;
+use koma_desktop::restore::Feature;
+
+/// Storage limits a person can choose, in GiB. None means no limit.
+const LIMITS: [Option<u64>; 7] = [
+    None,
+    Some(2),
+    Some(5),
+    Some(10),
+    Some(20),
+    Some(50),
+    Some(100),
+];
+
+impl Desk {
+    fn limit_text(&self, limit: Option<u64>) -> String {
+        match limit {
+            None => self.tr("No limit").to_owned(),
+            Some(gib) => self.bytes(gib << 30),
+        }
+    }
+
+    pub(in crate::ui) fn enhance_settings(&self, cx: &Context<Self>) -> Div {
+        let t = self.theme();
+        let snap = &self.restore.engine.snapshot;
+        let saved = &self.restore.saved;
+        let overrides = saved.defaults.books.len();
+        let mut page = column()
+            .child(section_title("Default recipe", t))
+            .child(setting_row(
+                "Every book",
+                "Books with their own recipe keep it",
+                div()
+                    .child(steps_text(self, &saved.defaults.recipe))
+                    .into_any_element(),
+                t,
+            ));
+        if saved.defaults.recipe != Recipe::auto() {
+            page = page.child(setting_row(
+                "",
+                "",
+                self.button(
+                    cx,
+                    "enhance-default-auto",
+                    ButtonKind::Quiet,
+                    "Back to Auto",
+                    |s, _, cx| {
+                        s.restore.saved.defaults.recipe = Recipe::auto();
+                        s.save_restoration(cx);
+                    },
+                ),
+                t,
+            ));
+        }
+        if overrides > 0 {
+            page = page.child(setting_row(
+                "Books with their own recipe",
+                "",
+                row()
+                    .gap(px(16.))
+                    .child(div().child(overrides.to_string()))
+                    .child(self.button(
+                        cx,
+                        "enhance-forget-books",
+                        ButtonKind::Quiet,
+                        "Forget them",
+                        |s, _, cx| {
+                            s.restore.saved.defaults.books.clear();
+                            s.save_restoration(cx);
+                        },
+                    ))
+                    .into_any_element(),
+                t,
+            ));
+        }
+        page = page.child(section_title("Runtime and models", t));
+        page = page.child(setting_row(
+            "Graphics",
+            "",
+            div().child(self.device_line()).into_any_element(),
+            t,
+        ));
+        let state = match &snap.setup {
+            SetupView::NotInstalled => self.tr("Not installed").to_owned(),
+            SetupView::Working(_) => self.tr("Setting up…").to_owned(),
+            SetupView::Paused(_) => self.tr("Paused").to_owned(),
+            SetupView::Ready => self.tr("Verified").to_owned(),
+            SetupView::Failed(fault) => self.fault_text(fault),
+        };
+        page = page.child(setting_row(
+            "Runtime",
+            "Koma keeps its runtime and models in its own folder. Nothing is installed system-wide.",
+            meta(format!("{} · {state}", self.bytes(snap.runtime_bytes)), t).into_any_element(),
+            t,
+        ));
+        for (feature, label) in [
+            (Feature::Decensor, "Rebuilding mosaics"),
+            (Feature::Upscale, "Enlarging 2× and 4×"),
+        ] {
+            let on = snap.features.contains(&feature);
+            page = page.child(setting_row(
+                label,
+                "",
+                meta(if on { "Installed" } else { "Not installed" }, t).into_any_element(),
+                t,
+            ));
+        }
+        for fault in [&snap.blocker, &snap.unsupported].into_iter().flatten() {
+            page = page.child(told(self.fault_text(fault), t).py(px(6.)));
+        }
+        let mut setup = row().gap(px(20.)).flex_wrap().py(px(10.));
+        let installed = snap.features.clone();
+        if installed.len() < 2 {
+            setup = setup.child(self.action(
+                cx,
+                "enhance-setup-now",
+                ButtonKind::Secondary,
+                Icon::Download,
+                "Set up now",
+                |s, _, cx| {
+                    let all = vec![Feature::Decensor, Feature::Upscale];
+                    s.restore.wanted = all.clone();
+                    s.restore.engine.send(Request::Provision(all));
+                    s.restore.setup_open = true;
+                    cx.notify();
+                },
+            ));
+        }
+        if !installed.is_empty() {
+            setup = setup
+                .child(self.button(
+                    cx,
+                    "enhance-repair",
+                    ButtonKind::Quiet,
+                    "Check and repair",
+                    move |s, _, _| s.restore.engine.send(Request::Provision(installed.clone())),
+                ))
+                .child(self.button(
+                    cx,
+                    "enhance-unload",
+                    ButtonKind::Quiet,
+                    "Free graphics memory",
+                    |s, _, _| s.restore.engine.send(Request::Unload),
+                ))
+                .child(self.button(
+                    cx,
+                    "enhance-remove",
+                    ButtonKind::Danger,
+                    "Remove runtime and models",
+                    |s, _, _| s.restore.engine.send(Request::RemoveRuntime),
+                ));
+        }
+        setup = setup.child(self.button(
+            cx,
+            "enhance-import",
+            ButtonKind::Quiet,
+            "Add a downloaded model file…",
+            |s, _, cx| s.pick_model_file(cx),
+        ));
+        page = page.child(setup);
+        let disk = snap.disk;
+        let limit = disk.limit.map(|b| b >> 30);
+        page = page
+            .child(section_title("Storage", t))
+            .child(setting_row(
+                "Accepted pages",
+                "Kept until you revert a book",
+                div().child(self.bytes(disk.accepted)).into_any_element(),
+                t,
+            ))
+            .child(setting_row(
+                "Previews",
+                "Versions you did not accept. Removed first when space runs short",
+                row()
+                    .gap(px(16.))
+                    .child(div().child(self.bytes(disk.previews)))
+                    .when(disk.previews > 0, |d| {
+                        d.child(self.button(cx, "enhance-clear-previews", ButtonKind::Quiet, "Clear", |s, _, _| {
+                            s.restore.engine.send(Request::ClearPreviews)
+                        }))
+                    })
+                    .into_any_element(),
+                t,
+            ))
+            .child(setting_row(
+                "Limit",
+                "Previews over the limit are removed, oldest first. Accepted pages are never removed",
+                self.stepper(cx, "enhance-limit", self.limit_text(disk.limit), move |s, delta, _, _| {
+                    let at = LIMITS.iter().position(|l| *l == limit).unwrap_or(0) as i32;
+                    let next = (at + delta).clamp(0, LIMITS.len() as i32 - 1) as usize;
+                    let chosen = LIMITS[next].map(|gib| gib << 30);
+                    s.restore.engine.snapshot.disk.limit = chosen;
+                    s.restore.engine.send(Request::Limit(chosen));
+                }),
+                t,
+            ));
+        if let Some(free) = disk.free {
+            page = page.child(setting_row(
+                "Free on this disk",
+                "",
+                div().child(self.bytes(free)).into_any_element(),
+                t,
+            ));
+        }
+        page
+    }
+
+    fn pick_model_file(&mut self, cx: &mut Context<Self>) {
+        let picker = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(self.tr("Choose the downloaded model file").into()),
+        });
+        cx.spawn(async move |view, cx| {
+            if let Ok(Ok(Some(mut paths))) = picker.await
+                && paths.len() == 1
+            {
+                let _ = view.update(cx, |s, cx| {
+                    s.restore.engine.send(Request::ImportFile(paths.remove(0)));
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+}

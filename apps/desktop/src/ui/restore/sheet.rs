@@ -1,0 +1,367 @@
+//! The enhance sheet: which pages, Auto or chosen steps, and what the run will cost.
+
+use super::*;
+use koma_restore::{Op, Preset, Scale, Scope};
+use plan::Step;
+
+impl Desk {
+    fn sheet_pages(&self, sheet: &Sheet) -> usize {
+        sheet
+            .books
+            .iter()
+            .map(|g| sheet.target.pages(g.pages).len())
+            .sum()
+    }
+    fn sheet_bytes(&self, sheet: &Sheet) -> u64 {
+        let sizes = sheet.books.iter().flat_map(|g| {
+            sheet
+                .target
+                .pages(g.pages)
+                .into_iter()
+                .map(|p| self.image_size(g, p).unwrap_or(plan::TYPICAL))
+                .collect::<Vec<_>>()
+        });
+        plan::estimate(&sheet.recipe, sizes)
+    }
+    fn edit_sheet(&mut self, f: impl FnOnce(&mut Sheet)) {
+        if let Some(sheet) = self.restore.sheet.as_mut() {
+            f(sheet);
+        }
+        self.restore.notice.clear();
+    }
+
+    fn scope_rows(&self, sheet: &Sheet, cx: &Context<Self>) -> Option<AnyElement> {
+        let g = sheet.books.first().filter(|_| sheet.seat == Seat::Reader)?;
+        let t = self.theme();
+        let total = g.pages;
+        let page = self.page.clamp(1, total.max(1));
+        let range = match sheet.target {
+            Target::Range(a, b) => (a, b),
+            _ => {
+                let pages = self.screen_pages(g, page);
+                let first = pages.first().copied().unwrap_or(page);
+                (first, (first + 6).min(total))
+            }
+        };
+        let chosen = match sheet.target {
+            Target::Page(_) => 0,
+            Target::Range(..) => 1,
+            _ => 2,
+        };
+        let labels: Vec<SharedString> = vec![
+            self.tr("This page").into(),
+            self.tr("Pages {first}–{last}")
+                .replace("{first}", &range.0.to_string())
+                .replace("{last}", &range.1.to_string())
+                .into(),
+            self.tr("Whole book").into(),
+        ];
+        let mut area = column().child(setting_row(
+            "Pages",
+            "",
+            self.segmented(cx, "restore-scope", &labels, chosen, move |s, i, _, _| {
+                s.edit_sheet(|sheet| {
+                    sheet.target = match i {
+                        0 => Target::Page(page),
+                        1 => Target::Range(range.0, range.1).settled(total),
+                        _ => Target::Book,
+                    }
+                })
+            }),
+            t,
+        ));
+        if let Target::Range(a, b) = sheet.target {
+            let end = |first: bool| {
+                move |s: &mut Desk, delta: i32, _: &mut Window, _: &mut Context<Desk>| {
+                    s.edit_sheet(|sheet| {
+                        let (mut a, mut b) = (a, b);
+                        let v = if first { &mut a } else { &mut b };
+                        *v = (*v as i64 + i64::from(delta)).clamp(1, total as i64) as usize;
+                        if first {
+                            b = b.max(a);
+                        } else {
+                            a = a.min(b);
+                        }
+                        sheet.target = Target::Range(a, b);
+                    })
+                }
+            };
+            area = area.child(setting_row(
+                "From page",
+                "",
+                self.stepper(cx, "restore-first", a.to_string(), end(true)),
+                t,
+            ));
+            area = area.child(setting_row(
+                "To page",
+                "",
+                self.stepper(cx, "restore-last", b.to_string(), end(false)),
+                t,
+            ));
+        }
+        Some(area.into_any_element())
+    }
+
+    fn step_rows(&self, sheet: &Sheet, cx: &Context<Self>) -> Div {
+        let t = self.theme();
+        let r = &sheet.recipe;
+        let auto = r.preset == Preset::Auto;
+        let mut area = column().child(setting_row(
+            "Auto",
+            "Finds mosaics, rebuilds the confident ones and removes blur only where it measures",
+            self.button(
+                cx,
+                "restore-auto",
+                if auto {
+                    ButtonKind::Selected
+                } else {
+                    ButtonKind::Secondary
+                },
+                if auto { "In use" } else { "Use Auto" },
+                |s, _, _| s.edit_sheet(|sheet| sheet.recipe = Recipe::auto()),
+            ),
+            t,
+        ));
+        for step in Step::ALL {
+            let on = r.enabled(step.op());
+            let control = self.switch(
+                cx,
+                format!("restore-step-{step:?}"),
+                step.label(),
+                on,
+                move |s, _, _| {
+                    s.edit_sheet(|sheet| sheet.recipe = plan::toggle(&sheet.recipe, step, !on))
+                },
+            );
+            area = area.child(setting_row(step.label(), step.hint(), control, t));
+            if step == Step::Deblur && on {
+                let strength = plan::strength(r);
+                let local = r.deblur.is_some_and(|d| d.scope == Scope::Local);
+                area = area.child(setting_row(
+                    "Strength",
+                    "",
+                    self.stepper(
+                        cx,
+                        "restore-strength",
+                        format!("{}%", strength * 10),
+                        move |s, delta, _, _| {
+                            s.edit_sheet(|sheet| {
+                                sheet.recipe = plan::set_strength(&sheet.recipe, strength + delta)
+                            })
+                        },
+                    ),
+                    t,
+                ));
+                area = area.child(setting_row(
+                    "Where",
+                    "Local keeps sharp parts of the page as they are",
+                    self.segmented(
+                        cx,
+                        "restore-where",
+                        &[self.tr("Local").into(), self.tr("Whole page").into()],
+                        usize::from(!local),
+                        |s, i, _, _| {
+                            s.edit_sheet(|sheet| {
+                                sheet.recipe = plan::set_local(&sheet.recipe, i == 0)
+                            })
+                        },
+                    ),
+                    t,
+                ));
+            }
+            if step == Step::Upscale && on {
+                let four = r.upscale.is_some_and(|u| u.scale == Scale::X4);
+                area = area.child(setting_row(
+                    "Size",
+                    "",
+                    self.segmented(
+                        cx,
+                        "restore-scale",
+                        &["2×".into(), "4×".into()],
+                        usize::from(four),
+                        |s, i, _, _| {
+                            s.edit_sheet(|sheet| {
+                                sheet.recipe = plan::set_scale(
+                                    &sheet.recipe,
+                                    if i == 0 { Scale::X2 } else { Scale::X4 },
+                                )
+                            })
+                        },
+                    ),
+                    t,
+                ));
+            }
+        }
+        let only = plan::detect_only(r);
+        area.child(div().pt(px(10.)).child(self.check(
+            cx,
+            "restore-detect-only",
+            "Only find mosaics, change no pixels",
+            only,
+            move |s, _, _| {
+                s.edit_sheet(|sheet| {
+                    sheet.recipe = if only {
+                        Recipe::auto()
+                    } else {
+                        Recipe::detect_only()
+                    }
+                })
+            },
+        )))
+    }
+
+    fn summary(&self, sheet: &Sheet) -> Div {
+        let t = self.theme();
+        let pages = self.sheet_pages(sheet);
+        let bytes = self.sheet_bytes(sheet);
+        let line = |label: &'static str, value: String| {
+            row()
+                .justify_between()
+                .gap(px(16.))
+                .py(px(3.))
+                .child(div().text_color(rgb(t.second)).child(self.tr(label)))
+                .child(div().min_w_0().text_right().child(value))
+        };
+        let storage = if bytes == 0 {
+            self.tr("Masks only").to_owned()
+        } else {
+            self.tr("About {size}")
+                .replace("{size}", &self.bytes(bytes))
+        };
+        column()
+            .mt(px(16.))
+            .py(px(10.))
+            .border_t_1()
+            .border_b_1()
+            .border_color(rgb(t.rule))
+            .child(line("Recipe", steps_text(self, &sheet.recipe)))
+            .child(line(
+                "Pages",
+                if pages == 1 {
+                    self.tr("1 page").to_owned()
+                } else {
+                    self.tr("{n} pages").replace("{n}", &pages.to_string())
+                },
+            ))
+            .child(line("On this device", storage))
+            .child(line("Graphics", self.device_line()))
+            .when(sheet.recipe.enabled(Op::Reconstruct), |d| {
+                d.child(
+                    div()
+                        .pt(px(6.))
+                        .text_color(rgb(t.amber))
+                        .child(self.tr("Rebuilt areas are generated. They approximate what the mosaic hid and are labeled in the comparison view.")),
+                )
+            })
+    }
+
+    fn sheet_actions(&self, sheet: &Sheet, cx: &Context<Self>) -> Div {
+        let pages = self.sheet_pages(sheet);
+        let go = if plan::detect_only(&sheet.recipe) {
+            self.tr("Find mosaics on {n} pages")
+        } else {
+            self.tr("Enhance {n} pages")
+        }
+        .replace("{n}", &pages.to_string());
+        let ready = pages > 0 && !sheet.recipe.is_noop();
+        let mut actions = row().flex_wrap().gap_x(px(20.)).gap_y(px(6.)).mt(px(18.));
+        if ready {
+            actions = actions.child(self.action(
+                cx,
+                "restore-run",
+                ButtonKind::Primary,
+                Icon::Play,
+                go,
+                |s, w, cx| s.run_sheet(w, cx),
+            ));
+        } else {
+            actions = actions.child(meta("Choose at least one step", self.theme()));
+        }
+        if sheet.books.len() == 1 {
+            actions = actions.child(self.button(
+                cx,
+                "restore-remember",
+                ButtonKind::Quiet,
+                "Remember for this book",
+                |s, _, cx| s.remember_for_book(cx),
+            ));
+        }
+        actions.child(self.button(
+            cx,
+            "restore-default",
+            ButtonKind::Quiet,
+            "Use for all books",
+            |s, _, cx| s.make_default(cx),
+        ))
+    }
+
+    fn sheet_body(&self, sheet: &Sheet, cx: &Context<Self>) -> Div {
+        let t = self.theme();
+        let mut body = column();
+        if let Some(scope) = self.scope_rows(sheet, cx) {
+            body = body.child(scope);
+        }
+        body = body
+            .child(self.step_rows(sheet, cx))
+            .child(self.summary(sheet))
+            .child(self.sheet_actions(sheet, cx));
+        if !self.restore.notice.is_empty() {
+            body = body.child(told(self.restore.notice.clone(), t).mt(px(10.)));
+        }
+        body.child(meta("Stays on this device. Pages are never uploaded.", t).mt(px(14.)))
+    }
+
+    /// The sheet beside the reader.
+    pub(in crate::ui) fn enhance_panel(&self, cx: &Context<Self>) -> AnyElement {
+        match &self.restore.sheet {
+            Some(sheet) => self.side_panel(cx, "Enhance", self.sheet_body(sheet, cx)),
+            None => self.side_panel(cx, "Enhance", column()),
+        }
+    }
+
+    /// The sheet over details or the library.
+    pub(super) fn sheet_card(&self, sheet: &Sheet, cx: &Context<Self>) -> Div {
+        let t = self.theme();
+        let title = match sheet.books.as_slice() {
+            [g] => self.book_title(g),
+            books => self
+                .tr("{n} books")
+                .replace("{n}", &books.len().to_string()),
+        };
+        column()
+            .child(
+                row()
+                    .flex_none()
+                    .justify_between()
+                    .pt(px(20.))
+                    .px(px(28.))
+                    .child(heading("Enhance", 24.))
+                    .child(self.icon_button(
+                        cx,
+                        "restore-close",
+                        Icon::Close,
+                        "Close",
+                        |s, w, cx| {
+                            s.close_restoration(w, cx);
+                        },
+                    )),
+            )
+            .child(
+                div()
+                    .px(px(28.))
+                    .text_color(rgb(t.second))
+                    .truncate()
+                    .child(title),
+            )
+            .child(
+                div()
+                    .id("restore-sheet")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px(px(28.))
+                    .pb(px(22.))
+                    .child(self.sheet_body(sheet, cx)),
+            )
+    }
+}

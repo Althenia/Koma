@@ -54,7 +54,7 @@ impl Desk {
             .collect::<Vec<_>>()
             .join(", ")
     }
-    pub(super) fn reader_choice(
+    pub(in crate::ui) fn reader_choice(
         &self,
         cx: &Context<Self>,
         id: &'static str,
@@ -431,7 +431,7 @@ impl Desk {
             .child(self.seek_bar(g, cx))
             .into_any_element()
     }
-    pub(super) fn side_panel(
+    pub(in crate::ui) fn side_panel(
         &self,
         cx: &Context<Self>,
         title: &'static str,

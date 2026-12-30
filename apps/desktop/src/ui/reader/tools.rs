@@ -364,6 +364,19 @@ impl Desk {
         if loaded && free {
             items.push(item("reader-share", "Share", Self::share_image));
         }
+        if restore::on_device(self, g) {
+            items.push(MenuItem::rule());
+            items.push(item("reader-enhance", "Enhance…", |s, w, cx| {
+                s.enhance_in_reader(w, cx)
+            }));
+            if self.restore.engine.has_page(&g.url, page) {
+                items.push(item(
+                    "reader-compare",
+                    "Compare with the original",
+                    move |s, _, cx| s.open_compare(page, cx),
+                ));
+            }
+        }
         items.push(MenuItem::rule());
         if loaded && free {
             items.push(

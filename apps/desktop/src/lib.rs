@@ -26,6 +26,10 @@ pub mod queue;
 pub mod resolution;
 #[cfg(any(windows, target_os = "macos"))]
 pub mod restore;
+#[path = "ui/restore/lens.rs"]
+pub mod restore_lens;
+#[path = "ui/restore/plan.rs"]
+pub mod restore_plan;
 pub mod saving;
 #[cfg(any(windows, target_os = "macos"))]
 pub mod stand_in;

@@ -844,7 +844,7 @@ impl Desk {
             self.status.clear();
             return;
         }
-        if self.close_layer(w, cx) {
+        if self.close_layer(w, cx) || self.close_restoration(w, cx) {
             return;
         }
         self.exit_prompt = None;
@@ -916,6 +916,10 @@ impl Desk {
                 .iter()
                 .any(|context| context.contains("Menu"))
         {
+            return;
+        }
+        if !self.palette && self.page > 0 && self.compare_key(e, cx) {
+            cx.stop_propagation();
             return;
         }
         if !self.palette && self.capture_reader_key(e, w, cx) {

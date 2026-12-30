@@ -17,6 +17,7 @@ mod platform;
 mod provider_view;
 mod reader;
 mod records;
+mod restore;
 mod settings;
 mod shell;
 mod sources;
@@ -173,6 +174,7 @@ struct Desk {
     reader: reader::Reader,
     media: media::Media,
     transfers: downloads::Transfers,
+    restore: restore::Restoration,
     storage: storage::Storage,
     import: import::Import,
     records: records::Records,
@@ -311,6 +313,7 @@ impl Desk {
             reader: reader::Reader::new(cx),
             media: media::Media::new(&tx),
             transfers: downloads::Transfers::new(cx),
+            restore: restore::Restoration::new(),
             storage: Default::default(),
             import: import::Import::new(),
             records: records::Records::new(cx),
@@ -487,11 +490,13 @@ impl Desk {
     }
     fn prepare_close(&mut self, w: &Window, cx: &mut Context<Self>) -> bool {
         if self.protected {
+            self.restore.engine.shutdown();
             return true;
         }
         platform::remember(&mut self.lib, w, cx);
         self.save();
         if self.writer.finish(&self.lib) || platform::discard_changes(w) {
+            self.restore.engine.shutdown();
             return true;
         }
         self.save_error = true;
@@ -755,6 +760,11 @@ impl Render for Desk {
             .bg(rgb(t.ground))
             .track_focus(&self.focus)
             .capture_key_down(cx.listener(Self::handle_key))
+            .on_key_up(cx.listener(|s, e: &KeyUpEvent, _, cx| {
+                if s.compare_key_up(&e.keystroke.key) {
+                    cx.notify();
+                }
+            }))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::begin_press))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::finish_press))
             .on_drag_move(cx.listener(Self::drag_files))
@@ -764,6 +774,7 @@ impl Render for Desk {
             return base.child(self.render_lock(w, cx));
         }
         self.begin_pictures(w, cx);
+        self.watch_restoration(cx);
         if self.lib.privacy && !w.is_window_active() {
             self.suspend_reader();
             return base
@@ -786,6 +797,7 @@ impl Render for Desk {
             base = base.child(self.render_frame(w, cx)).children(flying);
         }
         base = base.children(self.cover_layer(w, cx));
+        base = base.children(self.restoration_layer(cx));
         let opacity = self.layer_opacity(w, cx);
         if self.palette || opacity > 0. {
             base = base.child(self.render_palette(opacity, cx));

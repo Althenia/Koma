@@ -966,6 +966,7 @@ impl Desk {
             screen = screen.child(self.book_band(w, cx));
         }
         if !local {
+            screen = screen.children(self.enhancing_section(cx));
             screen = screen.child(self.state_facets(cx));
         }
         let status = self

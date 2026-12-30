@@ -180,7 +180,7 @@ impl Desk {
             Some(open) => open.url == g.url,
             None => {
                 let shelf = &self.shelves[self.tab];
-                shelf.marked && shelf.selected == index
+                shelf.marked && shelf.selected == index || self.picked(&g.url)
             }
         }
     }
@@ -222,6 +222,14 @@ impl Desk {
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |s, e: &MouseDownEvent, w, c| {
+                let m = e.modifiers;
+                if m.platform || m.control || m.shift {
+                    s.pick_cards(index, m.shift);
+                    s.collections.hold = None;
+                    s.collections.held = true;
+                    c.notify();
+                    return;
+                }
                 let (tab, start) = (s.tab, e.position);
                 let timer = c.background_executor().timer(Duration::from_millis(550));
                 s.collections.held = false;

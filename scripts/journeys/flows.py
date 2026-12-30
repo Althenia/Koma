@@ -534,6 +534,62 @@ def quitting_right_after_a_change_keeps_it(work, binary, views):
         world.capture(views / "after-quit.png")
 
 
+@flow
+def pages_are_enhanced_from_the_reader_details_and_a_library_selection(work, binary, views):
+    """Every way into enhancing, at the sizes the brief names, in both themes, mostly by keyboard.
+    Setup starts for real and is stopped at once; no model runs here."""
+    local = 2
+    for dark in (True, False):
+        theme = "dark" if dark else "light"
+        with opened(work, binary, dark=dark) as (world, _):
+            for width, height in ((1366, 768), (800, 600)):
+                size = "x".join(map(str, world.resize(width, height)))
+                world.key("cmd+4")
+                world.press(f"book-*-{world.url(local)}")
+                world.press("detail-read")
+                world.until(lambda: world.find("reader-*"), "the reader does not open")
+                world.key("o")
+                world.press("reader-enhance")
+                world.until(lambda: world.find("restore-run"), "Enhance… opens no sheet")
+                for step in ("Detect", "Reconstruct", "Deblur", "Upscale"):
+                    assert world.find(f"restore-step-{step}"), f"the sheet has no {step} switch"
+                world.capture(views / f"enhance-sheet-{size}-{theme}.png")
+                world.press("restore-step-Upscale")
+                world.until(lambda: world.find("restore-scale-*"), "turning on Enlarge offers no size")
+                world.capture(views / f"enhance-sheet-upscale-{size}-{theme}.png")
+                world.tab_to("restore-run")
+                world.key("enter")
+                world.until(lambda: world.find("setup-cancel") or world.find("setup-done"),
+                            "running with nothing installed does not offer setup", 15)
+                world.capture(views / f"enhance-setup-{size}-{theme}.png")
+                if world.find("setup-cancel"):
+                    world.press("setup-cancel")
+                world.press("reader-back")
+                world.key("escape")
+                world.key("cmd+5")
+                world.until(lambda: world.find("enhance-cancel-*") or world.find("enhance-pause-*"),
+                            "Downloads shows no enhancing work")
+                world.capture(views / f"enhance-jobs-{size}-{theme}.png")
+                for cancel in world.find("enhance-cancel-*"):
+                    world.press(cancel["id"])
+                world.key("cmd+9")
+                world.press("settings-Enhancement")
+                world.until(lambda: world.find("enhance-limit-*"), "Settings has no enhancement page")
+                world.capture(views / f"enhance-settings-{size}-{theme}.png")
+                world.key("cmd+4")
+                world.tab_to(f"book-*-{world.url(local)}")
+                world.key("x")
+                world.until(lambda: world.find("pick-enhance"), "X picks no book")
+                world.capture(views / f"enhance-picked-{size}-{theme}.png")
+                world.press("pick-enhance")
+                world.until(lambda: world.find("restore-close"), "the picked books open no sheet")
+                world.capture(views / f"enhance-books-{size}-{theme}.png")
+                world.key("escape")
+                world.key("escape")
+                assert not world.find("pick-enhance"), "Esc does not clear the picked books"
+    return "pass", "no model ran: compare, accept and export need an installed runtime"
+
+
 SECRETS = dict(member="7314159", password="f00dfacecafe", igneous="0ddba11")
 
 

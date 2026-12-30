@@ -991,6 +991,23 @@ impl Desk {
         self.save();
     }
 
+    /// Picks books for enhancing together: one, or with `run` all from the last one picked.
+    fn pick_cards(&mut self, index: usize, run: bool) {
+        let (from, add) = match self.pick_anchor().filter(|_| run) {
+            Some(anchor) => (anchor.min(index), true),
+            None => (index, false),
+        };
+        let to = if run {
+            self.pick_anchor().unwrap_or(index).max(index)
+        } else {
+            index
+        };
+        let books = (from..=to)
+            .filter_map(|i| self.book_at(i).map(|g| g.url.clone()))
+            .collect();
+        self.pick_books(index, books, add);
+    }
+
     fn card_key(
         &mut self,
         index: usize,
@@ -1003,8 +1020,12 @@ impl Desk {
         let menu = key == "f10" && mods.shift || key == "menu";
         let copy = key == "c" && (mods.control || mods.platform);
         let plain = mods == Modifiers::default();
-        if e.is_held || !(menu || copy || plain && matches!(key, "v" | "l")) {
+        if e.is_held || !(menu || copy || plain && matches!(key, "v" | "l" | "x")) {
             return false;
+        }
+        if key == "x" {
+            self.pick_cards(index, false);
+            return true;
         }
         if menu {
             self.card_menu(index, None, w, cx);
