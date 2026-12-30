@@ -819,3 +819,232 @@ fn a_finished_image_is_published_whole_and_replaces_an_older_one() {
         .collect();
     assert_eq!(names, vec![std::ffi::OsString::from("p.png")]);
 }
+
+// ---------------------------------------------------------------- detection
+
+const HENTAI_SHA256: &str = "78760b67b3ed4c19ba6608d8c08b5f091630b89b1d08f91a56ee839e2a6d4345";
+
+#[test]
+fn every_profile_installs_the_pinned_hent_ai_detector_with_detection() {
+    for profile in &manifest::embedded().profiles {
+        assert!(
+            profile.features().contains(&Feature::Detect),
+            "{}",
+            profile.id
+        );
+        let detector = &profile.detect[0];
+        assert_eq!(
+            (detector.id.as_str(), detector.sha256.as_str()),
+            ("hentai-mrcnn-268", HENTAI_SHA256)
+        );
+        let files: Vec<_> = profile.models_for(&[Feature::Detect]).collect();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].dest, "koma_detect/hentai-mrcnn-268.onnx");
+        assert_eq!(files[0].artifact.sha256, HENTAI_SHA256);
+        assert_eq!(files[0].artifact.size, 254_262_335);
+        assert!(files[0].artifact.url.starts_with(
+            "https://huggingface.co/vadik82/censor-mrcnn-onnx/resolve/30b3c4f08810e2c4b3b0fc39fc6d522d930b64fa/"
+        ));
+        // ONNX Runtime comes with the base runtime: the CUDA 13 build next to the cu132
+        // torch, the plain build elsewhere.
+        let runtime: Vec<_> = profile
+            .wheels
+            .iter()
+            .filter(|w| w.name.starts_with("onnxruntime"))
+            .map(|w| w.name.as_str())
+            .collect();
+        let gpu = profile.id == "windows-x64-cuda";
+        assert_eq!(runtime.len(), 1, "{}", profile.id);
+        assert_eq!(
+            runtime[0].starts_with("onnxruntime_gpu-1.32.0"),
+            gpu,
+            "{}",
+            profile.id
+        );
+        assert!(runtime[0].contains("1.32.0"));
+    }
+    assert!(
+        manifest::embedded()
+            .notices
+            .iter()
+            .any(|n| n.license == "MIT" && n.component.contains("hent-AI"))
+    );
+}
+
+#[test]
+fn a_detector_without_its_model_file_is_refused() {
+    let key = key();
+    let mut manifest = sample(5);
+    manifest.profiles[0].detect[0].sha256 = "0".repeat(64);
+    let (bytes, signature) = signed(&manifest, &key);
+    assert!(matches!(
+        manifest::accept(&bytes, &signature, &public(&key), None, "0.4.0-alpha.5"),
+        Err(Refusal::Malformed(_))
+    ));
+}
+
+#[test]
+fn the_detect_graph_names_the_pinned_file_its_hash_and_the_floor() {
+    let profile = &manifest::embedded().profiles[1];
+    let graph = graph::detect(&profile.detect[0], "in.png", "out.json", 0.05).unwrap();
+    let node = &graph["1"];
+    assert_eq!(node["class_type"], "KomaDetect");
+    let inputs = &node["inputs"];
+    assert_eq!(inputs["model"], "hentai-mrcnn-268.onnx");
+    assert_eq!(inputs["model_id"], "hentai-mrcnn-268");
+    assert_eq!(inputs["sha256"], HENTAI_SHA256);
+    assert_eq!(inputs["floor"], 0.05);
+    assert_eq!(
+        (inputs["name"].as_str(), inputs["output"].as_str()),
+        (Some("in.png"), Some("out.json"))
+    );
+    assert!(graph::required_nodes().contains(&"KomaDetect".to_owned()));
+}
+
+fn mask(path: &Path, width: u32, height: u32) {
+    image::GrayImage::from_pixel(width, height, image::Luma([255]))
+        .save(path)
+        .unwrap();
+}
+
+fn produced_detection(folder: &Path, regions: &[(&str, f64, [u32; 4])]) -> std::path::PathBuf {
+    let regions: Vec<serde_json::Value> = regions
+        .iter()
+        .enumerate()
+        .map(|(k, (class, score, [x, y, w, h]))| {
+            let name = format!("koma-1-7-{k}.png");
+            mask(&folder.join(&name), *w, *h);
+            serde_json::json!({"class": class, "score": score,
+                "bounds": {"x": x, "y": y, "width": w, "height": h}, "mask": name})
+        })
+        .collect();
+    let path = folder.join("koma-1-7.json");
+    fs::write(
+        &path,
+        serde_json::json!({"model": "hentai-mrcnn-268", "revision": HENTAI_SHA256,
+            "width": 100, "height": 80, "regions": regions})
+        .to_string(),
+    )
+    .unwrap();
+    path
+}
+
+#[test]
+fn a_detection_is_published_with_its_masks_renamed_beside_it() {
+    use koma_desktop::restore::detect::publish_detection;
+    let work = TempDir::new().unwrap();
+    let pages = TempDir::new().unwrap();
+    let output = pages.path().join("out").join("p01.json");
+    // An earlier result of the same page had three masks.
+    fs::create_dir_all(output.parent().unwrap()).unwrap();
+    for k in 0..3 {
+        fs::write(output.with_file_name(format!("p01-{k}.png")), b"old").unwrap();
+    }
+    let produced = produced_detection(
+        work.path(),
+        &[
+            ("mosaic", 0.97, [10, 20, 30, 40]),
+            ("bar", 0.06, [0, 0, 100, 80]),
+        ],
+    );
+    let detection = publish_detection(
+        &produced,
+        &output,
+        (100, 80),
+        "hentai-mrcnn-268",
+        HENTAI_SHA256,
+    )
+    .unwrap();
+    assert_eq!(detection.regions.len(), 2);
+    assert_eq!(detection.regions[0].mask, "p01-0.png");
+    assert_eq!(detection.regions[1].mask, "p01-1.png");
+    let written: koma_desktop::restore::Detection =
+        serde_json::from_str(&fs::read_to_string(&output).unwrap()).unwrap();
+    assert_eq!(written, detection);
+    assert_eq!(written.regions[0].class, "mosaic");
+    assert_eq!(written.regions[0].bounds.width, 30);
+    assert_eq!(
+        image::image_dimensions(output.with_file_name("p01-0.png")).unwrap(),
+        (30, 40)
+    );
+    assert_eq!(
+        image::image_dimensions(output.with_file_name("p01-1.png")).unwrap(),
+        (100, 80)
+    );
+    assert!(
+        !output.with_file_name("p01-2.png").exists(),
+        "a stale mask stayed"
+    );
+    let mut names: Vec<_> = fs::read_dir(output.parent().unwrap())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["p01-0.png", "p01-1.png", "p01.json"]);
+}
+
+#[test]
+fn a_page_with_nothing_found_publishes_an_empty_list() {
+    use koma_desktop::restore::detect::publish_detection;
+    let work = TempDir::new().unwrap();
+    let output = work.path().join("p.json");
+    let produced = produced_detection(work.path(), &[]);
+    let detection = publish_detection(
+        &produced,
+        &output,
+        (100, 80),
+        "hentai-mrcnn-268",
+        HENTAI_SHA256,
+    )
+    .unwrap();
+    assert!(detection.regions.is_empty());
+    assert!(
+        fs::read_to_string(&output)
+            .unwrap()
+            .contains("\"regions\":[]")
+    );
+}
+
+#[test]
+fn a_malformed_detection_is_refused_and_nothing_is_published() {
+    use koma_desktop::restore::detect::publish_detection;
+    // A mask that leaves the page, a wrong page size and the wrong revision.
+    for (regions, page, revision) in [
+        (
+            vec![("mosaic", 0.9, [90, 0, 20, 10])],
+            (100, 80),
+            HENTAI_SHA256,
+        ),
+        (
+            vec![("mosaic", 0.9, [0, 0, 20, 10])],
+            (101, 80),
+            HENTAI_SHA256,
+        ),
+        (vec![("mosaic", 0.9, [0, 0, 20, 10])], (100, 80), "ab"),
+    ] {
+        let work = TempDir::new().unwrap();
+        let output = work.path().join("out").join("p.json");
+        let produced = produced_detection(work.path(), &regions);
+        let error =
+            publish_detection(&produced, &output, page, "hentai-mrcnn-268", revision).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        assert!(!output.exists());
+        assert!(!output.with_file_name("p-0.png").exists());
+    }
+    // A mask whose size differs from its bounds.
+    let work = TempDir::new().unwrap();
+    let produced = produced_detection(work.path(), &[("mosaic", 0.9, [0, 0, 20, 10])]);
+    mask(&work.path().join("koma-1-7-0.png"), 21, 10);
+    let output = work.path().join("p.json");
+    assert!(
+        publish_detection(
+            &produced,
+            &output,
+            (100, 80),
+            "hentai-mrcnn-268",
+            HENTAI_SHA256
+        )
+        .is_err()
+    );
+    assert!(!output.exists());
+}

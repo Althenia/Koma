@@ -9,8 +9,8 @@
 
 use ed25519_dalek::{Signer, SigningKey};
 use koma_desktop::restore::{
-    Engine, Fault, Feature, Job, JobState, Machine, Options, Repair, Service, Setup, Update, Work,
-    fetch,
+    DetectModel, Detection, Engine, Fault, Feature, Job, JobState, Machine, Options, Repair,
+    Service, Setup, Update, Work, fetch,
     manifest::{self, Accel, Artifact, Manifest, ModelFile, Os, Profile, Source},
     process::{self, Owned, Record},
 };
@@ -215,6 +215,37 @@ fn fake_answer(
                     .find(|n| n["class_type"] == class)
                     .map(|n| &n["inputs"])
             };
+            if let Some(detect) = find("KomaDetect") {
+                // Like the detector: one mosaic over the page's top-left quarter.
+                let source = detect["name"].as_str().unwrap();
+                let picture = image::open(input.join(source)).unwrap();
+                let (w, h) = (picture.width(), picture.height());
+                let target = detect["output"].as_str().unwrap().to_owned();
+                let stem = target.trim_end_matches(".json").to_owned();
+                log(&format!(
+                    "detect model={} sha256={} floor={}",
+                    detect["model"], detect["sha256"], detect["floor"]
+                ));
+                image::GrayImage::from_pixel((w / 2).max(1), (h / 2).max(1), image::Luma([255]))
+                    .save(output.join(format!("{stem}-0.png")))
+                    .unwrap();
+                let result = serde_json::json!({
+                    "model": detect["model_id"], "revision": detect["sha256"],
+                    "width": w, "height": h,
+                    "regions": [{"class": "mosaic", "score": 0.91,
+                        "bounds": {"x": 0, "y": 0, "width": (w / 2).max(1), "height": (h / 2).max(1)},
+                        "mask": format!("{stem}-0.png")}]
+                });
+                fs::write(output.join(&target), result.to_string()).unwrap();
+                let id = {
+                    let mut state = state.lock().unwrap();
+                    state.next += 1;
+                    let id = format!("p{}", state.next);
+                    state.jobs.insert(id.clone(), (Instant::now(), 1, true));
+                    id
+                };
+                return respond(stream, 200, &format!(r#"{{"prompt_id":"{id}"}}"#));
+            }
             let source = find("KomaLoadImage").unwrap()["name"]
                 .as_str()
                 .unwrap()
@@ -435,6 +466,7 @@ fn test_manifest(files: &Files, serial: u64, mode: &str) -> Manifest {
     let x2 = files.add("up2x.pth", vec![2; 1000]);
     let x4 = files.add("up4x.pth", vec![4; 1000]);
     let adapter = files.add("moss_i2i_decensor_v2.safetensors", vec![9; 2000]);
+    let detector = files.add("hentai-mrcnn-268.onnx", vec![6; 1500]);
     let mut decensor = manifest::embedded().profiles[0].decensor.clone().unwrap();
     decensor.min_memory = 1;
     decensor.adapter_sha256 = adapter.sha256.clone();
@@ -474,9 +506,19 @@ fn test_manifest(files: &Files, serial: u64, mode: &str) -> Manifest {
                     artifact: adapter,
                     dest: "loras/moss_i2i_decensor_v2.safetensors".into(),
                 },
+                ModelFile {
+                    feature: Feature::Detect,
+                    artifact: detector.clone(),
+                    dest: "koma_detect/hentai-mrcnn-268.onnx".into(),
+                },
             ],
             decensor: Some(decensor),
             upscale: manifest::embedded().profiles[0].upscale.clone(),
+            detect: vec![manifest::Detector {
+                id: "hentai-mrcnn-268".into(),
+                file: "hentai-mrcnn-268.onnx".into(),
+                sha256: detector.sha256.clone(),
+            }],
         }],
     }
 }
@@ -1349,5 +1391,55 @@ fn a_damaged_shipped_upscaler_is_rewritten_from_koma_itself() {
     assert_eq!(
         fs::read(&shipped).unwrap(),
         koma_desktop::restore::provision::UP4X
+    );
+}
+
+#[test]
+fn a_detect_job_installs_its_detector_and_publishes_regions_with_masks() {
+    let files = file_server();
+    let root = TempDir::new().unwrap();
+    let service = Service::open(options(root.path(), test_manifest(&files, 1, "")));
+    let input = page(root.path(), "p01.png", 40, 30);
+    let output = root.path().join("out/p01.json");
+    let id = service.run(Job {
+        input,
+        output: output.clone(),
+        work: Work::Detect {
+            model: DetectModel::HentaiMrcnn268,
+        },
+        priority: 1,
+    });
+    match finished(&service, id) {
+        JobState::Done { width, height, .. } => assert_eq!((width, height), (40, 30)),
+        other => panic!("{other:?}"),
+    }
+    let detection: Detection = serde_json::from_str(&fs::read_to_string(&output).unwrap()).unwrap();
+    assert_eq!(detection.model, "hentai-mrcnn-268");
+    assert_eq!(detection.regions.len(), 1);
+    assert_eq!(detection.regions[0].mask, "p01-0.png");
+    assert_eq!(
+        image::image_dimensions(root.path().join("out/p01-0.png")).unwrap(),
+        (20, 15)
+    );
+    // The detector came with the first setup, which also tested it; reconstruction
+    // models stayed away.
+    let installed = service.status().installed.unwrap();
+    assert_eq!(installed.features, vec![Feature::Upscale, Feature::Detect]);
+    let set = set_dir(root.path(), &service);
+    assert!(
+        set.join("models/koma_detect/hentai-mrcnn-268.onnx")
+            .is_file()
+    );
+    assert!(
+        !set.join("models/loras/moss_i2i_decensor_v2.safetensors")
+            .exists()
+    );
+    assert!(set.join("comfy/custom_nodes/koma_nodes/mrcnn.py").is_file());
+    // Nothing of the job is left in the runtime's folders.
+    let runtime = root.path().join("Runtime");
+    assert_eq!(fs::read_dir(runtime.join("work/input")).unwrap().count(), 0);
+    assert_eq!(
+        fs::read_dir(runtime.join("work/output")).unwrap().count(),
+        0
     );
 }

@@ -2,11 +2,16 @@
 //! computer. Every line it prints starts with a word and is meant for a log.
 //!
 //! ```text
-//! restore-check <root> plan [upscale|decensor]...
-//! restore-check <root> provision [upscale|decensor]...
-//! restore-check <root> run <decensor|x2|x4> <input.png> <output.png> [seed] [times] [idle-seconds]
+//! restore-check <root> plan [upscale|decensor|detect]...
+//! restore-check <root> provision [upscale|decensor|detect]...
+//! restore-check <root> run <decensor|x2|x4|detect:<model>> <input.png> <output> [seed] [times] [idle-seconds]
+//! restore-check <root> jobs --work <detect:<model>|x2|x4> --in <folder of PNG> --out <folder>
 //! restore-check <root> repair | rollback | update | status | remove
 //! ```
+//!
+//! `jobs` queues every PNG in `--in` at once and writes one result per page with the
+//! same stem in `--out` (`.json` and masks for detect, `.png` otherwise). It exits 0 only
+//! when every page finished and prints one `page` line per page and a `summary`.
 //!
 //! `<root>` is the runtime folder (what Koma keeps below its data folder). Flags before
 //! it, for checks only:
@@ -16,7 +21,9 @@
 //! * `--remote <http://127.0.0.1:port/manifest.json>` checks for updates at a local
 //!   server, still requiring the release signature.
 
-use koma_desktop::restore::{Feature, Job, JobState, Options, Repair, Service, Setup, Work};
+use koma_desktop::restore::{
+    DetectModel, Feature, Job, JobState, Options, Repair, Service, Setup, Work,
+};
 use std::{
     path::{Path, PathBuf},
     process::ExitCode,
@@ -61,6 +68,7 @@ fn main() -> ExitCode {
         "plan" => plan(&service, rest),
         "provision" => provision(&service, rest),
         "run" => run(&service, rest, idle),
+        "jobs" => jobs(&service, rest),
         "repair" => repair(&service),
         "rollback" => {
             service.rollback();
@@ -128,6 +136,7 @@ fn features(names: &[String]) -> Vec<Feature> {
         .filter_map(|name| match name.as_str() {
             "upscale" => Some(Feature::Upscale),
             "decensor" => Some(Feature::Decensor),
+            "detect" => Some(Feature::Detect),
             _ => None,
         })
         .collect();
@@ -203,6 +212,98 @@ fn provision(service: &Service, names: &[String]) -> bool {
     }
 }
 
+fn parse_work(name: &str, seed: u64) -> Option<Work> {
+    match name {
+        "decensor" => Some(Work::Decensor { seed }),
+        "x2" => Some(Work::Upscale { scale: 2 }),
+        "x4" => Some(Work::Upscale { scale: 4 }),
+        other => other
+            .strip_prefix("detect:")
+            .and_then(DetectModel::from_id)
+            .map(|model| Work::Detect { model }),
+    }
+}
+
+fn jobs(service: &Service, rest: &[String]) -> bool {
+    let value = |flag: &str| {
+        rest.iter()
+            .position(|a| a == flag)
+            .and_then(|i| rest.get(i + 1))
+            .cloned()
+    };
+    let (Some(work), Some(input), Some(output)) = (value("--work"), value("--in"), value("--out"))
+    else {
+        eprintln!("jobs --work <detect:<model>|x2|x4> --in <folder> --out <folder>");
+        return false;
+    };
+    let Some(work) = parse_work(&work, 20) else {
+        eprintln!("unknown work {work}");
+        return false;
+    };
+    let extension = if matches!(work, Work::Detect { .. }) { "json" } else { "png" };
+    let mut pages: Vec<PathBuf> = match std::fs::read_dir(&input) {
+        Ok(entries) => entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("png")))
+            .collect(),
+        Err(e) => {
+            eprintln!("can't read {input}: {e}");
+            return false;
+        }
+    };
+    pages.sort();
+    if let Err(e) = std::fs::create_dir_all(&output) {
+        eprintln!("can't create {output}: {e}");
+        return false;
+    }
+    let started = Instant::now();
+    let ids: Vec<(PathBuf, u64)> = pages
+        .iter()
+        .map(|page| {
+            let stem = page.file_stem().unwrap_or_default().to_string_lossy();
+            let id = service.run(Job {
+                input: page.clone(),
+                output: Path::new(&output).join(format!("{stem}.{extension}")),
+                work,
+                priority: 0,
+            });
+            (page.clone(), id)
+        })
+        .collect();
+    let mut finished: Vec<Option<(JobState, Duration)>> = vec![None; ids.len()];
+    let mut last = Duration::ZERO;
+    while finished.iter().any(Option::is_none) {
+        for (k, (_, id)) in ids.iter().enumerate() {
+            if finished[k].is_none()
+                && let Some(state) = service.job(*id).filter(JobState::finished)
+            {
+                let now = started.elapsed();
+                finished[k] = Some((state, now - last));
+                last = now;
+            }
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    let mut failed = Vec::new();
+    for ((page, _), result) in ids.iter().zip(&finished) {
+        let (state, took) = result.as_ref().expect("every job finished");
+        let name = page.file_name().unwrap_or_default().to_string_lossy();
+        println!("page {name} ms={} state={state:?}", took.as_millis());
+        if !matches!(state, JobState::Done { .. }) {
+            failed.push(name.into_owned());
+        }
+    }
+    println!(
+        "summary pages={} done={} failed={} seconds={:.2} failures={failed:?}",
+        ids.len(),
+        ids.len() - failed.len(),
+        failed.len(),
+        started.elapsed().as_secs_f64()
+    );
+    failed.is_empty()
+}
+
 fn run(service: &Service, rest: &[String], idle: Option<Duration>) -> bool {
     let (Some(work), Some(input), Some(output)) = (rest.first(), rest.get(1), rest.get(2)) else {
         eprintln!("run <decensor|x2|x4> <input.png> <output.png> [seed] [times] [idle-seconds]");
@@ -210,14 +311,9 @@ fn run(service: &Service, rest: &[String], idle: Option<Duration>) -> bool {
     };
     let seed = rest.get(3).and_then(|s| s.parse().ok()).unwrap_or(20);
     let times: u32 = rest.get(4).and_then(|s| s.parse().ok()).unwrap_or(1);
-    let work = match work.as_str() {
-        "decensor" => Work::Decensor { seed },
-        "x2" => Work::Upscale { scale: 2 },
-        "x4" => Work::Upscale { scale: 4 },
-        other => {
-            eprintln!("unknown work {other}");
-            return false;
-        }
+    let Some(work) = parse_work(work, seed) else {
+        eprintln!("unknown work {work}");
+        return false;
     };
     let mut ok = true;
     for round in 1..=times {

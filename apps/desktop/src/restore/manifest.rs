@@ -16,6 +16,8 @@ pub const PUBLIC_KEY: &str = include_str!("../../assets/restore/manifest-key.pub
 /// Where updated manifests are published.
 pub const REMOTE: &str = "https://github.com/Althenia/Koma/releases/download/runtime-manifest/koma-runtime-manifest.json";
 pub const SCHEMA: u32 = 1;
+/// Folder below the set's `models` that detector files are linked into.
+pub const DETECT_FOLDER: &str = "koma_detect";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -52,6 +54,8 @@ pub enum Accel {
 pub enum Feature {
     Upscale,
     Decensor,
+    /// Finding censored regions on a page with a published detector.
+    Detect,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -141,6 +145,20 @@ pub struct Profile {
     #[serde(default)]
     pub decensor: Option<Decensor>,
     pub upscale: Upscale,
+    /// Detectors this profile installs with [`Feature::Detect`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub detect: Vec<Detector>,
+}
+
+/// A pinned censor detector: its stable id, the model file below `models/koma_detect`
+/// (also listed in `models` under [`Feature::Detect`]) and that file's SHA-256, which is
+/// also the revision results carry.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Detector {
+    pub id: String,
+    pub file: String,
+    pub sha256: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -272,6 +290,20 @@ impl Manifest {
                     return Err(format!("{dest} leaves the runtime folder"));
                 }
             }
+            for detector in &profile.detect {
+                let dest = format!("{DETECT_FOLDER}/{}", detector.file);
+                let listed = profile.models.iter().any(|m| {
+                    m.feature == Feature::Detect
+                        && m.dest == dest
+                        && m.artifact.sha256 == detector.sha256
+                });
+                if !plain(&detector.id) || !plain(&detector.file) || !listed {
+                    return Err(format!(
+                        "detector {} has no matching model file",
+                        detector.id
+                    ));
+                }
+            }
         }
         Ok(())
     }
@@ -286,6 +318,9 @@ impl Profile {
         let mut features = vec![Feature::Upscale];
         if self.decensor.is_some() {
             features.push(Feature::Decensor);
+        }
+        if !self.detect.is_empty() {
+            features.push(Feature::Detect);
         }
         features
     }

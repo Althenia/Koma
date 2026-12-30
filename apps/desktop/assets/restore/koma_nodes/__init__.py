@@ -11,26 +11,28 @@ Koma installs this folder into its own ComfyUI copy and starts that copy with
 * hashes the decensor adapter it is about to load and refuses any other file,
 * reads and writes pages only by bare file name inside ComfyUI's input and output
   folders, keeping grayscale, color and alpha, and
-* upscales with a chosen tile size that halves on out-of-memory errors.
+* upscales with a chosen tile size that halves on out-of-memory errors, and
+* finds censored regions with the hent-AI detector (an ONNX graph run by ONNX Runtime
+  on the CUDA device when there is one), writing one JSON file and a mask per region.
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
 import sys
 import threading
 import time
 
-import numpy as np
-import torch
-from PIL import Image, ImageOps
-
-import comfy.model_management as model_management
 import comfy.utils
 import folder_paths
 import node_helpers
+import numpy as np
+import torch
+from comfy import model_management
+from PIL import Image, ImageOps
 
 from .conditioning_file import load_conditioning
 
@@ -39,6 +41,7 @@ logger = logging.getLogger("koma")
 TOKEN = os.environ.get("KOMA_RUNTIME_TOKEN", "")
 PARENT = os.environ.get("KOMA_PARENT_PID", "")
 CONDITIONING = "koma_conditioning"
+DETECT = "koma_detect"
 PROGRESS: dict = {"prompt_id": None, "node": None, "value": 0, "max": 0, "at": 0.0}
 
 
@@ -379,12 +382,142 @@ class KomaUpscale:
         return (result,)
 
 
+class KomaDetect:
+    """Censored regions on one page from a pinned detector. Every region the model finds
+    at or above ``floor`` is written: class, score, box in page pixels and a grey mask
+    the size of the box (inside at 255). Nothing is filtered by Koma's own rules."""
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "name": ("STRING", {"default": ""}),
+                "model": ("STRING", {"default": ""}),
+                "model_id": ("STRING", {"default": ""}),
+                "sha256": ("STRING", {"default": ""}),
+                "floor": ("FLOAT", {"default": 0.05, "min": 0.0, "max": 1.0, "step": 0.01}),
+                "output": ("STRING", {"default": ""}),
+            }
+        }
+
+    RETURN_TYPES = ()
+    FUNCTION = "detect"
+    OUTPUT_NODE = True
+    CATEGORY = "Koma"
+
+    @classmethod
+    def IS_CHANGED(cls, name, **_):
+        return sha256_file(os.path.join(folder_paths.get_input_directory(), _plain_name(name, (".png",))))
+
+    def detect(self, name, model, model_id, sha256, floor, output):
+        from . import mrcnn
+
+        page_path = os.path.join(folder_paths.get_input_directory(), _plain_name(name, (".png",)))
+        output = _plain_name(output, (".json",))
+        session = _detector(_plain_name(model, (".onnx",)), sha256, floor)
+        with Image.open(page_path) as opened:
+            picture = node_helpers.pillow(ImageOps.exif_transpose, opened)
+            picture.load()
+        page = np.asarray(picture.convert("RGB"))
+        feeds, window, molded = mrcnn.prepare(mrcnn.to_rgb(page))
+        bar = comfy.utils.ProgressBar(1)
+        detections, masks = session.run(None, feeds)
+        bar.update(1)
+        found = mrcnn.regions(detections[0], masks[0], page.shape, molded, window)
+        folder = folder_paths.get_output_directory()
+        stem = output[: -len(".json")]
+        regions, written = [], []
+        try:
+            for k, region in enumerate(found):
+                y1, x1, y2, x2 = region["box"]
+                mask_name = f"{stem}-{k}.png"
+                partial = os.path.join(folder, mask_name + ".part")
+                Image.fromarray(region["mask"].astype(np.uint8) * 255, "L").save(partial, format="PNG")
+                written.append((partial, os.path.join(folder, mask_name)))
+                regions.append(
+                    {
+                        "class": region["class"],
+                        "score": round(region["score"], 6),
+                        "bounds": {"x": x1, "y": y1, "width": x2 - x1, "height": y2 - y1},
+                        "mask": mask_name,
+                    }
+                )
+            result = {
+                "model": model_id,
+                "revision": sha256.lower(),
+                "width": picture.width,
+                "height": picture.height,
+                "regions": regions,
+            }
+            partial = os.path.join(folder, output + ".part")
+            with open(partial, "w", encoding="utf-8") as file:
+                json.dump(result, file)
+            written.append((partial, os.path.join(folder, output)))
+            for partial, final in written:
+                os.replace(partial, final)
+        finally:
+            for partial, _ in written:
+                if os.path.exists(partial):
+                    os.remove(partial)
+        logger.info("Koma: %s found %d regions on %s", model_id, len(regions), name)
+        return {"ui": {"koma": [{"name": output, "regions": len(regions)}]}}
+
+
+_DETECTORS: dict = {}
+
+def _detector(model: str, sha256: str, floor: float):
+    """An ONNX Runtime session for ``model`` with the graph's score floor set to
+    ``floor`` (see ``mrcnn.with_floor``); one per model and floor, dropped when the
+    runtime frees memory. The bytes the session is built from are hashed again."""
+    import onnxruntime as ort
+
+    from . import mrcnn
+
+    path = folder_paths.get_full_path_or_raise(DETECT, model)
+    key = (path, sha256.lower(), float(floor))
+    if key in _DETECTORS:
+        return _DETECTORS[key][0]
+    providers = ["CPUExecutionProvider"]
+    device = model_management.get_torch_device()
+    if device.type == "cuda" and "CUDAExecutionProvider" in ort.get_available_providers():
+        # torch already loaded the CUDA libraries; point ONNX Runtime at the same ones.
+        ort.preload_dlls(directory=os.path.join(os.path.dirname(torch.__file__), "lib"))
+        providers.insert(
+            0,
+            ("CUDAExecutionProvider", {"device_id": device.index or 0, "arena_extend_strategy": "kSameAsRequested"}),
+        )
+    with open(path, "rb") as file:
+        model_bytes = file.read()
+    actual = hashlib.sha256(model_bytes).hexdigest()
+    if actual != sha256.lower():
+        raise RuntimeError(f"Koma: {model} has SHA-256 {actual}, expected {sha256}; refusing it")
+    session = ort.InferenceSession(mrcnn.with_floor(model_bytes, floor), providers=providers)
+    logger.info("Koma: detector %s sha256=%s verified, providers %s, floor %.2f", model, sha256, session.get_providers(), floor)
+    _DETECTORS[key] = (session,)
+    return session
+
+
+def _free_detectors():
+    """Detector sessions go when ComfyUI unloads its models (Koma's idle unload)."""
+    unload = model_management.unload_all_models
+
+    def unloading(*args, **kwargs):
+        if _DETECTORS:
+            _DETECTORS.clear()
+            logger.info("Koma: detector sessions released")
+        return unload(*args, **kwargs)
+
+    model_management.unload_all_models = unloading
+
+
 folder_paths.folder_names_and_paths.setdefault(CONDITIONING, ([], {".safetensors"}))
+folder_paths.folder_names_and_paths.setdefault(DETECT, ([], {".onnx"}))
 
 if not TOKEN:
     logger.error("Koma: KOMA_RUNTIME_TOKEN is missing; every request will be refused")
 _guard()
 _watch_parent()
+_free_detectors()
 
 NODE_CLASS_MAPPINGS = {
     "KomaMossLoader": KomaMossLoader,
@@ -393,5 +526,6 @@ NODE_CLASS_MAPPINGS = {
     "KomaLoadImage": KomaLoadImage,
     "KomaSaveImage": KomaSaveImage,
     "KomaUpscale": KomaUpscale,
+    "KomaDetect": KomaDetect,
 }
 NODE_DISPLAY_NAME_MAPPINGS = {name: name for name in NODE_CLASS_MAPPINGS}

@@ -46,6 +46,7 @@ Koma ships these files for local restoration:
 | Real-CUGAN up2x and up4x "latest conservative" weights | Upscaling. Converted from the official bilibili files to safetensors by `scripts/restore/convert_cugan.py`, with the same weights. Copyright (c) 2022 bilibili. MIT, text below. |
 | Decensor conditioning (`decensor_positive.safetensors`, `decensor_negative.safetensors`) | Encoded once by the MOSS-Image text encoder (OpenMOSS-Team, Apache-2.0). |
 | `koma_nodes` | Koma's ComfyUI nodes, under Koma's MIT license above. |
+| `koma_nodes/mrcnn.py` | The detector's input and output handling, ported from Mask R-CNN (Copyright (c) 2017 Matterport, Inc.) as modified in hent-AI (Copyright (c) 2020 Nate). MIT, texts below. |
 
 When a person turns restoration on, Koma downloads the following from their original sources into its own data folder. Each download is pinned by SHA-256 in the signed runtime list, and its own license file comes with it. Koma does not modify them. [`docs/restoration/runtime.md`](restoration/runtime.md) lists the revisions.
 
@@ -56,6 +57,8 @@ When a person turns restoration on, Koma downloads the following from their orig
 | ComfyUI-Spectrum-KSampler 3.0.0 | MIT |
 | MOSS-I2I decensor V2 adapter (sorryhyun/MOSS-I2I-LORAs) | Apache-2.0 |
 | MOSS-Image-Base DiT and VAE (OpenMOSS-Team); MOSS-Image INT8 DiT (Comfy-Org) | Apache-2.0 |
+| hent-AI censor detector, model 268, ONNX export (vadik82/censor-mrcnn-onnx) | MIT (hent-AI's license; the export's model card says MIT) |
+| ONNX Runtime 1.32.0 (Microsoft) | MIT |
 | CPython 3.12.16 (python-build-standalone) | PSF-2.0, with the notices of its bundled libraries |
 | PyTorch 2.16.0 and other Python packages | Each wheel's own license in its METADATA |
 
@@ -65,6 +68,60 @@ When a person turns restoration on, Koma downloads the following from their orig
 MIT License
 
 Copyright (c) 2022 bilibili
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### Mask R-CNN (Matterport)
+
+```text
+Mask R-CNN
+
+The MIT License (MIT)
+
+Copyright (c) 2017 Matterport, Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
+### hent-AI
+
+```text
+MIT License
+
+Copyright (c) 2020 Nate
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

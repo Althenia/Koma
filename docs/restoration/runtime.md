@@ -1,6 +1,6 @@
 # Restoration runtime
 
-Koma runs decensor and upscale jobs in a private ComfyUI that it installs, starts and stops by itself. Nobody installs Python, pip, Git or ComfyUI by hand. This page records exactly what Koma installs and why. The signed list Koma reads is [`apps/desktop/assets/restore/manifest.json`](../../apps/desktop/assets/restore/manifest.json) (schema 1, serial 1, set `2026.12.30`, needs Koma 0.4.0-alpha.4 or later). When this page and the manifest disagree, the manifest wins.
+Koma runs decensor, upscale and detect jobs in a private ComfyUI that it installs, starts and stops by itself. Nobody installs Python, pip, Git or ComfyUI by hand. This page records exactly what Koma installs and why. The signed list Koma reads is [`apps/desktop/assets/restore/manifest.json`](../../apps/desktop/assets/restore/manifest.json) (schema 1, serial 2, set `2026.12.31`, needs Koma 0.4.0-alpha.4 or later). When this page and the manifest disagree, the manifest wins.
 
 ## Pinned stack
 
@@ -13,6 +13,8 @@ Koma runs decensor and upscale jobs in a private ComfyUI that it installs, start
 | MOSS-Image-Base DiT and VAE | [`85975793`](https://huggingface.co/OpenMOSS-Team/MOSS-Image-Base/tree/85975793d8b3d432f1b6e27f352abaa4c2a4c0d3) | Apache-2.0 |
 | MOSS-Image INT8 DiT (Comfy-Org) | [`2929efe3`](https://huggingface.co/Comfy-Org/MOSS-Image/tree/2929efe3cdd506c0a430bcfca70a9a8d805cc095) | Apache-2.0 |
 | Real-CUGAN up2x/up4x latest conservative | [bilibili/ailab](https://github.com/bilibili/ailab/tree/main/Real-CUGAN), converted (see below) | MIT |
+| hent-AI censor detector, model 268 (Mask R-CNN), ONNX export | [`vadik82/censor-mrcnn-onnx@30b3c4f0`](https://huggingface.co/vadik82/censor-mrcnn-onnx/tree/30b3c4f08810e2c4b3b0fc39fc6d522d930b64fa) `detector.onnx`, 254262335 bytes, `78760b67b3ed4c19ba6608d8c08b5f091630b89b1d08f91a56ee839e2a6d4345`; checked against [hent-AI](https://github.com/natethegreate/hent-AI) `weights268.zip` (see Detection) | MIT |
+| ONNX Runtime 1.32.0 | `onnxruntime-gpu` (CUDA 13 build) on `windows-x64-cuda`, `onnxruntime` elsewhere | MIT |
 | CPython 3.12.16 | [python-build-standalone 20261215](https://github.com/astral-sh/python-build-standalone/releases/tag/20261215), `install_only_stripped` | PSF-2.0 |
 | PyTorch 2.16.0 and Python packages | pypi.org, download.pytorch.org; see each wheel's METADATA | various |
 
@@ -22,9 +24,9 @@ Sources come from codeload zips of the exact commits, and Koma strips their top 
 
 | Profile | Torch | Wheels | Decensor DiT | Decensor floor |
 |---|---|---|---|---|
-| `macos-arm64-mps` | 2.16.0 (`macosx_14_0_arm64`) | 73 | MOSS-Image-Base bf16 shards (3 files, 10.16 GB) | MPS and 16 GiB memory, macOS 14+ |
-| `windows-x64-cuda` | 2.16.0+cu132 (sm_120) | 88 | `moss_image_base_int8_convrot.safetensors` (5.41 GB, `f601c1e1…8e6f`) | CUDA and 8 GiB VRAM |
-| `windows-x64-cpu` | 2.16.0+cpu | 74 | none: decensor is refused on CPU | — |
+| `macos-arm64-mps` | 2.16.0 (`macosx_14_0_arm64`) | 76 | MOSS-Image-Base bf16 shards (3 files, 10.16 GB) | MPS and 16 GiB memory, macOS 14+ |
+| `windows-x64-cuda` | 2.16.0+cu132 (sm_120) | 91 | `moss_image_base_int8_convrot.safetensors` (5.41 GB, `f601c1e1…8e6f`) | CUDA and 8 GiB VRAM |
+| `windows-x64-cpu` | 2.16.0+cpu | 77 | none: decensor is refused on CPU | — |
 
 - **Interpreters:**
   - macOS: `cpython-3.12.16+20261215-aarch64-apple-darwin-install_only_stripped.tar.gz`, `608715a9…7255`.
@@ -75,6 +77,23 @@ The official Real-CUGAN "latest conservative" files are legacy (pre-1.6) PyTorch
 - **Equivalence:** `convert_cugan.py --check` loads the original and the converted weights through spandrel, as ComfyUI does, and requires identical output. Both gave a max difference of 0.0 on a 128×128 crop of a Pepper&Carrot page.
 - **At install and repair:** Koma writes both files into each set and checks them against the manifest. Repair rewrites a damaged copy from Koma itself, without the network.
 - **Upscale settings:** tile 512, overlap 32. `KomaUpscale` halves the tile when memory runs out.
+
+## Detection
+
+`Work::Detect { model: hentai-mrcnn-268 }` runs hent-AI's published censor detector, model 268, on a whole page. Koma adds no rules of its own. Every profile installs it with `Feature::Detect`, together with ONNX Runtime 1.32.0 in the base runtime, on the GPU set and the CPU set. Koma ships no detector weights: the ONNX file (254 MB) is downloaded from the pinned Hugging Face revision into `models/koma_detect/hentai-mrcnn-268.onnx`. The node hashes it before it opens a session and refuses any other file.
+
+- **Inputs:** `koma_nodes/mrcnn.py` ports Matterport's inference I/O from hent-AI's `mrcnn` package to NumPy: `resize_image` (square, 800/1024), `mold_image`, `compose_image_meta`, `generate_pyramid_anchors` and `unmold_detections` with `unmold_mask`. The settings are hent-AI's `HentaiConfig`: classes `bar` and `mosaic`, at most 35 detections, class-wise NMS at IoU 0.3, mask threshold 0.5.
+- **Floor:** the graph's own `DETECTION_MIN_CONFIDENCE` is a scalar constant (`mrcnn_detection/GreaterEqual/y:0`, 0.75 upstream). `mrcnn.with_floor` sets it to 0.05 in the model bytes in memory before the session opens. ONNX Runtime ignores a replacement passed through the session options once that constant sits on the GPU, and only warns about it. The function refuses a graph whose constant isn't hent-AI's 0.75 in exactly one place, and it changes no other tensor and no node. Koma's thresholds apply after the job.
+- **Device:** CUDA through ONNX Runtime's CUDA execution provider, using the CUDA 13 libraries the cu132 torch wheel brings. Everywhere else it runs on the CPU. Sessions are released when the runtime frees memory on idle.
+- **Result:** `<output>.json` (model, revision = the file's SHA-256, page size, regions with class, score and bounds) and `<output stem>-<k>.png`, one 0/255 mask the size of each region's bounds. The JSON is written last.
+
+### The ONNX file is model 268
+
+The export is a third party's, so Koma checked it against the author's own weights. Those are `weights268.zip` from the Dropbox link in hent-AI's README (235670247 bytes, `d8063fa2…13e6`), which holds `weights.h5` (255879648 bytes, `69f3860b…bd9b`, Keras 2.2.0). hent-AI's README names `export_onnx.py` as the export script, but its `master` has no such file, so Koma checked the weights and the outputs directly:
+
+- **Weights:** all 233 weight layers of `weights.h5` (62,555,550 parameters) were found in `detector.onnx`, the largest difference being 3.95e-7. Batch norms are folded into the convolutions (ε 1e-3), and the frozen batch norms of the heads are shared constants. Every ONNX weight tensor above 64 values traces back to the h5 file, apart from one integer index range.
+- **Graph:** upstream hent-AI ran on TensorFlow 1.15.5 with Keras 2.2.5 and hent-AI's own `mrcnn` code, on 6 Pepper&Carrot pages (CC-BY 4.0, David Revoy). The pages carried 11 synthetic mosaics and bars, and one page had none. The ONNX graph was fed the same molded inputs. Detections match exactly (largest difference 2e-6) and masks match within 2.1e-5, at floor 0.75 and at 0.05.
+- **Koma's path:** `mrcnn.py` produces the same anchors and meta as upstream. Its resize matches skimage within 2.3e-10 (a few hundred of 3.1 M pixel values round the other way). On all 12 page runs Koma found the same number of regions as upstream, with the same classes, box IoU at least 0.994, score difference at most 0.00145 and mask IoU at least 0.992.
 
 ## How the runtime runs
 

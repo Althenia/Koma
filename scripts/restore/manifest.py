@@ -36,8 +36,8 @@ ASSETS = ROOT / "apps" / "desktop" / "assets" / "restore"
 MANIFEST = ASSETS / "manifest.json"
 KEY = Path.home() / ".koma-release" / "runtime-manifest-ed25519.pem"
 
-SERIAL = 1
-SET = "2026.12.30"
+SERIAL = 2
+SET = "2026.12.31"
 MIN_APP = "0.4.0-alpha.4"
 
 PYTHON = {
@@ -62,6 +62,14 @@ CUGAN = {
     "x2": ("up2x-latest-conservative.safetensors", "0fc70efd055471d5933bfb699897c2008e6a74e9c2bd082765f3f0bd45f68e64"),
     "x4": ("up4x-latest-conservative.safetensors", "24100b88f0f539729e527cc87bdaa968175f51b883459e0d740992925ce6113a"),
 }
+
+# Censor detectors run by ONNX Runtime inside the runtime. hent-AI model 268 (MIT): the
+# ONNX export at vadik82/censor-mrcnn-onnx, proven tensor for tensor and output for
+# output against the author's weights268.h5 (docs/restoration/runtime.md).
+HENTAI = ("vadik82/censor-mrcnn-onnx", "30b3c4f08810e2c4b3b0fc39fc6d522d930b64fa")
+HENTAI_SHA256 = "78760b67b3ed4c19ba6608d8c08b5f091630b89b1d08f91a56ee839e2a6d4345"
+HENTAI_FILE = "hentai-mrcnn-268.onnx"
+ONNXRUNTIME = "1.32.0"
 
 SETTINGS = {
     "resolution": 1024,
@@ -101,6 +109,8 @@ PROFILES = [
         "dit": "int8",
         "compile": False,
         "min_memory": 8 << 30,
+        # CUDA 13 build, which uses the CUDA libraries the cu132 torch wheel brings.
+        "onnxruntime": f"onnxruntime-gpu=={ONNXRUNTIME}",
     },
     {
         "id": "windows-x64-cpu",
@@ -182,8 +192,13 @@ def lock(profile: dict, work: Path) -> list[dict]:
     from packaging.utils import parse_wheel_filename
 
     out = work / f"pylock.{profile['id'].replace('-', '_')}.toml"
+    requirements = work / f"requirements.{profile['id']}.in"
+    requirements.write_text(
+        Path(__file__).with_name("requirements.in").read_text()
+        + profile.get("onnxruntime", f"onnxruntime=={ONNXRUNTIME}") + "\n"
+    )
     command = [
-        "uv", "pip", "compile", str(Path(__file__).with_name("requirements.in")),
+        "uv", "pip", "compile", str(requirements),
         "--python-version", "3.12", "--python-platform", profile["python_platform"],
         "--format", "pylock.toml", "-o", str(out), "-q",
     ]
@@ -235,10 +250,13 @@ def build(args) -> None:
     vendor_dit = [
         (hf_artifact(*BASE, path, base), f"moss_image/MOSS-Image-Base/{path}")
         for path in sorted(base)
-        if path.startswith("transformer/") and (path.endswith(".safetensors") or path.endswith(".json"))
+        if path.startswith("transformer/") and path.endswith((".safetensors", ".json"))
     ]
     int8 = "diffusion_models/moss_image_base_int8_convrot.safetensors"
     int8_dit = [(hf_artifact(*COMFY_MOSS, int8, comfy), int8)]
+    hentai = hf_artifact(*HENTAI, "detector.onnx", hf_files(*HENTAI), HENTAI_FILE)
+    if hentai["sha256"] != HENTAI_SHA256:
+        raise SystemExit("the hent-AI ONNX export changed upstream")
     conditioning = {
         name: sha256((ASSETS / "conditioning" / name).read_bytes())
         for name in ("decensor_positive.safetensors", "decensor_negative.safetensors")
@@ -250,7 +268,7 @@ def build(args) -> None:
     ]
     profiles = []
     for spec in PROFILES:
-        models = []
+        models = [{"feature": "detect", "artifact": hentai, "dest": f"koma_detect/{HENTAI_FILE}"}]
         decensor = None
         if spec["dit"]:
             dit = vendor_dit if spec["dit"] == "vendor" else int8_dit
@@ -282,6 +300,7 @@ def build(args) -> None:
             "decensor": decensor,
             "upscale": {"x2": CUGAN["x2"][0], "x2_sha256": CUGAN["x2"][1],
                         "x4": CUGAN["x4"][0], "x4_sha256": CUGAN["x4"][1], "tile": 512, "overlap": 32},
+            "detect": [{"id": "hentai-mrcnn-268", "file": HENTAI_FILE, "sha256": HENTAI_SHA256}],
         }
         for key in ("min_os", "min_driver"):
             if key in spec:
@@ -301,6 +320,8 @@ def build(args) -> None:
             {"component": "MOSS-Image-Base DiT and VAE", "license": "Apache-2.0", "origin": f"https://huggingface.co/{BASE[0]}/tree/{BASE[1]}"},
             {"component": "MOSS-Image INT8 DiT (Comfy-Org)", "license": "Apache-2.0", "origin": f"https://huggingface.co/{COMFY_MOSS[0]}/tree/{COMFY_MOSS[1]}"},
             {"component": "Real-CUGAN weights (converted to safetensors by scripts/restore/convert_cugan.py, shipped with Koma)", "license": "MIT", "origin": "https://github.com/bilibili/ailab/tree/main/Real-CUGAN"},
+            {"component": "hent-AI censor detector, model 268 (ONNX export by vadik82; Mask R-CNN by Matterport)", "license": "MIT", "origin": f"https://huggingface.co/{HENTAI[0]}/tree/{HENTAI[1]} from https://github.com/natethegreate/hent-AI"},
+            {"component": f"ONNX Runtime {ONNXRUNTIME}", "license": "MIT", "origin": "https://github.com/microsoft/onnxruntime"},
             {"component": "CPython (python-build-standalone)", "license": "PSF-2.0", "origin": f"https://github.com/astral-sh/python-build-standalone/releases/tag/{PYTHON['release']}"},
             {"component": "PyTorch and Python packages", "license": "see each wheel's METADATA", "origin": "https://pypi.org, https://download.pytorch.org"},
         ],

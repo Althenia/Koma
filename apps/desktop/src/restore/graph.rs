@@ -1,11 +1,12 @@
 //! The graphs Koma ships, filled for one job. Nobody edits a graph by hand: every `$name`
 //! value in a template must receive exactly one value, and nothing else may be given.
 
-use super::manifest::{Decensor, Upscale};
+use super::manifest::{Decensor, Detector, Upscale};
 use serde_json::{Map, Value, json};
 
 pub const DECENSOR: &str = include_str!("../../assets/restore/graphs/decensor.json");
 pub const UPSCALE: &str = include_str!("../../assets/restore/graphs/upscale.json");
+pub const DETECT: &str = include_str!("../../assets/restore/graphs/detect.json");
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Unfilled {
@@ -27,7 +28,7 @@ impl std::fmt::Display for Unfilled {
 /// Replaces each `"$name"` string in `template` with `values[name]`.
 /// Every node class the shipped graphs use; the smoke test requires them all.
 pub fn required_nodes() -> Vec<String> {
-    let mut nodes: Vec<String> = [DECENSOR, UPSCALE]
+    let mut nodes: Vec<String> = [DECENSOR, UPSCALE, DETECT]
         .iter()
         .filter_map(|text| serde_json::from_str::<Map<String, Value>>(text).ok())
         .flat_map(|graph| graph.into_values())
@@ -145,6 +146,27 @@ pub fn upscale(
             "model": model,
             "tile": tile,
             "overlap": settings.overlap,
+            "output": output,
+        })),
+    )
+}
+
+/// The detect graph for one page: every region at or above `floor`, written as `output`
+/// (JSON) with the masks beside it.
+pub fn detect(
+    detector: &Detector,
+    image: &str,
+    output: &str,
+    floor: f64,
+) -> Result<Value, Unfilled> {
+    fill(
+        DETECT,
+        &object(json!({
+            "image": image,
+            "model": detector.file,
+            "model_id": detector.id,
+            "sha256": detector.sha256,
+            "floor": floor,
             "output": output,
         })),
     )

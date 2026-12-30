@@ -5,7 +5,7 @@ use super::{
     fetch::{self, Control, Halt},
     hardware::{self, Device},
     install::{self, below},
-    manifest::{Accel, Artifact, Feature, Manifest, Profile},
+    manifest::{Accel, Artifact, Detector, Feature, Manifest, Profile},
     runtime::{Failure, Launch, Runtime, execution_error},
     store::{Installed, Store, remove_tree, write_atomic},
 };
@@ -21,6 +21,7 @@ use std::{
 
 pub const NODES_INIT: &str = include_str!("../../assets/restore/koma_nodes/__init__.py");
 pub const NODES_FORMAT: &str = include_str!("../../assets/restore/koma_nodes/conditioning_file.py");
+pub const NODES_MRCNN: &str = include_str!("../../assets/restore/koma_nodes/mrcnn.py");
 pub const POSITIVE: &[u8] =
     include_bytes!("../../assets/restore/conditioning/decensor_positive.safetensors");
 pub const NEGATIVE: &[u8] =
@@ -95,7 +96,7 @@ pub fn damaged_embedded(set: &Path, profile: &Profile) -> Vec<String> {
 }
 
 /// Folders ComfyUI reads models from, relative to `extra_model_paths.yaml` in the set.
-const MODEL_PATHS: &str = "koma:\n  base_path: models\n  loras: loras\n  moss_image: moss_image\n  diffusion_models: diffusion_models\n  vae: vae\n  upscale_models: upscale_models\n  koma_conditioning: koma_conditioning\n";
+const MODEL_PATHS: &str = "koma:\n  base_path: models\n  loras: loras\n  moss_image: moss_image\n  diffusion_models: diffusion_models\n  vae: vae\n  upscale_models: upscale_models\n  koma_conditioning: koma_conditioning\n  koma_detect: koma_detect\n";
 
 /// The folder ComfyUI is unpacked to inside a set.
 pub const COMFY: &str = "comfy";
@@ -452,6 +453,7 @@ fn stage(
     fs::create_dir_all(&nodes).map_err(io)?;
     fs::write(nodes.join("__init__.py"), NODES_INIT).map_err(io)?;
     fs::write(nodes.join("conditioning_file.py"), NODES_FORMAT).map_err(io)?;
+    fs::write(nodes.join("mrcnn.py"), NODES_MRCNN).map_err(io)?;
     write_embedded(staged, profile).map_err(io)?;
     fs::create_dir_all(staged.join("web")).map_err(io)?;
     write_atomic(
@@ -615,6 +617,14 @@ pub fn smoke(
             return Err(problem);
         }
     }
+    if features.contains(&Feature::Detect) {
+        for detector in &profile.detect {
+            if let Err(problem) = smoke_detect(store, detector, &runtime) {
+                runtime.stop();
+                return Err(problem);
+            }
+        }
+    }
     runtime.stop();
     Ok(device)
 }
@@ -660,6 +670,68 @@ fn smoke_upscale(store: &Store, profile: &Profile, runtime: &Runtime) -> Result<
     let _ = fs::remove_file(&input);
     let _ = fs::remove_file(&output);
     result
+}
+
+/// Runs a detector on a small blank page: its session starts on the device and its
+/// result is well formed.
+fn smoke_detect(store: &Store, detector: &Detector, runtime: &Runtime) -> Result<(), Problem> {
+    let stem = format!("koma-smoke-{}-{}", std::process::id(), detector.id);
+    let input = store.work().join("input").join(format!("{stem}.png"));
+    let output = store.work().join("output").join(format!("{stem}.json"));
+    fs::write(&input, image_bytes(64, 64)).map_err(io)?;
+    let graph = super::graph::detect(
+        detector,
+        &format!("{stem}.png"),
+        &format!("{stem}.json"),
+        super::detect::FLOOR,
+    )
+    .map_err(|e| Problem::Smoke(e.to_string()))?;
+    let result = wait_for(runtime, &graph).and_then(|()| {
+        let text = fs::read_to_string(&output)
+            .map_err(|e| Problem::Smoke(format!("no detection result: {e}")))?;
+        let detection: super::Detection =
+            serde_json::from_str(&text).map_err(|e| Problem::Smoke(e.to_string()))?;
+        if (detection.width, detection.height) != (64, 64) || detection.revision != detector.sha256
+        {
+            return Err(Problem::Smoke(format!(
+                "the test detection is wrong: {text}"
+            )));
+        }
+        Ok(())
+    });
+    let _ = fs::remove_file(&input);
+    if let Ok(entries) = fs::read_dir(store.work().join("output")) {
+        for entry in entries.flatten() {
+            if entry.file_name().to_string_lossy().starts_with(&stem) {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
+    result
+}
+
+fn wait_for(runtime: &Runtime, graph: &serde_json::Value) -> Result<(), Problem> {
+    let id = runtime
+        .queue(graph)
+        .map_err(|e| Problem::Smoke(e.to_string()))?;
+    let deadline = Instant::now() + Duration::from_secs(300);
+    loop {
+        if let Some(entry) = runtime
+            .history(&id)
+            .map_err(|e| Problem::Smoke(e.to_string()))?
+        {
+            if let Some(error) = execution_error(&entry) {
+                return Err(Problem::Smoke(error));
+            }
+            return Ok(());
+        }
+        if Instant::now() > deadline {
+            return Err(Problem::Smoke(format!(
+                "no result for {id} before the deadline"
+            )));
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
 }
 
 /// A small gray test page with a diagonal line, as PNG bytes.

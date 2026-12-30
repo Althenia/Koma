@@ -6,6 +6,7 @@
 //! with the visible page first, releases device memory when idle and stops everything it
 //! started when Koma quits. All files live below one Koma-owned folder.
 
+pub mod detect;
 pub mod fault;
 pub mod fetch;
 pub mod graph;
@@ -18,6 +19,7 @@ pub mod provision;
 pub mod runtime;
 pub mod store;
 
+pub use detect::{Bounds, Detection, Region};
 pub use fault::{Fault, Issue, Update};
 pub use hardware::{Choice, Device, Machine};
 pub use manifest::{Artifact, Feature, Manifest};
@@ -106,6 +108,30 @@ pub enum Work {
     Decensor { seed: u64 },
     /// Real-CUGAN at 2× or 4×.
     Upscale { scale: u32 },
+    /// Censored regions on a whole page. The output is a JSON [`Detection`] with one
+    /// mask PNG per region beside it, named `<output stem>-<k>.png`.
+    Detect { model: DetectModel },
+}
+
+/// The detectors Koma can run, by the stable ids results carry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DetectModel {
+    /// hent-AI model 268 (Mask R-CNN), classes `bar` and `mosaic`.
+    HentaiMrcnn268,
+}
+
+impl DetectModel {
+    pub const ALL: [Self; 1] = [Self::HentaiMrcnn268];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::HentaiMrcnn268 => "hentai-mrcnn-268",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|m| m.id() == id)
+    }
 }
 
 impl Work {
@@ -113,6 +139,7 @@ impl Work {
         match self {
             Self::Decensor { .. } => Feature::Decensor,
             Self::Upscale { .. } => Feature::Upscale,
+            Self::Detect { .. } => Feature::Detect,
         }
     }
 }
@@ -121,7 +148,8 @@ impl Work {
 pub struct Job {
     /// A PNG file; it is copied, never changed.
     pub input: PathBuf,
-    /// Where the PNG result is written atomically.
+    /// Where the result is written atomically: a PNG, or for [`Work::Detect`] a JSON
+    /// file with its masks beside it.
     pub output: PathBuf,
     pub work: Work,
     /// Higher runs first; the visible page should have the highest.
@@ -881,9 +909,16 @@ impl Worker {
     }
 
     fn provision(&mut self, wanted: Vec<Feature>) {
-        // Base runtime and upscaling first: the device test decides whether the large
-        // reconstruction models are worth downloading.
-        let mut result = self.inner.install(&[Feature::Upscale], Install::Missing);
+        // Base runtime, upscaling and detection first: the device test decides whether
+        // the large reconstruction models are worth downloading.
+        let mut light = vec![Feature::Upscale];
+        light.extend(
+            wanted
+                .iter()
+                .copied()
+                .filter(|f| !matches!(f, Feature::Decensor | Feature::Upscale)),
+        );
+        let mut result = self.inner.install(&light, Install::Missing);
         if result.is_ok() && wanted.contains(&Feature::Decensor) {
             self.inner.refresh_blocker();
             let blocker = self.inner.lock().status.decensor_blocker.clone();
@@ -1096,12 +1131,18 @@ impl Worker {
             .ok_or(Fault::NoProfile)?
             .clone();
         let work = self.inner.store.work();
-        let name = format!("koma-{}-{id}.png", std::process::id());
+        let stem = format!("koma-{}-{id}", std::process::id());
+        let name = format!("{stem}.png");
         let input = work.join("input").join(&name);
-        let produced = work.join("output").join(&name);
         fs::create_dir_all(work.join("input")).map_err(disk)?;
         fs::create_dir_all(work.join("output")).map_err(disk)?;
         fs::copy(&job.input, &input).map_err(disk)?;
+        if let Work::Detect { model } = job.work {
+            let result = self.detect(id, job, &profile, model, &input, &stem);
+            let _ = fs::remove_file(&input);
+            return result;
+        }
+        let produced = work.join("output").join(&name);
         let result = self.execute_graph(id, job, &profile, &name, &produced);
         let _ = fs::remove_file(&input);
         let outcome = result.and_then(|()| {
@@ -1114,6 +1155,56 @@ impl Worker {
         });
         let _ = fs::remove_file(&produced);
         outcome
+    }
+
+    fn detect(
+        &mut self,
+        id: JobId,
+        job: &Job,
+        profile: &manifest::Profile,
+        model: DetectModel,
+        input: &Path,
+        stem: &str,
+    ) -> Result<(u32, u32), Issue> {
+        let detector = profile
+            .detect
+            .iter()
+            .find(|d| d.id == model.id())
+            .ok_or_else(|| Issue::new(Fault::NoProfile, format!("no {} here", model.id())))?
+            .clone();
+        let page = provision::png_size(input).ok_or(Fault::UnreadableInput)?;
+        let output_dir = self.inner.store.work().join("output");
+        let produced = output_dir.join(format!("{stem}.json"));
+        let clear = || {
+            if let Ok(entries) = fs::read_dir(&output_dir) {
+                for entry in entries.flatten() {
+                    if entry.file_name().to_string_lossy().starts_with(stem) {
+                        let _ = fs::remove_file(entry.path());
+                    }
+                }
+            }
+        };
+        clear();
+        let name = format!("{stem}.png");
+        let result = self
+            .execute_graph(id, job, profile, &name, &produced)
+            .and_then(|()| {
+                detect::publish_detection(
+                    &produced,
+                    &job.output,
+                    page,
+                    &detector.id,
+                    &detector.sha256,
+                )
+                .map_err(|e| match e.kind() {
+                    std::io::ErrorKind::InvalidData | std::io::ErrorKind::NotFound => {
+                        Issue::new(Fault::NoOutput, e.to_string())
+                    }
+                    _ => disk(e),
+                })
+            });
+        clear();
+        result.map(|_| page)
     }
 
     fn execute_graph(
@@ -1135,6 +1226,15 @@ impl Worker {
                 }
                 Work::Upscale { scale } => {
                     graph::upscale(&profile.upscale, scale, name, name, tile)
+                }
+                Work::Detect { model } => {
+                    let detector = profile
+                        .detect
+                        .iter()
+                        .find(|d| d.id == model.id())
+                        .ok_or(Fault::NoProfile)?;
+                    let output = produced.file_name().unwrap_or_default().to_string_lossy();
+                    graph::detect(detector, name, &output, detect::FLOOR)
                 }
             }
             .map_err(|e| Issue::new(Fault::Runtime, e.to_string()))?;
