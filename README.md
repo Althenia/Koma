@@ -17,7 +17,7 @@ Koma is for adult readers who keep their books on their own machine. ExHentai an
 
 ## Quick start
 
-Download [Koma 0.4.0-alpha.3](https://github.com/Althenia/Koma/releases/tag/v0.4.0-alpha.3) for Windows x64 or Apple silicon. This is a pre-release. The Windows packages are unsigned and the Mac app is not notarized. See the [installation guide](docs/INSTALL-GUIDE.md).
+Download [Koma 0.4.0-alpha.4](https://github.com/Althenia/Koma/releases/tag/v0.4.0-alpha.4) for Windows x64 or Apple silicon. This is a pre-release. The Windows packages are unsigned and the Mac app is not notarized. See the [installation guide](docs/INSTALL-GUIDE.md).
 
 | Do this | With |
 | --- | --- |
@@ -26,7 +26,7 @@ Download [Koma 0.4.0-alpha.3](https://github.com/Althenia/Koma/releases/tag/v0.4
 | Search nhentai | Open nhentai; no account needed |
 | Find a command | Ctrl+K (macOS: ⌘K) |
 
-Koma looks for new versions on GitHub and installs one after you press **Update**. An installed 0.3.0 is not offered a pre-release, so install 0.4.0-alpha.3 by hand once.
+Koma looks for new versions on GitHub and installs one after you press **Update**. An installed 0.3.0 is not offered a pre-release, so install 0.4.0-alpha.4 by hand once.
 
 ## Documentation
 

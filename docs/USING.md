@@ -18,10 +18,16 @@ On a paged gallery, open **25 per page** beside the sort order. Choose **25**, *
 
 ## Download a book
 
-Open a book and choose **Download** beside **Read**. You can scroll the choices without moving the button that starts the download.
+Open a book and choose **Download** beside **Read**. Koma starts at once with the picture size and group you used last and shows progress in the book's **Download** tab. If Settings ask you to choose first, the tab opens with the choices and a **Download** button that stays in place while you scroll. A saved book shows **In Downloads**.
 
 - **Page by page, original images** saves the site's original pages in a ZIP. On ExHentai this uses your image quota. If Koma cannot verify that a page is the original, it stops rather than saving a smaller image. Choose **Page by page, smaller images** if you prefer those. On nhentai there is only one page size.
 - **Original archive** asks ExHentai for its own ZIP. Review the quoted cost and choose whether to keep the ZIP after extraction. **Decline** or **Esc** returns to the choices without authorizing a charge.
+
+## Sort your Library
+
+Choose **New folder…** in the Library to make a folder for any books you like. Drag a cover onto a folder in the tray that appears while you drag, or choose **Move to folder…** on a book. Esc stops a drag. Removing a folder keeps its books in your library.
+
+**Tags** lists every tag on the current shelf. Include or exclude tags to narrow the shelf.
 
 ## Import your folders
 

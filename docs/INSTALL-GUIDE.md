@@ -1,4 +1,4 @@
-# Koma 0.4.0-alpha.3 installation
+# Koma 0.4.0-alpha.4 installation
 
 This is a pre-release. Download it from the project's Releases page. An installed 0.3.0 is not offered it, so install it by hand once. After that, Koma looks for new versions on GitHub and installs one after you press **Update**.
 
@@ -6,24 +6,24 @@ Koma keeps one profile per user: `%LOCALAPPDATA%\Koma` on Windows and `~/Library
 
 ## Check the download
 
-The Windows packages are unsigned. The Mac app is ad hoc signed, not notarized. Compare the full SHA-256 hash of your download with the entry in `SHA256SUMS.txt` on the [release page](https://github.com/Althenia/Koma/releases/tag/v0.4.0-alpha.3). Stop on a mismatch.
+The Windows packages are unsigned. The Mac app is ad hoc signed, not notarized. Compare the full SHA-256 hash of your download with the entry in `SHA256SUMS.txt` on the [release page](https://github.com/Althenia/Koma/releases/tag/v0.4.0-alpha.4). Stop on a mismatch.
 
 ```powershell
-Get-FileHash .\Koma-Setup-0.4.0-alpha.3-x64.exe -Algorithm SHA256
+Get-FileHash .\Koma-Setup-0.4.0-alpha.4-x64.exe -Algorithm SHA256
 ```
 
-On macOS, use `shasum -a 256 Koma-0.4.0-alpha.3-arm64.dmg`. A checksum does not show who built the file. Do not install a certificate or bypass system security policy.
+On macOS, use `shasum -a 256 Koma-0.4.0-alpha.4-arm64.dmg`. A checksum does not show who built the file. Do not install a certificate or bypass system security policy.
 
 ## Install
 
-**Windows 10 or 11 x64:** run `Koma-Setup-0.4.0-alpha.3-x64.exe`. The default is per user under `%LOCALAPPDATA%\Programs\Koma`. For unattended setup, add `/CURRENTUSER /VERYSILENT /SUPPRESSMSGBOXES /NORESTART`. To run without installing, extract all of `Koma-x64.zip` and keep `login` and `docs` beside `Koma.exe`. Sign-in needs .NET Framework 4.8 and Microsoft Edge WebView2 Runtime.
+**Windows 10 or 11 x64:** run `Koma-Setup-0.4.0-alpha.4-x64.exe`. The default is per user under `%LOCALAPPDATA%\Programs\Koma`. For unattended setup, add `/CURRENTUSER /VERYSILENT /SUPPRESSMSGBOXES /NORESTART`. To run without installing, extract all of `Koma-x64.zip` and keep `login` and `docs` beside `Koma.exe`. Sign-in needs .NET Framework 4.8 and Microsoft Edge WebView2 Runtime.
 
 **macOS 13 or later, Apple silicon:** open the DMG and copy Koma to Applications.
 
 ## Upgrade from 0.3.0
 
 1. Close Koma and copy the profile, your download folder and your book folders to safe storage.
-2. Install 0.4.0-alpha.3 over the old version.
+2. Install 0.4.0-alpha.4 over the old version.
 3. Open Koma. Saved E-Hentai books, reading places, favorites, history, downloads, searches and rules move to ExHentai once. Where both sites had the same book, they merge and the further reading place wins.
 
 Books on ExHentai need an E-Hentai account that may open it. Sign in under Settings → Sites and accounts.

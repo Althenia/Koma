@@ -1,10 +1,17 @@
 # Changelog
 
-## Unreleased
+## [0.4.0-alpha.4](docs/releases/v0.4.0-alpha.4.md) (pre-release)
 
-- The reader shows two pages side by side like a book whenever the window is wider than tall. A two-page picture fills the spread alone and the pages after it stay paired. Single pages stay one click away, and a choice you made before is kept.
-- Pages turn with a page flip: the sheet curls over from its edge and shows its back. Drag a page edge to turn it by hand; Esc puts it back. **Page turn** offers Page flip, Fade or Off, and reduced motion turns pages at once.
+- Make your own Library folders. Drag a cover onto the folder tray that appears while you drag, or choose **Move to folder…** on any book. Removing a folder keeps its books.
+- **Tags** in the Library lists every tag on the shelf, so you can include or exclude books by tag.
+- The reader shows two pages side by side like a book when the window is wider than tall. A picture that is already two pages wide fills the spread alone, and the pages after it pair up again.
+- Pages turn with a page flip. Drag a page edge to turn it by hand; Esc puts it back. **Page turn** offers Page flip, Fade or Off.
+- An opened book fills the view under the top bar. Previous and next book sit in its tab row with the book's place in the list.
+- **Download** starts at once with your saved picture size and group and shows progress in the book's new **Download** tab. The choices come first only when Settings ask for them. A saved book shows **In Downloads**.
+- **Pages** offers Auto, One or Two. A choice you made before is kept.
 - End opens the last spread, and the first and last pages answer a further turn with a small bounce.
+- Download from a book's details works again and no longer opens a separate picker.
+- In a small window the opened book keeps its cover, actions and tabs visible.
 
 ## [0.4.0-alpha.3](docs/releases/v0.4.0-alpha.3.md) (pre-release)
 
