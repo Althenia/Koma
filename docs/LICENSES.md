@@ -1,6 +1,6 @@
-# Koma 0.4.0-alpha.4 third-party notices
+# Koma 0.4.0-alpha.5 third-party notices
 
-The packaging scripts write a CycloneDX 1.5 list alongside the packages: `Koma-0.4.0-alpha.4-sbom.cdx.json` on Windows and `Koma-0.4.0-alpha.4-macos-sbom.cdx.json` on macOS. Both lists include Cargo.lock entries and font hashes. The Windows list also includes the WebView2 SDK. The lockfile includes build tools and other targets. It is not a list of linked Windows libraries or a license audit.
+The packaging scripts write a CycloneDX 1.5 list alongside the packages: `Koma-0.4.0-alpha.5-sbom.cdx.json` on Windows and `Koma-0.4.0-alpha.5-macos-sbom.cdx.json` on macOS. Both lists include Cargo.lock entries and font hashes. The Windows list also includes the WebView2 SDK. The lockfile includes build tools and other targets. It is not a list of linked Windows libraries or a license audit.
 
 ## Koma
 
@@ -59,6 +59,7 @@ When a person turns restoration on, Koma downloads the following from their orig
 | MOSS-I2I decensor V2 adapter (sorryhyun/MOSS-I2I-LORAs) | Apache-2.0 |
 | MOSS-Image-Base DiT and VAE (OpenMOSS-Team); MOSS-Image INT8 DiT (Comfy-Org) | Apache-2.0 |
 | hent-AI censor detector, model 268, ONNX export (vadik82/censor-mrcnn-onnx) | MIT (hent-AI's license; the export's model card says MIT) |
+| Restormer motion deblurring weights (swz30/Restormer, converted to safetensors by `scripts/restore/convert_deblur.py`) | MIT |
 | ONNX Runtime 1.32.0 (Microsoft) | MIT |
 | CPython 3.12.16 (python-build-standalone) | PSF-2.0, with the notices of its bundled libraries |
 | PyTorch 2.16.0 and other Python packages | Each wheel's own license in its METADATA |

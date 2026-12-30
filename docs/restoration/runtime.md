@@ -1,6 +1,6 @@
 # Restoration runtime
 
-Koma runs decensor, upscale and detect jobs in a private ComfyUI that it installs, starts and stops by itself. Nobody installs Python, pip, Git or ComfyUI by hand. This page records exactly what Koma installs and why. The signed list Koma reads is [`apps/desktop/assets/restore/manifest.json`](../../apps/desktop/assets/restore/manifest.json) (schema 1, serial 2, set `2026.12.31`, needs Koma 0.4.0-alpha.4 or later). When this page and the manifest disagree, the manifest wins.
+Koma runs decensor, upscale, detect and deblur jobs in a private ComfyUI that it installs, starts and stops by itself. Nobody installs Python, pip, Git or ComfyUI by hand. This page records exactly what Koma installs and why. The signed list Koma reads is [`apps/desktop/assets/restore/manifest.json`](../../apps/desktop/assets/restore/manifest.json) (schema 1, serial 3, set `2026.12.31`, needs Koma 0.4.0-alpha.4 or later). When this page and the manifest disagree, the manifest wins.
 
 ## Pinned stack
 
@@ -14,6 +14,7 @@ Koma runs decensor, upscale and detect jobs in a private ComfyUI that it install
 | MOSS-Image INT8 DiT (Comfy-Org) | [`2929efe3`](https://huggingface.co/Comfy-Org/MOSS-Image/tree/2929efe3cdd506c0a430bcfca70a9a8d805cc095) | Apache-2.0 |
 | Real-CUGAN up2x/up4x latest conservative | [bilibili/ailab](https://github.com/bilibili/ailab/tree/main/Real-CUGAN), converted (see below) | MIT |
 | hent-AI censor detector, model 268 (Mask R-CNN), ONNX export | [`vadik82/censor-mrcnn-onnx@30b3c4f0`](https://huggingface.co/vadik82/censor-mrcnn-onnx/tree/30b3c4f08810e2c4b3b0fc39fc6d522d930b64fa) `detector.onnx`, 254262335 bytes, `78760b67b3ed4c19ba6608d8c08b5f091630b89b1d08f91a56ee839e2a6d4345`; checked against [hent-AI](https://github.com/natethegreate/hent-AI) `weights268.zip` (see Detection) | MIT |
+| Restormer motion deblurring weights | [`swz30/Restormer@68dc6ac4`](https://github.com/swz30/Restormer/tree/68dc6ac472db26f16361150cb7a96a1bc87da93f) `motion_deblurring.pth`, converted to `restormer-motion.safetensors` (104558592 bytes, `578118ef9bf1aee9fa50f7e1361648ef9cef0ff42628e085bec480106d9c10b2`), hosted on the `Althenia/Koma` `runtime-models` release | MIT |
 | ONNX Runtime 1.32.0 | `onnxruntime-gpu` (CUDA 13 build) on `windows-x64-cuda`, `onnxruntime` elsewhere | MIT |
 | CPython 3.12.16 | [python-build-standalone 20261215](https://github.com/astral-sh/python-build-standalone/releases/tag/20261215), `install_only_stripped` | PSF-2.0 |
 | PyTorch 2.16.0 and Python packages | pypi.org, download.pytorch.org; see each wheel's METADATA | various |
@@ -95,6 +96,13 @@ The export is a third party's, so Koma checked it against the author's own weigh
 - **Graph:** upstream hent-AI ran on TensorFlow 1.15.5 with Keras 2.2.5 and hent-AI's own `mrcnn` code, on 6 Pepper&Carrot pages (CC-BY 4.0, David Revoy). The pages carried 11 synthetic mosaics and bars, and one page had none. The ONNX graph was fed the same molded inputs. Detections match exactly (largest difference 2e-6) and masks match within 2.1e-5, at floor 0.75 and at 0.05.
 - **Koma's path:** `mrcnn.py` produces the same anchors and meta as upstream. Its resize matches skimage within 2.3e-10 (a few hundred of 3.1 M pixel values round the other way). On all 12 page runs Koma found the same number of regions as upstream, with the same classes, box IoU at least 0.994, score difference at most 0.00145 and mask IoU at least 0.992.
 
+## Deblur
+
+`Work::Deblur { model: restormer-motion }` runs Restormer's motion deblurring network on a whole page. Every profile installs it with `Feature::Deblur`; Koma ships no deblur weights in the app binary. The converted safetensors file (104.6 MB, `578118ef…10b2`) is downloaded on first use from `Althenia/Koma`'s `runtime-models` GitHub release into `models/koma_deblur/restormer-motion.safetensors`. `KomaDeblur` verifies the SHA-256 before loading and refuses any other file.
+
+- **Conversion and parity:** [`scripts/restore/convert_deblur.py`](../../scripts/restore/convert_deblur.py) verifies the official `motion_deblurring.pth` (`194e38fb…da31`), loads it with `weights_only=True`, checks keys against `koma_nodes/deblur_arch.py` and writes sorted safetensors so people's machines never unpickle weights. `--check` verified a maximum difference of 0.0 between the official `.pth` and converted safetensors, and 0.0 between Restormer's own repository class and `deblur_arch.py`.
+- **Precision and memory:** on bfloat16-capable CUDA GPUs, `KomaDeblur` runs under `torch.autocast("cuda", dtype=torch.bfloat16)` and checks estimated working memory (`5200` bytes/pixel in bf16, `10400` in fp32 for Restormer) against 85 % of free VRAM. When a page exceeds the budget, it tiles proactively with overlapping tiles (`720`, `512`, `384`, `256` px; 32 px overlap, averaged in float32) so Windows WDDM does not silently spill into system RAM, stepping down further on OOM. Alpha channels pass through untouched.
+
 ## How the runtime runs
 
 - **Launch:**
@@ -129,6 +137,9 @@ These results come from the user's Windows 11 PC: RTX 5080 16 GB, driver 621.47,
 | Offline | With every address unreachable, the installed set still runs jobs, and the update check reports Offline. |
 | 8 GB card, simulated | CUDA allocations capped at 8 GiB, with ComfyUI told to plan for about 8 GB. Decensor finishes in 17.9 s with output byte-identical to the uncapped run. |
 | No GPU (`--cpu`) | The `windows-x64-cpu` set installs in 78 s (408 MB). 2× upscale takes 13.55 s. Decensor is refused with `ProcessorOnly`. |
+| Serial 3 batch detection (run 3) | `hentai-mrcnn-268`, 348/348 pages in 367.21 s (cold 9.21 s; warm median 1038 ms at 1200×1660, 1023 ms at 720×1000). |
+| Serial 3 batch deblur (run 3) | `restormer-motion`, 96/96 pages in 144.40 s with bf16 + VRAM-budget tiling (cold 22.07 s; warm median 1796 ms at 1200×1660, 774 ms at 720×1000), vs 1161 s in fp32 without tiling. |
+| Serial 3 batch upscale (run 3) | Real-CUGAN 2×: 24/24 pages in 14.53 s (cold 8.21 s, warm median 265 ms). Real-CUGAN 4×: 24/24 pages in 13.00 s (cold 6.89 s, warm median 265 ms). |
 
 ### Koma's path against the upstream workflow
 

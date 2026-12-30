@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [0.4.0-alpha.5](docs/releases/v0.4.0-alpha.5.md) (pre-release)
 
 - Enhance pages on this computer from the reader, a book's menu or several books picked in the Library. **Auto** finds mosaics and rebuilds the confident ones; each step, detection alone, deblur and 2× or 4× enlarging can be chosen independently. The sheet shows the steps, page count, storage and graphics device first, and remembers a default and per-book recipes.
 - The first enhancement downloads Koma's own runtime and models with progress, pause, resume and stop, while you keep reading. Enhancing work appears in Downloads; Settings → Enhancement manages the runtime, models and storage.

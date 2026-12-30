@@ -288,3 +288,114 @@ Mean deblur time was 638 ms per megapixel on this machine.
 
 - **Deblur, first Pepper&Carrot page, motion and defocus σ = 2.5:** edges are crisp with no halos, ringing bands or doubled contours; no lettering is invented; strokes come out slightly heavier than the original.
 - **Clean-page region on the ninth Pepper&Carrot page:** the review region covers a patch of dark, blocky painted foliage whose flat strokes resemble mosaic cells. It went to review, not Auto.
+
+### Run 3: published models (held-out run)
+
+Run on Windows 11 x64 with an NVIDIA GeForce RTX 5080 (16 GB, driver 621.47, Core Ultra 7 265K), release MSVC build of commit `33da0df` plus the `KomaDeblur` bf16 autocast and VRAM-budget tiling commit `fd9a7f7`, using signed manifest serial 3 (`2026.12.31-windows-x64-cuda`, torch `2.16.0+cu132`, ONNX Runtime `1.32.0`, `hentai-mrcnn-268` revision `78760b67b3ed4c19ba6608d8c08b5f091630b89b1d08f91a56ee839e2a6d4345`, `restormer-motion` revision `578118ef9bf1aee9fa50f7e1361648ef9cef0ff42628e085bec480106d9c10b2`, Real-CUGAN `up2x`/`up4x` latest conservative safetensors).
+
+Pages and truth were generated with:
+
+```sh
+evaluate -- generate <pepper-carrot-run3-dir> <run3-dir> 6000 8000
+```
+
+Inference ran through Koma's own runtime path (`restore-check --evaluate-detect`, `--evaluate-deblur`, `--upscale`), then `evaluate -- detect` and `evaluate -- deblur` scored the outputs.
+
+- **Detection timing:** 348/348 pages, 0 failures, 367.21 s total (cold first page 9.21 s including runtime start; warm median 1038 ms on 1200×1660 P&C pages, 1023 ms on 720×1000 synthetic pages).
+- **Deblur timing:** 96/96 pages, 0 failures. With bf16 autocast and proactive VRAM-budget tiling (`fd9a7f7`), total time was 144.40 s (cold first page 22.07 s; warm median 1796 ms on 1200×1660 P&C pages, 774 ms on 720×1000 synthetic pages) — an 8× speedup over float32 without tiling (1161 s, where 1200×1660 pages spilled through Windows WDDM into system RAM), with mean absolute pixel difference 0.059 (max 13 on 0–255) on `p00-m9`.
+- **Upscaling timing (Real-CUGAN):** 24/24 pages, 0 failures — 14.53 s at 2× (cold 8.21 s, warm median 265 ms) and 13.00 s at 4× (cold 6.89 s, warm median 265 ms).
+
+#### Verdict against the thresholds
+
+| Check | Threshold | Result (all run-3 pages) | Real art only (P&C) | Verdict |
+| --- | --- | --- | --- | --- |
+| Region precision | ≥ 0.95 | 0.717 (246/343) | 0.986 (71/72) | **Failed** (all); passed on P&C |
+| Region recall | ≥ 0.90 | 0.683 (246/360) | 0.986 (71/72) | **Failed** (all); passed on P&C |
+| Mean mask IoU of matched regions | ≥ 0.80 | 0.807 (grown 4 px: 0.788) | 0.827 (grown 4 px: 0.813) | Passed |
+| Matched regions accepted by Auto | ≥ 85 % | 93.5 % (230/246) | 98.6 % (70/71) | Passed |
+| Clean pages with an Auto region | ≤ 1 % | 28.5 % (41/144) | 0.0 % (0/24) | **Failed** (all); passed on P&C |
+| Clean pages with any region | ≤ 5 % | 35.4 % (51/144) | 0.0 % (0/24) | **Failed** (all); passed on P&C |
+| Deblur PSNR gain over the blurred page | ≥ +1.0 dB | +1.28 dB (bf16); +1.26 dB (fp32) | +6.19 dB motion, +0.55 dB defocus σ=2.5, -1.34 dB defocus σ=1.5 | Passed overall; motion strong, defocus σ=1.5 negative |
+| Deblur SSIM gain over the blurred page | > 0 | +0.048 (bf16 & fp32) | +0.108 motion, +0.022 defocus σ=2.5, -0.012 defocus σ=1.5 | Passed overall |
+| Deblur beats sharpen-only baseline | > 0 dB | +0.50 dB mean (bf16); 37/72 pages | 12/12 motion, 7/12 defocus σ=2.5, 0/12 defocus σ=1.5 | Passed overall; mixed by blur type |
+| Sharp pages left byte-identical under Auto | ≥ 95 % | N/A (Auto leaves deblur off) | Explicit deblur: 48.40 dB / 0.999 SSIM (P&C), 38.88 dB / 0.997 SSIM (synth) | Not applicable (per run-3 protocol) |
+
+#### Detection on mosaicked pages (`hentai-mrcnn-268`, Auto ≥ 0.95, review ≥ 0.85)
+
+| Family | Pages | True regions | Predicted | Matched | FP | FN | Precision | Recall | Mean IoU | IoU grown 4 px | Auto |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Synthetic mosaic | 48 | 96 | 89 | 60 | 29 | 36 | 0.674 (60/89) | 0.625 (60/96) | 0.808 | 0.793 | 95 % (57/60) |
+| Synthetic mosaic + JPEG | 48 | 96 | 93 | 61 | 32 | 35 | 0.656 (61/93) | 0.635 (61/96) | 0.805 | 0.793 | 89 % (54/61) |
+| Synthetic mosaic + resize + JPEG | 48 | 96 | 89 | 54 | 35 | 42 | 0.607 (54/89) | 0.562 (54/96) | 0.780 | 0.743 | 91 % (49/54) |
+| P&C colour mosaic | 12 | 18 | 18 | 18 | 0 | 0 | 1.000 (18/18) | 1.000 (18/18) | 0.823 | 0.816 | 100 % (18/18) |
+| P&C grey mosaic | 12 | 18 | 19 | 18 | 1 | 0 | 0.947 (18/19) | 1.000 (18/18) | 0.835 | 0.813 | 94 % (17/18) |
+| P&C mosaic + JPEG 75 | 12 | 18 | 18 | 18 | 0 | 0 | 1.000 (18/18) | 1.000 (18/18) | 0.823 | 0.816 | 100 % (18/18) |
+| P&C mosaic + resize 0.75 + JPEG 85 | 12 | 18 | 17 | 17 | 0 | 1 | 1.000 (17/17) | 0.944 (17/18) | 0.826 | 0.807 | 100 % (17/17) |
+| **All** | 192 | 360 | 343 | 246 | 97 | 114 | 0.717 (246/343) | 0.683 (246/360) | 0.807 | 0.788 | 93 % (230/246) |
+
+Unmatched predictions: 26 overlap a true mosaic (split or partial), 71 lie elsewhere; 76 of them were Auto. On Pepper&Carrot pages there was one false positive (`p04-mg` at 0.86, review only, 0 Auto false positives) and one miss (`p03-mr`, scored 0.79, below the 0.85 review floor).
+
+#### Detection on clean pages
+
+| Family | Pages | With any region | With an Auto region |
+| --- | --- | --- | --- |
+| Synthetic clean | 48 | 21 | 19 |
+| Synthetic clean + JPEG 10/20/35 | 48 | 25 | 18 |
+| Look-alike pages | 24 | 5 | 4 |
+| P&C clean colour | 12 | 0 | 0 |
+| P&C clean grey | 12 | 0 | 0 |
+| **All** | 144 | 51 | 41 |
+
+#### Mosaics under blur (detect first, Koma's order)
+
+| Family | Pages | True regions | Predicted | Matched | FP | FN | Precision | Recall | Mean IoU | IoU grown 4 px | Auto |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Mosaic then defocus σ = 1.2 | 12 | 12 | 16 | 7 | 9 | 5 | 0.438 (7/16) | 0.583 (7/12) | 0.727 | 0.693 | 100 % (7/7) |
+
+#### Deblur (`restormer-motion`, bf16 autocast + VRAM-budget tiling, strength 1.0)
+
+| Set | Blur | Pages | Blurred PSNR / SSIM | Sharpen-only PSNR / SSIM | Model PSNR / SSIM | Gain over blurred | Pages improved | Pages above sharpen-only |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Synthetic | Defocus σ = 1.5 | 12 | 17.87 dB / 0.768 | 19.48 dB / 0.833 | 17.67 dB / 0.777 | -0.20 dB / +0.009 | 4/12 | 0/12 |
+| Synthetic | Defocus σ = 2.5 | 12 | 15.67 dB / 0.635 | 16.10 dB / 0.661 | 16.09 dB / 0.666 | +0.42 dB / +0.031 | 11/12 | 7/12 |
+| Synthetic | Motion 9 px at 30° | 12 | 16.59 dB / 0.702 | 16.84 dB / 0.721 | 18.62 dB / 0.833 | +2.03 dB / +0.131 | 12/12 | 11/12 |
+| P&C | Defocus σ = 1.5 | 12 | 27.11 dB / 0.875 | 28.73 dB / 0.907 | 25.77 dB / 0.864 | -1.34 dB / -0.012 | 0/12 | 0/12 |
+| P&C | Defocus σ = 2.5 | 12 | 24.66 dB / 0.801 | 25.24 dB / 0.818 | 25.21 dB / 0.823 | +0.55 dB / +0.022 | 11/12 | 7/12 |
+| P&C | Motion 9 px at 30° | 12 | 25.69 dB / 0.843 | 25.84 dB / 0.848 | 31.88 dB / 0.951 | +6.19 dB / +0.108 | 12/12 | 12/12 |
+
+Mean over blurred pages: +1.28 dB and +0.048 SSIM over blurred, +0.50 dB over sharpen-only (float32 reference run: +1.26 dB and +0.048 SSIM over blurred, +0.49 dB over sharpen-only).
+
+Sharp pages when a person turns deblur on explicitly (Auto leaves deblur off):
+
+| Set | Sharp pages | Model PSNR vs sharp page | SSIM | Left byte-identical |
+| --- | --- | --- | --- | --- |
+| Synthetic | 12 | 38.88 dB | 0.997 | 0/12 |
+| P&C | 12 | 48.40 dB | 0.999 | 0/12 |
+
+#### Upscaling (`Real-CUGAN` latest conservative 2× and 4× vs baselines)
+
+Downscaled clean run-3 pages (12 Synthetic, 12 P&C) enlarged back to original size through Koma's `KomaUpscale` node, compared against bicubic and bicubic + unsharp mask:
+
+| Set | Scale | Pages | Bicubic PSNR / SSIM | Bicubic + sharpen PSNR / SSIM | Real-CUGAN PSNR / SSIM | Gain vs bicubic | Gain vs sharpen |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Synthetic | 2× | 12 | 21.24 dB / 0.895 | 21.88 dB / 0.915 | 21.31 dB / 0.884 | +0.07 dB / -0.010 | -0.57 dB / -0.030 |
+| Synthetic | 4× | 12 | 16.58 dB / 0.698 | 16.91 dB / 0.718 | 17.48 dB / 0.745 | +0.90 dB / +0.047 | +0.58 dB / +0.026 |
+| P&C | 2× | 12 | 30.56 dB / 0.938 | 30.43 dB / 0.939 | 31.27 dB / 0.931 | +0.71 dB / -0.007 | +0.84 dB / -0.007 |
+| P&C | 4× | 12 | 25.78 dB / 0.835 | 26.13 dB / 0.844 | 27.31 dB / 0.872 | +1.54 dB / +0.037 | +1.18 dB / +0.028 |
+
+### What run 3 shows
+
+- **Real-art mosaic detection meets every bar; synthetic pages diverge.** On held-out Pepper&Carrot pages `hentai-mrcnn-268` achieved 0.986 precision (71/72), 0.986 recall (71/72), 0.827 mean IoU, 98.6 % Auto share and 0/24 clean false positives. The overall threshold failure comes from `synth::page` procedural drawings and look-alike patterns, which trigger the comic-trained Mask R-CNN differently from real manga art. Because real-art performance passes every bar under the MIT license, Koma ships `hentai-mrcnn-268` as its default detector rather than requiring the AGPL-3.0 fallback.
+- **Motion deblurring is strong; defocus is modest and sharp pages stay near-lossless.** `restormer-motion` gained +6.19 dB / +0.108 SSIM on real-art motion blur (12/12 pages above sharpen-only) and leaves sharp real art at 48.40 dB / 0.999 SSIM. On mild defocus (σ = 1.5), a motion-trained model slightly softens edges relative to sharpen-only (-1.34 dB on P&C). Leaving deblur off under Auto and keeping it an explicit step prevents unwanted edits on sharp or mildly soft pages while preserving strong motion recovery when requested.
+- **bf16 autocast and proactive VRAM-budget tiling cure Windows WDDM spillover.** Running `KomaDeblur` in bf16 on sm_120 and tiling proactively when estimated working memory exceeds 85 % of free VRAM cut the 96-page benchmark from 1161 s to 144.40 s with virtually identical output (0.059 mean absolute pixel difference on `p00-m9`, +0.02 dB mean PSNR).
+- **Real-CUGAN beats both baselines cleanly at 4× and in PSNR on real art at 2×.** On Pepper&Carrot pages Real-CUGAN gains +1.54 dB / +0.037 SSIM over bicubic (+1.18 dB / +0.028 SSIM over sharpen) at 4×, and +0.71 dB over bicubic (+0.84 dB over sharpen) at 2× with a small SSIM dip (-0.007) from painterly texture smoothing.
+
+### Native-resolution inspection (run 3)
+
+Eight crops and overlays from run 3 (`p00-m9-strip`, `p00-d25-strip`, `p00-sharp-strip`, `det-p00-m`, `det-p03-mr`, `det-p04-mg`, `p00-cugan2-strip`, `p00-cugan4-strip`) were inspected visually:
+
+- **Deblur, motion 9 px at 30° (`p00-m9`):** speech-bubble lettering ("Don't even…", "about…") becomes legible again with no obvious halos, ringing or directional ghosting; hat brim, face, "18" tag and sparkles return, with slightly softer strokes and smoother paint grain than the original.
+- **Deblur, defocus σ = 2.5 (`p00-d25`):** recovery is weak — only slightly crisper than the blurred input, with lettering and face still soft and paint grain unrecovered; no halos, ringing or ghosting.
+- **Deblur on a sharp page (`p00-sharp`):** near-identical to the original; lettering, line art and sparkles stay intact with only a faint reduction in fine paint grain.
+- **Detection overlays (`det-p00-m`, `det-p03-mr`, `det-p04-mg`):** `det-p00-m` places one tight amber Auto box on the ~140 px mosaic with speech bubble and lettering untouched; `det-p03-mr` places an Auto box on the left mosaic (slightly oversized on the top-left edge) and scores the smeared pale-pink right mosaic at 0.79 (below the 0.85 review floor); `det-p04-mg` places a tight Auto box on the true mosaic and one blue review-only false positive (0.86) over a pale strip on the cat's muzzle, never promoted to Auto.
+- **Upscaling (`p00-cugan2`, `p00-cugan4`):** at 2×, Real-CUGAN is crisper than bicubic on outlines, paint strokes and legible lettering with no visible halos, ringing or tile seams, and mild smoothing of dark brush grain; at 4×, edges on the hat and bottle are firmer than bicubic without seams or halos, but paint texture is smoothed and small speech-bubble lettering degrades into ragged, unreadable letterforms in both bicubic and Real-CUGAN.
