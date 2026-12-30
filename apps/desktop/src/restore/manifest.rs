@@ -1,0 +1,367 @@
+//! The list of everything Koma's restoration runtime installs, per platform.
+//!
+//! One manifest is compiled into Koma. Newer ones are published beside the releases and
+//! accepted only with a valid Ed25519 signature from the key whose public half is built
+//! in, a higher serial than the installed set, the same schema and an app version Koma
+//! meets.
+
+use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+use serde::{Deserialize, Serialize};
+
+/// The manifest Koma ships with, and its detached signature (base64).
+pub const EMBEDDED: &str = include_str!("../../assets/restore/manifest.json");
+pub const EMBEDDED_SIGNATURE: &str = include_str!("../../assets/restore/manifest.json.sig");
+/// Public half of the release key that signs runtime manifests (raw 32 bytes, base64).
+pub const PUBLIC_KEY: &str = include_str!("../../assets/restore/manifest-key.pub");
+/// Where updated manifests are published.
+pub const REMOTE: &str = "https://github.com/Althenia/Koma/releases/download/runtime-manifest/koma-runtime-manifest.json";
+pub const SCHEMA: u32 = 1;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Manifest {
+    pub schema: u32,
+    /// Grows with every published manifest; an update needs a higher serial.
+    pub serial: u64,
+    /// Name of the runtime set, shown in Settings and used for folder names.
+    pub set: String,
+    /// Oldest Koma version that can run this set.
+    pub min_app: String,
+    pub profiles: Vec<Profile>,
+    #[serde(default)]
+    pub notices: Vec<Notice>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Os {
+    Macos,
+    Windows,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Accel {
+    Mps,
+    Cuda,
+    Cpu,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Feature {
+    Upscale,
+    Decensor,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Artifact {
+    pub name: String,
+    pub url: String,
+    pub sha256: String,
+    pub size: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Source {
+    pub artifact: Artifact,
+    /// Folder inside the set, with `/` separators.
+    pub dest: String,
+    /// Leading folder inside the archive that is dropped while extracting.
+    pub strip: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelFile {
+    pub feature: Feature,
+    pub artifact: Artifact,
+    /// Path below the set's `models` folder, with `/` separators.
+    pub dest: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Decensor {
+    pub dit: String,
+    pub vae: String,
+    pub weight_dtype: String,
+    pub adapter: String,
+    pub adapter_sha256: String,
+    pub positive: String,
+    pub positive_sha256: String,
+    pub negative: String,
+    pub negative_sha256: String,
+    pub resolution: u32,
+    pub steps: u32,
+    pub cfg: f32,
+    pub sampler: String,
+    pub scheduler: String,
+    pub shift: f32,
+    pub uncond_skip: String,
+    pub spectrum: bool,
+    pub compile: bool,
+    /// Memory the device needs (VRAM for CUDA, unified memory for MPS), in bytes.
+    pub min_memory: u64,
+}
+
+impl Eq for Decensor {}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Upscale {
+    pub x2: String,
+    pub x4: String,
+    pub tile: u32,
+    pub overlap: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Profile {
+    pub id: String,
+    pub os: Os,
+    pub arch: String,
+    pub accel: Accel,
+    /// Oldest OS version (macOS) this profile's wheels load on.
+    #[serde(default)]
+    pub min_os: Option<String>,
+    /// Oldest NVIDIA driver (Windows CUDA).
+    #[serde(default)]
+    pub min_driver: Option<String>,
+    pub python: Artifact,
+    pub wheels: Vec<Artifact>,
+    pub sources: Vec<Source>,
+    pub models: Vec<ModelFile>,
+    #[serde(default)]
+    pub decensor: Option<Decensor>,
+    pub upscale: Upscale,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Notice {
+    pub component: String,
+    pub license: String,
+    pub origin: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refusal {
+    Signature,
+    Malformed(String),
+    Schema(u32),
+    NotNewer { offered: u64, installed: u64 },
+    NeedsApp(String),
+}
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Signature => f.write_str("signature: invalid"),
+            Self::Malformed(why) => write!(f, "malformed manifest: {why}"),
+            Self::Schema(found) => write!(f, "unknown manifest schema {found}"),
+            Self::NotNewer { offered, installed } => {
+                write!(f, "serial {offered} is not newer than {installed}")
+            }
+            Self::NeedsApp(version) => write!(f, "needs Koma {version}"),
+        }
+    }
+}
+
+fn key(public: &str) -> Result<VerifyingKey, Refusal> {
+    let raw = decode64(public.trim()).ok_or(Refusal::Signature)?;
+    let bytes: [u8; 32] = raw.try_into().map_err(|_| Refusal::Signature)?;
+    VerifyingKey::from_bytes(&bytes).map_err(|_| Refusal::Signature)
+}
+
+/// Checks `signature` (base64) over the exact `bytes` with `public` (base64).
+pub fn verify(bytes: &[u8], signature: &str, public: &str) -> Result<(), Refusal> {
+    let raw = decode64(signature.trim()).ok_or(Refusal::Signature)?;
+    let raw: [u8; 64] = raw.try_into().map_err(|_| Refusal::Signature)?;
+    key(public)?
+        .verify(bytes, &Signature::from_bytes(&raw))
+        .map_err(|_| Refusal::Signature)
+}
+
+/// A manifest from signed bytes. `installed` is the serial of the active set, if any;
+/// `app` is this Koma's version.
+pub fn accept(
+    bytes: &[u8],
+    signature: &str,
+    public: &str,
+    installed: Option<u64>,
+    app: &str,
+) -> Result<Manifest, Refusal> {
+    verify(bytes, signature, public)?;
+    let manifest: Manifest =
+        serde_json::from_slice(bytes).map_err(|e| Refusal::Malformed(e.to_string()))?;
+    if manifest.schema != SCHEMA {
+        return Err(Refusal::Schema(manifest.schema));
+    }
+    if let Some(installed) = installed
+        && manifest.serial <= installed
+    {
+        return Err(Refusal::NotNewer {
+            offered: manifest.serial,
+            installed,
+        });
+    }
+    if version_key(app) < version_key(&manifest.min_app) {
+        return Err(Refusal::NeedsApp(manifest.min_app.clone()));
+    }
+    manifest.check().map_err(Refusal::Malformed)?;
+    Ok(manifest)
+}
+
+/// The compiled-in manifest.
+pub fn embedded() -> Manifest {
+    accept(
+        EMBEDDED.as_bytes(),
+        EMBEDDED_SIGNATURE,
+        PUBLIC_KEY,
+        None,
+        env!("CARGO_PKG_VERSION"),
+    )
+    .expect("the embedded runtime manifest is signed and valid")
+}
+
+impl Manifest {
+    /// Structural rules every accepted manifest meets: safe relative paths, hex SHA-256,
+    /// nonzero sizes, unique profile IDs and file names.
+    pub fn check(&self) -> Result<(), String> {
+        let mut ids = std::collections::HashSet::new();
+        for profile in &self.profiles {
+            if !ids.insert(&profile.id) || !plain(&profile.id) {
+                return Err(format!("profile {} is repeated or badly named", profile.id));
+            }
+            let mut names = std::collections::HashSet::new();
+            let artifacts = std::iter::once(&profile.python)
+                .chain(&profile.wheels)
+                .chain(profile.sources.iter().map(|s| &s.artifact))
+                .chain(profile.models.iter().map(|m| &m.artifact));
+            for artifact in artifacts {
+                if artifact.size == 0
+                    || artifact.sha256.len() != 64
+                    || !artifact
+                        .sha256
+                        .bytes()
+                        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+                    || !(artifact.url.starts_with("https://")
+                        || artifact.url.starts_with("http://127.0.0.1:"))
+                    || !plain(&artifact.name)
+                {
+                    return Err(format!("{} is incomplete", artifact.name));
+                }
+                if !names.insert((&artifact.name, &artifact.sha256)) {
+                    return Err(format!("{} is listed twice", artifact.name));
+                }
+            }
+            for dest in profile
+                .sources
+                .iter()
+                .map(|s| &s.dest)
+                .chain(profile.models.iter().map(|m| &m.dest))
+            {
+                if !relative(dest) {
+                    return Err(format!("{dest} leaves the runtime folder"));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn profile(&self, id: &str) -> Option<&Profile> {
+        self.profiles.iter().find(|p| p.id == id)
+    }
+}
+
+impl Profile {
+    pub fn features(&self) -> Vec<Feature> {
+        let mut features = vec![Feature::Upscale];
+        if self.decensor.is_some() {
+            features.push(Feature::Decensor);
+        }
+        features
+    }
+
+    /// Model files a feature set needs.
+    pub fn models_for<'a>(
+        &'a self,
+        features: &'a [Feature],
+    ) -> impl Iterator<Item = &'a ModelFile> {
+        self.models.iter().filter(|m| features.contains(&m.feature))
+    }
+
+    /// Everything a fresh install of the base runtime downloads.
+    pub fn base(&self) -> impl Iterator<Item = &Artifact> {
+        std::iter::once(&self.python)
+            .chain(&self.wheels)
+            .chain(self.sources.iter().map(|s| &s.artifact))
+    }
+}
+
+fn plain(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'+' | b'%'))
+}
+
+/// A relative path of plain components, `/`-separated.
+pub fn relative(path: &str) -> bool {
+    !path.is_empty() && path.split('/').all(plain)
+}
+
+/// Orders versions like `0.4.0-alpha.5`: numbers first, a release after its prereleases.
+pub fn version_key(version: &str) -> (Vec<u64>, bool, Vec<u64>) {
+    let (main, pre) = match version.split_once('-') {
+        Some((main, pre)) => (main, Some(pre)),
+        None => (version, None),
+    };
+    let numbers = |s: &str| {
+        s.split('.')
+            .map(|part| {
+                part.trim_start_matches(|c: char| !c.is_ascii_digit())
+                    .parse()
+                    .unwrap_or(0)
+            })
+            .collect::<Vec<u64>>()
+    };
+    (
+        numbers(main),
+        pre.is_none(),
+        pre.map(numbers).unwrap_or_default(),
+    )
+}
+
+pub fn decode64(text: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(text.len() * 3 / 4);
+    let mut buffer = 0u32;
+    let mut bits = 0;
+    for byte in text.bytes().filter(|b| !b.is_ascii_whitespace()) {
+        if byte == b'=' {
+            break;
+        }
+        let value = u32::from(match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        });
+        buffer = (buffer << 6) | value;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((buffer >> bits) as u8);
+            buffer &= (1 << bits) - 1;
+        }
+    }
+    Some(out)
+}

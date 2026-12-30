@@ -24,6 +24,8 @@ pub mod profile;
 pub mod queue;
 #[path = "ui/reader/resolution.rs"]
 pub mod resolution;
+#[cfg(any(windows, target_os = "macos"))]
+pub mod restore;
 pub mod saving;
 #[cfg(any(windows, target_os = "macos"))]
 pub mod stand_in;

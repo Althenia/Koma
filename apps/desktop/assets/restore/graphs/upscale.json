@@ -1,0 +1,6 @@
+{
+  "1": {"class_type": "KomaLoadImage", "inputs": {"name": "$image"}},
+  "2": {"class_type": "UpscaleModelLoader", "inputs": {"model_name": "$model"}},
+  "3": {"class_type": "KomaUpscale", "inputs": {"upscale_model": ["2", 0], "image": ["1", 0], "tile": "$tile", "overlap": "$overlap"}},
+  "4": {"class_type": "KomaSaveImage", "inputs": {"images": ["3", 0], "name": "$output", "mode": ["1", 1]}}
+}

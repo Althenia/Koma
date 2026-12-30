@@ -1,0 +1,386 @@
+"""Koma's private ComfyUI node pack.
+
+Koma installs this folder into its own ComfyUI copy and starts that copy with
+``KOMA_RUNTIME_TOKEN`` and ``KOMA_PARENT_PID`` set. The pack
+
+* refuses every HTTP and WebSocket request without ``Authorization: Bearer <token>``,
+* stops the runtime as soon as the Koma process that started it is gone,
+* records sampler progress for ``GET /koma/progress``,
+* loads the MOSS-Image DiT and VAE without the 9B text encoder and reads the fixed
+  decensor conditioning from a file whose SHA-256 is checked,
+* hashes the decensor adapter it is about to load and refuses any other file,
+* reads and writes pages only by bare file name inside ComfyUI's input and output
+  folders, keeping grayscale, color and alpha, and
+* upscales with a chosen tile size that halves on out-of-memory errors.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import os
+import sys
+import threading
+import time
+
+import numpy as np
+import torch
+from PIL import Image, ImageOps
+
+import comfy.model_management as model_management
+import comfy.utils
+import folder_paths
+import node_helpers
+
+from .conditioning_file import load_conditioning
+
+logger = logging.getLogger("koma")
+
+TOKEN = os.environ.get("KOMA_RUNTIME_TOKEN", "")
+PARENT = os.environ.get("KOMA_PARENT_PID", "")
+CONDITIONING = "koma_conditioning"
+PROGRESS: dict = {"prompt_id": None, "node": None, "value": 0, "max": 0, "at": 0.0}
+
+
+def _guard():
+    """Every request needs Koma's per-launch token; nothing else on this machine may
+    queue work, read files or change settings through the loopback port."""
+    from aiohttp import web
+    from server import PromptServer
+
+    server = PromptServer.instance
+    expected = f"Bearer {TOKEN}"
+
+    @web.middleware
+    async def koma_token(request, handler):
+        if not TOKEN or request.headers.get("Authorization", "") != expected:
+            return web.Response(status=403, text="Koma runtime")
+        return await handler(request)
+
+    server.app.middlewares.insert(0, koma_token)
+
+    async def progress(_request):
+        return web.json_response(PROGRESS)
+
+    server.app.router.add_get("/koma/progress", progress)
+
+    send = server.send_sync
+
+    def recording(event, data, sid=None):
+        if event == "progress" and isinstance(data, dict):
+            PROGRESS.update(
+                prompt_id=data.get("prompt_id"),
+                node=data.get("node"),
+                value=int(data.get("value", 0)),
+                max=int(data.get("max", 0)),
+                at=time.time(),
+            )
+        elif event == "executing" and isinstance(data, dict) and data.get("node") is None:
+            PROGRESS.update(node=None, at=time.time())
+        return send(event, data, sid)
+
+    server.send_sync = recording
+
+
+def _watch_parent():
+    """Ends the runtime when Koma is gone, also after a crash that skipped Koma's own
+    shutdown. The start time guards against a reused process ID."""
+    if not PARENT.isdigit():
+        return
+    import psutil
+
+    pid = int(PARENT)
+    try:
+        born = psutil.Process(pid).create_time()
+    except psutil.Error:
+        os._exit(3)
+
+    def alive():
+        try:
+            return psutil.Process(pid).create_time() == born
+        except psutil.Error:
+            return False
+
+    def watch():
+        while alive():
+            time.sleep(1.0)
+        logger.info("Koma: the app that started this runtime has exited; stopping")
+        os._exit(0)
+
+    threading.Thread(target=watch, name="koma-parent", daemon=True).start()
+
+
+def _plain_name(name: str, suffixes: tuple[str, ...]) -> str:
+    if (
+        not name
+        or name != os.path.basename(name)
+        or name in (".", "..")
+        or "/" in name
+        or "\\" in name
+        or ":" in name
+        or not name.lower().endswith(suffixes)
+    ):
+        raise ValueError(f"Koma: {name!r} is not a plain file name")
+    return name
+
+
+def sha256_file(path: str) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as file:
+        for block in iter(lambda: file.read(4 * 1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _toolkit():
+    """The MOSS Toolkit's loader module, found through its registered node class."""
+    import nodes
+
+    loader = nodes.NODE_CLASS_MAPPINGS.get("MOSSImageLoader")
+    reference = nodes.NODE_CLASS_MAPPINGS.get("MOSSi2iReference")
+    if loader is None or reference is None:
+        raise RuntimeError("Koma: the MOSS Toolkit nodes are missing from this runtime")
+    return sys.modules[loader.__module__], reference
+
+
+class KomaMossLoader:
+    """MOSS-Image DiT and VAE through the Toolkit's own loaders, without the text
+    encoder: Koma's decensor prompt and empty negative are precomputed."""
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "dit": ("STRING", {"default": "MOSS-Image-Base"}),
+                "vae": ("STRING", {"default": "MOSS-Image-Base"}),
+                "weight_dtype": (["default", "bf16", "fp32", "fp8_e4m3fn", "fp8_e4m3fn_fast"],),
+                "fa2_fp16": ("BOOLEAN", {"default": True}),
+            }
+        }
+
+    RETURN_TYPES = ("MODEL", "VAE")
+    FUNCTION = "load"
+    CATEGORY = "Koma"
+
+    def load(self, dit, vae, weight_dtype, fa2_fp16):
+        loader, _ = _toolkit()
+        model = loader.load_dit(dit, weight_dtype)
+        if fa2_fp16:
+            loader.fa2_fp16_(model)
+        roots = loader._roots("vae")
+        if vae in roots:
+            state = loader.read_weights(os.path.join(roots[vae], "vae"), "diffusion_pytorch_model")
+            return (model, loader.load_vae(state))
+        state, metadata = comfy.utils.load_torch_file(
+            folder_paths.get_full_path_or_raise("vae", vae), return_metadata=True
+        )
+        return (model, loader.load_vae(state, metadata))
+
+
+class KomaConditioning:
+    """A precomputed conditioning file, used only if its SHA-256 matches."""
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {"name": ("STRING", {"default": ""}), "sha256": ("STRING", {"default": ""})}}
+
+    RETURN_TYPES = ("CONDITIONING",)
+    FUNCTION = "load"
+    CATEGORY = "Koma"
+
+    def load(self, name, sha256):
+        path = folder_paths.get_full_path_or_raise(CONDITIONING, _plain_name(name, (".safetensors",)))
+        actual = sha256_file(path)
+        if actual != sha256.lower():
+            raise RuntimeError(f"Koma: {name} has SHA-256 {actual}, expected {sha256}; refusing it")
+        logger.info("Koma: conditioning %s sha256=%s verified", name, actual)
+        return (load_conditioning(path),)
+
+
+class KomaDecensorReference:
+    """MOSS i2i Reference after proving that the adapter file it opens is the pinned one."""
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "model": ("MODEL",),
+                "vae": ("VAE",),
+                "image": ("IMAGE",),
+                "lora_name": ("STRING", {"default": "moss_i2i_decensor_v2.safetensors"}),
+                "sha256": ("STRING", {"default": ""}),
+                "resolution": ("INT", {"default": 1024, "min": 256, "max": 2048}),
+                "ref_cache": (["gpu", "cpu", "off"],),
+            }
+        }
+
+    RETURN_TYPES = ("MODEL", "LATENT")
+    FUNCTION = "patch"
+    CATEGORY = "Koma"
+
+    def patch(self, model, vae, image, lora_name, sha256, resolution, ref_cache):
+        name = _plain_name(lora_name, (".safetensors",))
+        path = folder_paths.get_full_path_or_raise("loras", name)
+        actual = sha256_file(path)
+        if actual != sha256.lower():
+            raise RuntimeError(
+                f"Koma: adapter {name} has SHA-256 {actual}, expected {sha256}; refusing it"
+            )
+        logger.info(
+            "Koma: adapter %s sha256=%s size=%d verified before loading",
+            name,
+            actual,
+            os.path.getsize(path),
+        )
+        _, reference = _toolkit()
+        node = reference()
+        return getattr(node, reference.FUNCTION)(
+            model, vae, image, name, 1.0, resolution, task="auto", ref_cache=ref_cache
+        )
+
+
+class KomaLoadImage:
+    """A page from ComfyUI's input folder by bare name; ``mode`` reports whether it was
+    grayscale, color or had alpha so the result can be written back the same way."""
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {"name": ("STRING", {"default": ""})}}
+
+    RETURN_TYPES = ("IMAGE", "STRING")
+    RETURN_NAMES = ("image", "mode")
+    FUNCTION = "load"
+    CATEGORY = "Koma"
+
+    @classmethod
+    def IS_CHANGED(cls, name):
+        return sha256_file(os.path.join(folder_paths.get_input_directory(), _plain_name(name, (".png",))))
+
+    def load(self, name):
+        path = os.path.join(folder_paths.get_input_directory(), _plain_name(name, (".png",)))
+        with Image.open(path) as opened:
+            picture = node_helpers.pillow(ImageOps.exif_transpose, opened)
+            picture.load()
+        has_alpha = picture.mode in ("RGBA", "LA", "PA") or (
+            picture.mode == "P" and "transparency" in picture.info
+        )
+        gray = picture.mode in ("L", "LA", "I", "I;16", "F", "1")
+        mode = ("LA" if has_alpha else "L") if gray else ("RGBA" if has_alpha else "RGB")
+        picture = picture.convert("RGBA" if has_alpha else "RGB")
+        array = np.asarray(picture).astype(np.float32) / 255.0
+        return (torch.from_numpy(array)[None,], mode)
+
+
+class KomaSaveImage:
+    """Writes the first image as an 8-bit PNG under a bare name in the output folder."""
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "images": ("IMAGE",),
+                "name": ("STRING", {"default": ""}),
+                "mode": ("STRING", {"default": "RGB"}),
+            }
+        }
+
+    RETURN_TYPES = ()
+    FUNCTION = "save"
+    OUTPUT_NODE = True
+    CATEGORY = "Koma"
+
+    def save(self, images, name, mode):
+        name = _plain_name(name, (".png",))
+        array = np.clip(images[0].detach().cpu().float().numpy() * 255.0 + 0.5, 0, 255).astype(np.uint8)
+        picture = Image.fromarray(array, "RGBA" if array.shape[-1] == 4 else "RGB")
+        if mode in ("L", "LA", "RGB", "RGBA"):
+            if mode.startswith("L"):
+                picture = picture.convert("LA" if mode == "LA" and picture.mode == "RGBA" else "L")
+            elif mode == "RGB":
+                picture = picture.convert("RGB")
+        folder = folder_paths.get_output_directory()
+        final = os.path.join(folder, name)
+        partial = final + ".part"
+        picture.save(partial, format="PNG", compress_level=4)
+        os.replace(partial, final)
+        return {"ui": {"koma": [{"name": name, "width": picture.width, "height": picture.height, "mode": picture.mode}]}}
+
+
+class KomaUpscale:
+    """Model upscaling in overlapping, feathered tiles. Starts at ``tile`` pixels and
+    halves the tile on out-of-memory errors down to 128; alpha follows bilinearly."""
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "upscale_model": ("UPSCALE_MODEL",),
+                "image": ("IMAGE",),
+                "tile": ("INT", {"default": 512, "min": 128, "max": 2048, "step": 64}),
+                "overlap": ("INT", {"default": 32, "min": 8, "max": 256}),
+            }
+        }
+
+    RETURN_TYPES = ("IMAGE",)
+    FUNCTION = "upscale"
+    CATEGORY = "Koma"
+
+    def upscale(self, upscale_model, image, tile, overlap):
+        device = upscale_model.patcher.load_device
+        alpha = None
+        if image.shape[-1] == 4:
+            alpha, image = image[..., 3:4], image[..., :3]
+        scale = max(upscale_model.scale, 1.0)
+        needed = (tile * tile * 3) * image.element_size() * scale * 384.0 + image.nelement() * image.element_size()
+        model_management.load_models_gpu([upscale_model.patcher], memory_required=needed, force_full_load=True)
+        pixels = image.movedim(-1, -3).to(device)
+        while True:
+            try:
+                steps = pixels.shape[0] * comfy.utils.get_tiled_scale_steps(
+                    pixels.shape[3], pixels.shape[2], tile_x=tile, tile_y=tile, overlap=overlap
+                )
+                bar = comfy.utils.ProgressBar(steps)
+                result = comfy.utils.tiled_scale(
+                    pixels,
+                    lambda a: upscale_model(a.float()),
+                    tile_x=tile,
+                    tile_y=tile,
+                    overlap=overlap,
+                    upscale_amount=upscale_model.scale,
+                    pbar=bar,
+                    output_device="cpu",
+                )
+                break
+            except Exception as error:
+                model_management.raise_non_oom(error)
+                model_management.soft_empty_cache()
+                tile //= 2
+                if tile < 128:
+                    raise
+                logger.warning("Koma: out of memory, upscaling again with %d px tiles", tile)
+        result = torch.clamp(result.movedim(-3, -1), 0.0, 1.0)
+        if alpha is not None:
+            alpha = comfy.utils.common_upscale(
+                alpha.movedim(-1, -3).to(result), result.shape[2], result.shape[1], "bilinear", "disabled"
+            )
+            result = torch.cat((result, alpha.movedim(-3, -1)), dim=-1)
+        return (result,)
+
+
+folder_paths.folder_names_and_paths.setdefault(CONDITIONING, ([], {".safetensors"}))
+
+if not TOKEN:
+    logger.error("Koma: KOMA_RUNTIME_TOKEN is missing; every request will be refused")
+_guard()
+_watch_parent()
+
+NODE_CLASS_MAPPINGS = {
+    "KomaMossLoader": KomaMossLoader,
+    "KomaConditioning": KomaConditioning,
+    "KomaDecensorReference": KomaDecensorReference,
+    "KomaLoadImage": KomaLoadImage,
+    "KomaSaveImage": KomaSaveImage,
+    "KomaUpscale": KomaUpscale,
+}
+NODE_DISPLAY_NAME_MAPPINGS = {name: name for name in NODE_CLASS_MAPPINGS}
