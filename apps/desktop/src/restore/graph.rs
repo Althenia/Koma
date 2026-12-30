@@ -1,12 +1,14 @@
 //! The graphs Koma ships, filled for one job. Nobody edits a graph by hand: every `$name`
 //! value in a template must receive exactly one value, and nothing else may be given.
 
-use super::manifest::{Decensor, Detector, Upscale};
+use super::DeblurModel;
+use super::manifest::{Deblurrer, Decensor, Detector, Upscale};
 use serde_json::{Map, Value, json};
 
 pub const DECENSOR: &str = include_str!("../../assets/restore/graphs/decensor.json");
 pub const UPSCALE: &str = include_str!("../../assets/restore/graphs/upscale.json");
 pub const DETECT: &str = include_str!("../../assets/restore/graphs/detect.json");
+pub const DEBLUR: &str = include_str!("../../assets/restore/graphs/deblur.json");
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Unfilled {
@@ -28,7 +30,7 @@ impl std::fmt::Display for Unfilled {
 /// Replaces each `"$name"` string in `template` with `values[name]`.
 /// Every node class the shipped graphs use; the smoke test requires them all.
 pub fn required_nodes() -> Vec<String> {
-    let mut nodes: Vec<String> = [DECENSOR, UPSCALE, DETECT]
+    let mut nodes: Vec<String> = [DECENSOR, UPSCALE, DETECT, DEBLUR]
         .iter()
         .filter_map(|text| serde_json::from_str::<Map<String, Value>>(text).ok())
         .flat_map(|graph| graph.into_values())
@@ -167,6 +169,27 @@ pub fn detect(
             "model_id": detector.id,
             "sha256": detector.sha256,
             "floor": floor,
+            "output": output,
+        })),
+    )
+}
+
+/// The deblur graph for one page: the model's full output at the page's size, saved in
+/// the page's own mode (grey pages as the luma of the result, alpha kept).
+pub fn deblur(
+    deblurrer: &Deblurrer,
+    model: DeblurModel,
+    image: &str,
+    output: &str,
+) -> Result<Value, Unfilled> {
+    fill(
+        DEBLUR,
+        &object(json!({
+            "image": image,
+            "model": deblurrer.file,
+            "model_id": deblurrer.id,
+            "arch": model.arch(),
+            "sha256": deblurrer.sha256,
             "output": output,
         })),
     )

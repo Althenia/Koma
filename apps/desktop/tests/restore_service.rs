@@ -9,8 +9,8 @@
 
 use ed25519_dalek::{Signer, SigningKey};
 use koma_desktop::restore::{
-    DetectModel, Detection, Engine, Fault, Feature, Job, JobState, Machine, Options, Repair,
-    Service, Setup, Update, Work, fetch,
+    DeblurModel, DetectModel, Detection, Engine, Fault, Feature, Job, JobState, Machine, Options,
+    Repair, Service, Setup, Update, Work, fetch,
     manifest::{self, Accel, Artifact, Manifest, ModelFile, Os, Profile, Source},
     process::{self, Owned, Record},
 };
@@ -259,6 +259,12 @@ fn fake_answer(
                 Some(_) => 2,
                 None => 1,
             };
+            if let Some(deblur) = find("KomaDeblur") {
+                log(&format!(
+                    "deblur model={} model_id={} arch={} sha256={}",
+                    deblur["model"], deblur["model_id"], deblur["arch"], deblur["sha256"]
+                ));
+            }
             if let Some(reference) = find("KomaDecensorReference") {
                 log(&format!(
                     "decensor adapter={} sha256={}",
@@ -467,6 +473,7 @@ fn test_manifest(files: &Files, serial: u64, mode: &str) -> Manifest {
     let x4 = files.add("up4x.pth", vec![4; 1000]);
     let adapter = files.add("moss_i2i_decensor_v2.safetensors", vec![9; 2000]);
     let detector = files.add("hentai-mrcnn-268.onnx", vec![6; 1500]);
+    let deblurrer = files.add("nafnet-gopro.safetensors", vec![7; 1700]);
     let mut decensor = manifest::embedded().profiles[0].decensor.clone().unwrap();
     decensor.min_memory = 1;
     decensor.adapter_sha256 = adapter.sha256.clone();
@@ -511,6 +518,11 @@ fn test_manifest(files: &Files, serial: u64, mode: &str) -> Manifest {
                     artifact: detector.clone(),
                     dest: "koma_detect/hentai-mrcnn-268.onnx".into(),
                 },
+                ModelFile {
+                    feature: Feature::Deblur,
+                    artifact: deblurrer.clone(),
+                    dest: "koma_deblur/nafnet-gopro.safetensors".into(),
+                },
             ],
             decensor: Some(decensor),
             upscale: manifest::embedded().profiles[0].upscale.clone(),
@@ -518,6 +530,11 @@ fn test_manifest(files: &Files, serial: u64, mode: &str) -> Manifest {
                 id: "hentai-mrcnn-268".into(),
                 file: "hentai-mrcnn-268.onnx".into(),
                 sha256: detector.sha256.clone(),
+            }],
+            deblur: vec![manifest::Deblurrer {
+                id: "nafnet-gopro".into(),
+                file: "nafnet-gopro.safetensors".into(),
+                sha256: deblurrer.sha256.clone(),
             }],
         }],
     }
@@ -1442,4 +1459,104 @@ fn a_detect_job_installs_its_detector_and_publishes_regions_with_masks() {
         fs::read_dir(runtime.join("work/output")).unwrap().count(),
         0
     );
+}
+
+fn deblur_job(root: &Path, model: DeblurModel) -> Job {
+    Job {
+        input: page(root, "p02.png", 40, 30),
+        output: root.join("out/p02.png"),
+        work: Work::Deblur { model },
+        priority: 1,
+    }
+}
+
+#[test]
+fn a_deblur_job_installs_its_model_and_publishes_the_page_at_its_own_size() {
+    let files = file_server();
+    let root = TempDir::new().unwrap();
+    let manifest = test_manifest(&files, 1, "");
+    let sha256 = manifest.profiles[0].deblur[0].sha256.clone();
+    let service = Service::open(options(root.path(), manifest));
+    let id = service.run(deblur_job(root.path(), DeblurModel::NafnetGopro));
+    match finished(&service, id) {
+        JobState::Done { width, height, .. } => assert_eq!((width, height), (40, 30)),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(
+        image::image_dimensions(root.path().join("out/p02.png")).unwrap(),
+        (40, 30)
+    );
+    let installed = service.status().installed.unwrap();
+    assert_eq!(installed.features, vec![Feature::Upscale, Feature::Deblur]);
+    let set = set_dir(root.path(), &service);
+    assert!(
+        set.join("models/koma_deblur/nafnet-gopro.safetensors")
+            .is_file()
+    );
+    assert!(
+        set.join("comfy/custom_nodes/koma_nodes/deblur_arch.py")
+            .is_file()
+    );
+    assert!(
+        !set.join("models/koma_detect/hentai-mrcnn-268.onnx")
+            .exists()
+    );
+    let log = fs::read_to_string(set.join("fake.log")).unwrap();
+    assert!(
+        log.contains(&format!(
+            "deblur model=\"nafnet-gopro.safetensors\" model_id=\"nafnet-gopro\" arch=\"nafnet-local\" sha256=\"{sha256}\""
+        )),
+        "{log}"
+    );
+    let runtime = root.path().join("Runtime");
+    assert_eq!(fs::read_dir(runtime.join("work/input")).unwrap().count(), 0);
+    assert_eq!(
+        fs::read_dir(runtime.join("work/output")).unwrap().count(),
+        0
+    );
+}
+
+#[test]
+fn a_deblur_model_the_profile_does_not_ship_is_refused_without_output() {
+    let files = file_server();
+    let root = TempDir::new().unwrap();
+    let service = Service::open(options(root.path(), test_manifest(&files, 1, "")));
+    let job = deblur_job(root.path(), DeblurModel::RestormerDefocus);
+    let output = job.output.clone();
+    let id = service.run(job);
+    match finished(&service, id) {
+        JobState::Failed(issue) => assert_eq!(issue.fault, Fault::NoProfile, "{issue:?}"),
+        other => panic!("{other:?}"),
+    }
+    assert!(!output.exists());
+    // Refused before setup: nothing was downloaded or installed for it.
+    assert!(service.status().installed.is_none());
+}
+
+#[test]
+fn an_imported_deblur_model_runs_without_being_downloaded() {
+    let files = file_server();
+    let root = TempDir::new().unwrap();
+    let mut manifest = test_manifest(&files, 1, "");
+    // Nobody serves this model: only the local copy can supply it.
+    let model = manifest.profiles[0]
+        .models
+        .iter_mut()
+        .find(|m| m.feature == Feature::Deblur)
+        .unwrap();
+    model.artifact.url = "http://127.0.0.1:9/nafnet-gopro.safetensors".into();
+    let copy = root.path().join("nafnet-gopro.safetensors");
+    fs::write(&copy, vec![7; 1700]).unwrap();
+    let service = Service::open(options(root.path(), manifest));
+    assert_eq!(
+        service.import(&copy).unwrap().as_deref(),
+        Some("nafnet-gopro.safetensors")
+    );
+    let id = service.run(deblur_job(root.path(), DeblurModel::NafnetGopro));
+    match finished(&service, id) {
+        JobState::Done { width, height, .. } => assert_eq!((width, height), (40, 30)),
+        other => panic!("{other:?}"),
+    }
+    // The person's copy is left as it was.
+    assert_eq!(fs::read(&copy).unwrap(), vec![7; 1700]);
 }

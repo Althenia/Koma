@@ -47,6 +47,7 @@ Koma ships these files for local restoration:
 | Decensor conditioning (`decensor_positive.safetensors`, `decensor_negative.safetensors`) | Encoded once by the MOSS-Image text encoder (OpenMOSS-Team, Apache-2.0). |
 | `koma_nodes` | Koma's ComfyUI nodes, under Koma's MIT license above. |
 | `koma_nodes/mrcnn.py` | The detector's input and output handling, ported from Mask R-CNN (Copyright (c) 2017 Matterport, Inc.) as modified in hent-AI (Copyright (c) 2020 Nate). MIT, texts below. |
+| `koma_nodes/deblur_arch.py` | The deblur models' network definitions, copied from Restormer (Copyright (c) 2022 Syed Waqas Zamir and contributors, MIT) and NAFNet (Copyright (c) 2022 megvii-model, MIT; parts from BasicSR, Copyright 2018-2020 BasicSR Authors, Apache-2.0, full text in `docs/GPUI-LICENSE`). Texts below. |
 
 When a person turns restoration on, Koma downloads the following from their original sources into its own data folder. Each download is pinned by SHA-256 in the signed runtime list, and its own license file comes with it. Koma does not modify them. [`docs/restoration/runtime.md`](restoration/runtime.md) lists the revisions.
 
@@ -141,6 +142,60 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+### Restormer
+
+```text
+MIT License
+
+Copyright (c) 2022 Syed Waqas Zamir and contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
+### NAFNet
+
+```text
+MIT License
+
+Copyright (c) 2022 megvii-model
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+Parts of NAFNet's code base come from BasicSR (Copyright 2018-2020 BasicSR Authors), licensed under the Apache License, Version 2.0 (see `docs/GPUI-LICENSE` for the full text).
 
 ## Direct Rust dependencies
 

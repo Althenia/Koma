@@ -1,0 +1,5 @@
+{
+  "1": {"class_type": "KomaLoadImage", "inputs": {"name": "$image"}},
+  "2": {"class_type": "KomaDeblur", "inputs": {"image": ["1", 0], "model": "$model", "model_id": "$model_id", "arch": "$arch", "sha256": "$sha256"}},
+  "3": {"class_type": "KomaSaveImage", "inputs": {"images": ["2", 0], "name": "$output", "mode": ["1", 1]}}
+}

@@ -26,6 +26,7 @@ import sys
 import threading
 import time
 
+import comfy.model_patcher
 import comfy.utils
 import folder_paths
 import node_helpers
@@ -42,6 +43,7 @@ TOKEN = os.environ.get("KOMA_RUNTIME_TOKEN", "")
 PARENT = os.environ.get("KOMA_PARENT_PID", "")
 CONDITIONING = "koma_conditioning"
 DETECT = "koma_detect"
+DEBLUR = "koma_deblur"
 PROGRESS: dict = {"prompt_id": None, "node": None, "value": 0, "max": 0, "at": 0.0}
 
 
@@ -463,6 +465,132 @@ class KomaDetect:
         return {"ui": {"koma": [{"name": output, "regions": len(regions)}]}}
 
 
+class KomaDeblur:
+    """A pinned deblur model's full output for one page, at the page's size. The whole
+    page runs at once, as the models' authors evaluated them. Only when the device runs
+    out of memory does it fall back to overlapping tiles averaged where they meet
+    (Restormer's own tiling), each fallback logged. Alpha passes through untouched; grey
+    pages arrive as three equal channels and are saved as luma."""
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "image": ("IMAGE",),
+                "model": ("STRING", {"default": ""}),
+                "model_id": ("STRING", {"default": ""}),
+                "arch": ("STRING", {"default": ""}),
+                "sha256": ("STRING", {"default": ""}),
+            }
+        }
+
+    RETURN_TYPES = ("IMAGE",)
+    FUNCTION = "deblur"
+    CATEGORY = "Koma"
+
+    # Fallback tile sizes (multiples of 8) and their overlap, from Restormer's demo.
+    TILES = (720, 512, 384, 256)
+    OVERLAP = 32
+
+    def deblur(self, image, model, model_id, arch, sha256):
+        from . import deblur_arch
+
+        if arch not in deblur_arch.ARCHITECTURES:
+            raise ValueError(f"Koma: unknown deblur network {arch!r}")
+        patcher = _deblurrer(_plain_name(model, (".safetensors",)), model_id, arch, sha256)
+        alpha = None
+        if image.shape[-1] == 4:
+            alpha, image = image[..., 3:4], image[..., :3]
+        height, width = image.shape[1], image.shape[2]
+        needed = height * width * 4 * _DEBLUR_WORKING[arch] + image.nelement() * 4
+        model_management.load_models_gpu([patcher], memory_required=needed, force_full_load=True)
+        network = patcher.model
+        pixels = image.movedim(-1, -3).to(patcher.load_device, torch.float32)
+        multiple = deblur_arch.MULTIPLE[arch]
+        if multiple > 1:
+            pad = (0, (-width) % multiple, 0, (-height) % multiple)
+            pixels = torch.nn.functional.pad(pixels, pad, "reflect")
+        bar = comfy.utils.ProgressBar(1)
+        tiles = iter(self.TILES)
+        tile = None
+        with torch.no_grad():
+            while True:
+                try:
+                    if tile is None:
+                        restored = network(pixels)
+                    else:
+                        restored = self._tiled(network, pixels, tile)
+                    break
+                except Exception as error:
+                    model_management.raise_non_oom(error)
+                    model_management.soft_empty_cache()
+                    tile = next(tiles, None)
+                    if tile is None:
+                        raise
+                    logger.warning("Koma: out of memory, deblurring again in %d px tiles", tile)
+        bar.update(1)
+        restored = torch.clamp(restored, 0.0, 1.0)[..., :height, :width]
+        result = restored.movedim(-3, -1).to("cpu", torch.float32)
+        if alpha is not None:
+            result = torch.cat((result, alpha.to(result)), dim=-1)
+        return (result,)
+
+    def _tiled(self, network, pixels, tile):
+        _, _, h, w = pixels.shape
+        tile = min(tile, h, w)
+        if tile <= self.OVERLAP:
+            return network(pixels)
+        stride = tile - self.OVERLAP
+        rows = list(range(0, h - tile, stride)) + [h - tile]
+        columns = list(range(0, w - tile, stride)) + [w - tile]
+        total = torch.zeros_like(pixels)
+        count = torch.zeros_like(pixels)
+        for y in rows:
+            for x in columns:
+                total[..., y : y + tile, x : x + tile].add_(network(pixels[..., y : y + tile, x : x + tile]))
+                count[..., y : y + tile, x : x + tile].add_(1.0)
+        return total.div_(count)
+
+
+_DEBLURRERS: dict = {}
+# Rough float32 activations per pixel of a whole page, in channels.
+_DEBLUR_WORKING = {"restormer": 1600, "nafnet-local": 640}
+
+
+def _deblurrer(model: str, model_id: str, arch: str, sha256: str):
+    """The model as a ComfyUI patcher, so Koma's memory release unloads it like any
+    other model. The bytes are hashed, their header must name ``model_id`` and ``arch``,
+    and the network is built from exactly those bytes."""
+    from safetensors.torch import load as load_safetensors
+
+    from . import deblur_arch
+
+    path = folder_paths.get_full_path_or_raise(DEBLUR, model)
+    key = (path, sha256.lower(), arch)
+    if key in _DEBLURRERS:
+        return _DEBLURRERS[key]
+    with open(path, "rb") as file:
+        data = file.read()
+    actual = hashlib.sha256(data).hexdigest()
+    if actual != sha256.lower():
+        raise RuntimeError(f"Koma: {model} has SHA-256 {actual}, expected {sha256}; refusing it")
+    length = int.from_bytes(data[:8], "little")
+    header = json.loads(data[8 : 8 + length]).get("__metadata__", {})
+    if header.get("koma_model") != model_id or header.get("architecture") != arch:
+        raise RuntimeError(f"Koma: {model} is not {model_id} for {arch}; refusing it")
+    network = deblur_arch.ARCHITECTURES[arch]()
+    network.load_state_dict(load_safetensors(data), strict=True)
+    network.eval()
+    patcher = comfy.model_patcher.CoreModelPatcher(
+        network,
+        load_device=model_management.get_torch_device(),
+        offload_device=model_management.unet_offload_device(),
+    )
+    logger.info("Koma: deblur model %s sha256=%s verified, %s from %s", model_id, actual, arch, header.get("source"))
+    _DEBLURRERS[key] = patcher
+    return patcher
+
+
 _DETECTORS: dict = {}
 
 def _detector(model: str, sha256: str, floor: float):
@@ -498,20 +626,26 @@ def _detector(model: str, sha256: str, floor: float):
 
 
 def _free_detectors():
-    """Detector sessions go when ComfyUI unloads its models (Koma's idle unload)."""
+    """Detector sessions and deblur models go when ComfyUI unloads its models (Koma's
+    idle unload)."""
     unload = model_management.unload_all_models
 
     def unloading(*args, **kwargs):
         if _DETECTORS:
             _DETECTORS.clear()
             logger.info("Koma: detector sessions released")
-        return unload(*args, **kwargs)
+        result = unload(*args, **kwargs)
+        if _DEBLURRERS:
+            _DEBLURRERS.clear()
+            logger.info("Koma: deblur models released")
+        return result
 
     model_management.unload_all_models = unloading
 
 
 folder_paths.folder_names_and_paths.setdefault(CONDITIONING, ([], {".safetensors"}))
 folder_paths.folder_names_and_paths.setdefault(DETECT, ([], {".onnx"}))
+folder_paths.folder_names_and_paths.setdefault(DEBLUR, ([], {".safetensors"}))
 
 if not TOKEN:
     logger.error("Koma: KOMA_RUNTIME_TOKEN is missing; every request will be refused")
@@ -527,5 +661,6 @@ NODE_CLASS_MAPPINGS = {
     "KomaSaveImage": KomaSaveImage,
     "KomaUpscale": KomaUpscale,
     "KomaDetect": KomaDetect,
+    "KomaDeblur": KomaDeblur,
 }
 NODE_DISPLAY_NAME_MAPPINGS = {name: name for name in NODE_CLASS_MAPPINGS}

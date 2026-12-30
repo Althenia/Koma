@@ -18,6 +18,8 @@ pub const REMOTE: &str = "https://github.com/Althenia/Koma/releases/download/run
 pub const SCHEMA: u32 = 1;
 /// Folder below the set's `models` that detector files are linked into.
 pub const DETECT_FOLDER: &str = "koma_detect";
+/// Folder below the set's `models` that deblur weights are linked into.
+pub const DEBLUR_FOLDER: &str = "koma_deblur";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -56,6 +58,8 @@ pub enum Feature {
     Decensor,
     /// Finding censored regions on a page with a published detector.
     Detect,
+    /// Removing motion or defocus blur with published deblur weights.
+    Deblur,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -148,6 +152,9 @@ pub struct Profile {
     /// Detectors this profile installs with [`Feature::Detect`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub detect: Vec<Detector>,
+    /// Deblur models this profile installs with [`Feature::Deblur`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deblur: Vec<Deblurrer>,
 }
 
 /// A pinned censor detector: its stable id, the model file below `models/koma_detect`
@@ -156,6 +163,17 @@ pub struct Profile {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Detector {
+    pub id: String,
+    pub file: String,
+    pub sha256: String,
+}
+
+/// A pinned deblur model: one of [`super::DeblurModel`]'s ids, its safetensors file
+/// below `models/koma_deblur` (also listed in `models` under [`Feature::Deblur`]) and
+/// that file's SHA-256, the revision results carry.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Deblurrer {
     pub id: String,
     pub file: String,
     pub sha256: String,
@@ -304,6 +322,23 @@ impl Manifest {
                     ));
                 }
             }
+            for deblurrer in &profile.deblur {
+                if super::DeblurModel::from_id(&deblurrer.id).is_none() {
+                    return Err(format!("deblur model {} is unknown", deblurrer.id));
+                }
+                let dest = format!("{DEBLUR_FOLDER}/{}", deblurrer.file);
+                let listed = profile.models.iter().any(|m| {
+                    m.feature == Feature::Deblur
+                        && m.dest == dest
+                        && m.artifact.sha256 == deblurrer.sha256
+                });
+                if !plain(&deblurrer.file) || !listed {
+                    return Err(format!(
+                        "deblur model {} has no matching model file",
+                        deblurrer.id
+                    ));
+                }
+            }
         }
         Ok(())
     }
@@ -321,6 +356,9 @@ impl Profile {
         }
         if !self.detect.is_empty() {
             features.push(Feature::Detect);
+        }
+        if !self.deblur.is_empty() {
+            features.push(Feature::Deblur);
         }
         features
     }

@@ -5,7 +5,7 @@ use super::{
     fetch::{self, Control, Halt},
     hardware::{self, Device},
     install::{self, below},
-    manifest::{Accel, Artifact, Detector, Feature, Manifest, Profile},
+    manifest::{Accel, Artifact, Deblurrer, Detector, Feature, Manifest, Profile},
     runtime::{Failure, Launch, Runtime, execution_error},
     store::{Installed, Store, remove_tree, write_atomic},
 };
@@ -22,6 +22,7 @@ use std::{
 pub const NODES_INIT: &str = include_str!("../../assets/restore/koma_nodes/__init__.py");
 pub const NODES_FORMAT: &str = include_str!("../../assets/restore/koma_nodes/conditioning_file.py");
 pub const NODES_MRCNN: &str = include_str!("../../assets/restore/koma_nodes/mrcnn.py");
+pub const NODES_DEBLUR: &str = include_str!("../../assets/restore/koma_nodes/deblur_arch.py");
 pub const POSITIVE: &[u8] =
     include_bytes!("../../assets/restore/conditioning/decensor_positive.safetensors");
 pub const NEGATIVE: &[u8] =
@@ -96,7 +97,7 @@ pub fn damaged_embedded(set: &Path, profile: &Profile) -> Vec<String> {
 }
 
 /// Folders ComfyUI reads models from, relative to `extra_model_paths.yaml` in the set.
-const MODEL_PATHS: &str = "koma:\n  base_path: models\n  loras: loras\n  moss_image: moss_image\n  diffusion_models: diffusion_models\n  vae: vae\n  upscale_models: upscale_models\n  koma_conditioning: koma_conditioning\n  koma_detect: koma_detect\n";
+const MODEL_PATHS: &str = "koma:\n  base_path: models\n  loras: loras\n  moss_image: moss_image\n  diffusion_models: diffusion_models\n  vae: vae\n  upscale_models: upscale_models\n  koma_conditioning: koma_conditioning\n  koma_detect: koma_detect\n  koma_deblur: koma_deblur\n";
 
 /// The folder ComfyUI is unpacked to inside a set.
 pub const COMFY: &str = "comfy";
@@ -454,6 +455,7 @@ fn stage(
     fs::write(nodes.join("__init__.py"), NODES_INIT).map_err(io)?;
     fs::write(nodes.join("conditioning_file.py"), NODES_FORMAT).map_err(io)?;
     fs::write(nodes.join("mrcnn.py"), NODES_MRCNN).map_err(io)?;
+    fs::write(nodes.join("deblur_arch.py"), NODES_DEBLUR).map_err(io)?;
     write_embedded(staged, profile).map_err(io)?;
     fs::create_dir_all(staged.join("web")).map_err(io)?;
     write_atomic(
@@ -625,6 +627,14 @@ pub fn smoke(
             }
         }
     }
+    if features.contains(&Feature::Deblur) {
+        for deblurrer in &profile.deblur {
+            if let Err(problem) = smoke_deblur(store, deblurrer, &runtime) {
+                runtime.stop();
+                return Err(problem);
+            }
+        }
+    }
     runtime.stop();
     Ok(device)
 }
@@ -707,6 +717,29 @@ fn smoke_detect(store: &Store, detector: &Detector, runtime: &Runtime) -> Result
             }
         }
     }
+    result
+}
+
+/// Runs a deblur model on a small blank page: its weights load into the network and
+/// the result has the page's size.
+fn smoke_deblur(store: &Store, deblurrer: &Deblurrer, runtime: &Runtime) -> Result<(), Problem> {
+    let model = super::DeblurModel::from_id(&deblurrer.id)
+        .ok_or_else(|| Problem::Smoke(format!("unknown deblur model {}", deblurrer.id)))?;
+    let name = format!("koma-smoke-{}-{}.png", std::process::id(), deblurrer.id);
+    let input = store.work().join("input").join(&name);
+    let output = store.work().join("output").join(&name);
+    fs::write(&input, image_bytes(64, 64)).map_err(io)?;
+    let graph = super::graph::deblur(deblurrer, model, &name, &name)
+        .map_err(|e| Problem::Smoke(e.to_string()))?;
+    let result = wait_for(runtime, &graph).and_then(|()| match png_size(&output) {
+        Some((64, 64)) => Ok(()),
+        Some((width, height)) => Err(Problem::Smoke(format!(
+            "the test deblur is {width}×{height}, not 64×64"
+        ))),
+        None => Err(Problem::Smoke(format!("no image at {}", output.display()))),
+    });
+    let _ = fs::remove_file(&input);
+    let _ = fs::remove_file(&output);
     result
 }
 

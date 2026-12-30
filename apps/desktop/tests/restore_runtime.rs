@@ -4,6 +4,7 @@
 
 use ed25519_dalek::{Signer, SigningKey};
 use koma_desktop::restore::{
+    Blur, DeblurModel,
     fetch::{self, Control, Halt},
     graph, install,
     manifest::{self, Artifact, Feature, Manifest, Refusal},
@@ -1047,4 +1048,157 @@ fn a_malformed_detection_is_refused_and_nothing_is_published() {
         .is_err()
     );
     assert!(!output.exists());
+}
+
+// ---------------------------------------------------------------- deblur
+
+/// A profile with one deblur model listed as `id`, its file and hash.
+fn with_deblurrer(manifest: &mut Manifest, id: &str, sha256: &str) {
+    let file = format!("{id}.safetensors");
+    let profile = &mut manifest.profiles[0];
+    profile.models.push(manifest::ModelFile {
+        feature: Feature::Deblur,
+        artifact: Artifact {
+            name: file.clone(),
+            url: format!("https://example.invalid/{file}"),
+            sha256: sha256.into(),
+            size: 100,
+        },
+        dest: format!("koma_deblur/{file}"),
+    });
+    profile.deblur.push(manifest::Deblurrer {
+        id: id.into(),
+        file,
+        sha256: sha256.into(),
+    });
+}
+
+#[test]
+fn every_deblur_model_has_a_stable_id_its_official_architecture_and_kind() {
+    let found: Vec<_> = DeblurModel::ALL
+        .iter()
+        .map(|m| (m.id(), m.arch(), m.blur()))
+        .collect();
+    assert_eq!(
+        found,
+        vec![
+            ("restormer-motion", "restormer", Blur::Motion),
+            ("restormer-defocus", "restormer", Blur::Defocus),
+            ("nafnet-gopro", "nafnet-local", Blur::Motion),
+            ("nafnet-reds", "nafnet-local", Blur::Motion),
+        ]
+    );
+    for model in DeblurModel::ALL {
+        assert_eq!(DeblurModel::from_id(model.id()), Some(model));
+    }
+    assert_eq!(DeblurModel::from_id("nafnet-sidd"), None);
+    assert_eq!(DeblurModel::from_id(""), None);
+}
+
+#[test]
+fn a_shipped_profile_has_at_most_one_motion_and_one_defocus_model_from_koma_s_host() {
+    for profile in &manifest::embedded().profiles {
+        let mut kinds = Vec::new();
+        for deblurrer in &profile.deblur {
+            let model = DeblurModel::from_id(&deblurrer.id).expect("a model Koma knows");
+            assert!(
+                !kinds.contains(&model.blur()),
+                "{}: two {:?} models",
+                profile.id,
+                model.blur()
+            );
+            kinds.push(model.blur());
+            assert_eq!(deblurrer.file, format!("{}.safetensors", deblurrer.id));
+            let files: Vec<_> = profile
+                .models_for(&[Feature::Deblur])
+                .filter(|m| m.dest == format!("koma_deblur/{}", deblurrer.file))
+                .collect();
+            assert_eq!(files.len(), 1, "{}", deblurrer.id);
+            assert_eq!(files[0].artifact.sha256, deblurrer.sha256);
+            // Setup fetches only from hosts that resume verified downloads.
+            assert!(
+                !files[0].artifact.url.contains("drive.google"),
+                "{}",
+                files[0].artifact.url
+            );
+            assert!(
+                !files[0].artifact.url.contains("drive.usercontent"),
+                "{}",
+                files[0].artifact.url
+            );
+        }
+        assert_eq!(
+            profile.features().contains(&Feature::Deblur),
+            !profile.deblur.is_empty(),
+            "{}",
+            profile.id
+        );
+    }
+}
+
+#[test]
+fn a_deblurrer_is_accepted_only_with_its_model_file_and_a_known_id() {
+    let key = key();
+    let sum = "ab".repeat(32);
+    let mut listed = sample(5);
+    with_deblurrer(&mut listed, "nafnet-gopro", &sum);
+    let (bytes, signature) = signed(&listed, &key);
+    let accepted =
+        manifest::accept(&bytes, &signature, &public(&key), None, "0.4.0-alpha.5").unwrap();
+    assert!(accepted.profiles[0].features().contains(&Feature::Deblur));
+
+    let mut unlisted = sample(5);
+    with_deblurrer(&mut unlisted, "nafnet-gopro", &sum);
+    unlisted.profiles[0].deblur[0].sha256 = "0".repeat(64);
+    let (bytes, signature) = signed(&unlisted, &key);
+    assert!(matches!(
+        manifest::accept(&bytes, &signature, &public(&key), None, "0.4.0-alpha.5"),
+        Err(Refusal::Malformed(_))
+    ));
+
+    let mut unknown = sample(5);
+    with_deblurrer(&mut unknown, "nafnet-sidd", &sum);
+    let (bytes, signature) = signed(&unknown, &key);
+    assert!(matches!(
+        manifest::accept(&bytes, &signature, &public(&key), None, "0.4.0-alpha.5"),
+        Err(Refusal::Malformed(_))
+    ));
+}
+
+#[test]
+fn the_deblur_graph_runs_the_pinned_file_and_saves_in_the_page_s_own_mode() {
+    let deblurrer = manifest::Deblurrer {
+        id: "restormer-defocus".into(),
+        file: "restormer-defocus.safetensors".into(),
+        sha256: "cd".repeat(32),
+    };
+    let graph = graph::deblur(
+        &deblurrer,
+        DeblurModel::RestormerDefocus,
+        "in.png",
+        "out.png",
+    )
+    .unwrap();
+    let nodes = graph.as_object().unwrap();
+    let find = |class: &str| {
+        nodes
+            .iter()
+            .find(|(_, n)| n["class_type"] == class)
+            .map(|(id, n)| (id.clone(), n["inputs"].clone()))
+            .unwrap()
+    };
+    let (load, load_inputs) = find("KomaLoadImage");
+    let (deblur, inputs) = find("KomaDeblur");
+    let (_, save) = find("KomaSaveImage");
+    assert_eq!(nodes.len(), 3);
+    assert_eq!(load_inputs["name"], "in.png");
+    assert_eq!(inputs["model"], "restormer-defocus.safetensors");
+    assert_eq!(inputs["model_id"], "restormer-defocus");
+    assert_eq!(inputs["arch"], "restormer");
+    assert_eq!(inputs["sha256"], "cd".repeat(32));
+    assert_eq!(inputs["image"], serde_json::json!([load.clone(), 0]));
+    assert_eq!(save["images"], serde_json::json!([deblur, 0]));
+    assert_eq!(save["mode"], serde_json::json!([load, 1]));
+    assert_eq!(save["name"], "out.png");
+    assert!(graph::required_nodes().contains(&"KomaDeblur".to_owned()));
 }

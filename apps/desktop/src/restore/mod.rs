@@ -111,6 +111,8 @@ pub enum Work {
     /// Censored regions on a whole page. The output is a JSON [`Detection`] with one
     /// mask PNG per region beside it, named `<output stem>-<k>.png`.
     Detect { model: DetectModel },
+    /// A deblur model's full output for a whole page, at the page's size and in its mode.
+    Deblur { model: DeblurModel },
 }
 
 /// The detectors Koma can run, by the stable ids results carry.
@@ -134,12 +136,71 @@ impl DetectModel {
     }
 }
 
+/// The deblur models Koma knows, by the stable ids results carry. A profile ships only
+/// those its manifest lists; core's evaluation runs the others through `restore-check`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DeblurModel {
+    /// Restormer trained on GoPro motion blur.
+    RestormerMotion,
+    /// Restormer for single-image defocus blur (DPDD, 8-bit).
+    RestormerDefocus,
+    /// NAFNet width 64 trained on GoPro motion blur.
+    NafnetGopro,
+    /// NAFNet width 64 trained on REDS (motion blur with JPEG artifacts).
+    NafnetReds,
+}
+
+/// The blur a deblur model was trained to remove.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Blur {
+    Motion,
+    Defocus,
+}
+
+impl DeblurModel {
+    pub const ALL: [Self; 4] = [
+        Self::RestormerMotion,
+        Self::RestormerDefocus,
+        Self::NafnetGopro,
+        Self::NafnetReds,
+    ];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::RestormerMotion => "restormer-motion",
+            Self::RestormerDefocus => "restormer-defocus",
+            Self::NafnetGopro => "nafnet-gopro",
+            Self::NafnetReds => "nafnet-reds",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|m| m.id() == id)
+    }
+
+    /// The network in `koma_nodes/deblur_arch.py` the weights run in.
+    pub fn arch(self) -> &'static str {
+        match self {
+            Self::RestormerMotion | Self::RestormerDefocus => "restormer",
+            Self::NafnetGopro | Self::NafnetReds => "nafnet-local",
+        }
+    }
+
+    pub fn blur(self) -> Blur {
+        match self {
+            Self::RestormerDefocus => Blur::Defocus,
+            _ => Blur::Motion,
+        }
+    }
+}
+
 impl Work {
     fn feature(self) -> Feature {
         match self {
             Self::Decensor { .. } => Feature::Decensor,
             Self::Upscale { .. } => Feature::Upscale,
             Self::Detect { .. } => Feature::Detect,
+            Self::Deblur { .. } => Feature::Deblur,
         }
     }
 }
@@ -541,6 +602,24 @@ impl Inner {
         }
         let choice = hardware::choose(&self.options.manifest, &self.options.machine)?;
         Ok((self.options.manifest.clone(), choice.profile))
+    }
+
+    /// Whether the profile Koma would use lists the model `work` names.
+    fn offers(&self, work: Work) -> Result<(), Issue> {
+        let (manifest, profile) = self.target()?;
+        let profile = manifest.profile(&profile).ok_or(Fault::NoProfile)?;
+        let missing = match work {
+            Work::Detect { model } => {
+                (!profile.detect.iter().any(|d| d.id == model.id())).then(|| model.id())
+            }
+            Work::Deblur { model } => {
+                (!profile.deblur.iter().any(|d| d.id == model.id())).then(|| model.id())
+            }
+            Work::Decensor { .. } | Work::Upscale { .. } => None,
+        };
+        missing.map_or(Ok(()), |id| {
+            Err(Issue::new(Fault::NoProfile, format!("no {id} here")))
+        })
     }
 
     fn refresh_usage(&self) {
@@ -1093,6 +1172,11 @@ impl Worker {
             return;
         };
         self.set_job(id, JobState::Preparing);
+        // A model the profile doesn't list fails here, before anything is downloaded.
+        if let Err(why) = self.inner.offers(job.work) {
+            self.set_job(id, JobState::Failed(why));
+            return;
+        }
         if let Err(why) = self.ensure_installed(job.work.feature()) {
             if self.cancelled(id) {
                 self.set_job(id, JobState::Cancelled);
@@ -1235,6 +1319,16 @@ impl Worker {
                         .ok_or(Fault::NoProfile)?;
                     let output = produced.file_name().unwrap_or_default().to_string_lossy();
                     graph::detect(detector, name, &output, detect::FLOOR)
+                }
+                Work::Deblur { model } => {
+                    let deblurrer = profile
+                        .deblur
+                        .iter()
+                        .find(|d| d.id == model.id())
+                        .ok_or_else(|| {
+                            Issue::new(Fault::NoProfile, format!("no {} here", model.id()))
+                        })?;
+                    graph::deblur(deblurrer, model, name, name)
                 }
             }
             .map_err(|e| Issue::new(Fault::Runtime, e.to_string()))?;

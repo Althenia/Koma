@@ -255,17 +255,23 @@ fn a_rerun_rebuilds_only_inside_the_mask_and_keeps_every_other_pixel() {
     let original = image::load_from_memory(&page_png(1)).unwrap().to_rgb8();
     let result = image::open(&v[0].path).unwrap().to_rgb8();
     assert_eq!(result.dimensions(), original.dimensions());
+    let feather = rebuild_only().reconstruct.unwrap().feather;
+    let grown = koma_restore::composite::grown(&Mask::from_rect(W, H, rect), feather);
     for (x, y, px) in result.enumerate_pixels() {
-        if !rect.contains(x, y) {
+        if !grown.get(x, y) {
             assert_eq!(
                 px,
                 original.get_pixel(x, y),
-                "pixel {x},{y} outside the mask changed"
+                "pixel {x},{y} outside the grown mask changed"
+            );
+        } else if rect.contains(x, y) {
+            assert_eq!(
+                px.0,
+                [128, 128, 128],
+                "pixel {x},{y} inside the mask did not come from the model"
             );
         }
     }
-    let centre = result.get_pixel(rect.x + 12, rect.y + 12);
-    assert_eq!(centre.0, [128, 128, 128], "the inside comes from the model");
 }
 
 #[test]
