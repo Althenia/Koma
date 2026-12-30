@@ -126,10 +126,25 @@ impl Desk {
         for step in Step::ALL {
             let on = r.enabled(step.op());
             if let Some(fault) = blocker.filter(|_| step == Step::Reconstruct) {
-                let state = meta("Not available on this computer", t).into_any_element();
+                let unavail = self.tr("Not available on this computer");
+                let state = meta(unavail, t)
+                    .id("restore-reconstruct-unavailable")
+                    .accessibility_id("restore-reconstruct-unavailable")
+                    .role(Role::Label)
+                    .aria_label(unavail)
+                    .into_any_element();
+                let fault_text = self.fault_text(fault);
                 area = area
                     .child(setting_row(step.label(), step.hint(), state, t))
-                    .child(told(self.fault_text(fault), t).pb(px(6.)));
+                    .child(
+                        told(fault_text.clone(), t)
+                            .id("restore-reconstruct-blocker")
+                            .accessibility_id("restore-reconstruct-blocker")
+                            .role(Role::Status)
+                            .aria_label(fault_text)
+                            .text_color(rgb(t.amber))
+                            .pb(px(6.)),
+                    );
                 continue;
             }
             let control = self.switch(
@@ -220,22 +235,38 @@ impl Desk {
             self.tr("About {size}")
                 .replace("{size}", &self.bytes(bytes))
         };
+        let recipe_text = steps_text(self, &runnable);
+        let page_text = if pages == 1 {
+            self.tr("1 page").to_owned()
+        } else {
+            self.tr("{n} pages").replace("{n}", &pages.to_string())
+        };
+        let a11y_line = |id: &'static str, label: &'static str, value: String| {
+            row()
+                .justify_between()
+                .gap(px(16.))
+                .py(px(3.))
+                .child(div().text_color(rgb(t.second)).child(self.tr(label)))
+                .child(
+                    div()
+                        .id(id)
+                        .accessibility_id(id)
+                        .role(Role::Label)
+                        .aria_label(value.clone())
+                        .min_w_0()
+                        .text_right()
+                        .child(value),
+                )
+        };
         column()
             .mt(px(16.))
             .py(px(10.))
             .border_t_1()
             .border_b_1()
             .border_color(rgb(t.rule))
-            .child(line("Recipe", steps_text(self, &runnable)))
-            .child(line(
-                "Pages",
-                if pages == 1 {
-                    self.tr("1 page").to_owned()
-                } else {
-                    self.tr("{n} pages").replace("{n}", &pages.to_string())
-                },
-            ))
-            .child(line("On this device", storage))
+            .child(a11y_line("restore-summary-recipe", "Recipe", recipe_text))
+            .child(a11y_line("restore-summary-pages", "Pages", page_text))
+            .child(a11y_line("restore-summary-storage", "On this device", storage))
             .child(line("Graphics", self.device_line()))
             .when(runnable.enabled(Op::Reconstruct), |d| {
                 d.child(

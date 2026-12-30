@@ -798,15 +798,17 @@ impl Desk {
                     .text_size(px(13.))
                     .child(text)
             };
+            let approx = self.tr("Enhanced · generated detail is an approximation");
             stage = stage
                 .child(chip(self.tr("Original").into()).left(px(12.)))
                 .child(
-                    chip(
-                        self.tr("Enhanced · generated detail is an approximation")
-                            .into(),
-                    )
-                    .right(px(12.))
-                    .text_color(rgb(t.amber)),
+                    chip(approx.into())
+                        .id("compare-approx")
+                        .accessibility_id("compare-approx")
+                        .role(Role::Status)
+                        .aria_label(approx)
+                        .right(px(12.))
+                        .text_color(rgb(t.amber)),
                 );
         } else {
             stage = stage.child(

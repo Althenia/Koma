@@ -29,13 +29,18 @@ impl Desk {
         let snap = &self.restore.engine.snapshot;
         let saved = &self.restore.saved;
         let overrides = saved.defaults.books.len();
+        let default_steps = steps_text(self, &self.runnable(&saved.defaults.recipe));
         let mut page = column()
             .child(section_title("Default recipe", t))
             .child(setting_row(
                 "Every book",
                 "Books with their own recipe keep it",
                 div()
-                    .child(steps_text(self, &saved.defaults.recipe))
+                    .id("enhance-default-recipe")
+                    .accessibility_id("enhance-default-recipe")
+                    .role(Role::Label)
+                    .aria_label(default_steps.clone())
+                    .child(default_steps)
                     .into_any_element(),
                 t,
             ));
@@ -84,6 +89,24 @@ impl Desk {
             div().child(self.device_line()).into_any_element(),
             t,
         ));
+        for (idx, fault) in [&snap.blocker, &snap.unsupported]
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            let text = self.fault_text(fault);
+            page = page.child(
+                row()
+                    .id(format!("enhance-fault-{idx}"))
+                    .accessibility_id(format!("enhance-fault-{idx}"))
+                    .role(Role::Status)
+                    .aria_label(text.clone())
+                    .gap(px(8.))
+                    .py(px(8.))
+                    .child(Icon::Info.draw(16., t.amber))
+                    .child(told(text, t).min_w_0().text_color(rgb(t.amber))),
+            );
+        }
         let state = match &snap.setup {
             SetupView::NotInstalled => self.tr("Not installed").to_owned(),
             SetupView::Working(_) => self.tr("Setting up…").to_owned(),
@@ -97,24 +120,36 @@ impl Desk {
             meta(format!("{} · {state}", self.bytes(snap.runtime_bytes)), t).into_any_element(),
             t,
         ));
-        for (feature, label) in [
+        for (idx, (feature, label)) in [
             (Feature::Detect, "Finding mosaics"),
             (Feature::Decensor, "Rebuilding mosaics"),
             (Feature::Deblur, "Removing blur"),
             (Feature::Upscale, "Enlarging 2× and 4×"),
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let available = !snap.installable(&[feature]).is_empty() && snap.unsupported.is_none();
             let on = snap.features.contains(&feature);
-            let state = if on {
-                "Installed"
-            } else if snap.installable(&[feature]).is_empty() {
+            let state = if !available {
                 "Not available on this computer"
+            } else if on {
+                "Installed"
             } else {
                 "Not installed"
             };
-            page = page.child(setting_row(label, "", meta(state, t).into_any_element(), t));
-        }
-        for fault in [&snap.blocker, &snap.unsupported].into_iter().flatten() {
-            page = page.child(told(self.fault_text(fault), t).py(px(6.)));
+            let state_text = self.tr(state);
+            page = page.child(setting_row(
+                label,
+                "",
+                meta(state_text, t)
+                    .id(format!("enhance-feature-{idx}"))
+                    .accessibility_id(format!("enhance-feature-{idx}"))
+                    .role(Role::Label)
+                    .aria_label(state_text)
+                    .into_any_element(),
+                t,
+            ));
         }
         let mut setup = row().gap(px(20.)).flex_wrap().py(px(10.));
         let installed = snap.features.clone();

@@ -30,8 +30,11 @@ impl Desk {
             BatchState::Queued => format!("{} · {count} · {steps}", self.tr("Waiting")),
             BatchState::Paused => format!("{} · {count}", self.tr("Paused")),
             BatchState::Failed(failure) => self.tr(failure_text(failure)).to_owned(),
-            BatchState::Done => self.tr("Done").to_owned(),
-            BatchState::Cancelled => self.tr("Stopped. Finished pages are kept.").to_owned(),
+            BatchState::Done => format!("{} · {count} · {steps}", self.tr("Done")),
+            BatchState::Cancelled => format!(
+                "{} · {count} · {steps}",
+                self.tr("Stopped. Finished pages are kept.")
+            ),
         };
         if matches!(b.state, BatchState::Done | BatchState::Cancelled) {
             if b.skipped > 0 {
@@ -131,6 +134,7 @@ impl Desk {
         }
         let progress = b.current.map_or(0., |(_, p)| p);
         let done = (b.finished as f32 + progress) / b.total.max(1) as f32;
+        let status = self.batch_line(b);
         column()
             .py(px(10.))
             .border_b_1()
@@ -145,9 +149,13 @@ impl Desk {
                             .child(title(self.batch_title(b)).truncate())
                             .child(
                                 div()
+                                    .id(format!("enhance-status-{id}"))
+                                    .accessibility_id(format!("enhance-status-{id}"))
+                                    .role(Role::Status)
+                                    .aria_label(status.clone())
                                     .text_color(rgb(color))
                                     .truncate()
-                                    .child(self.batch_line(b)),
+                                    .child(status.clone()),
                             ),
                     )
                     .child(actions),
@@ -158,7 +166,7 @@ impl Desk {
                         .id(format!("enhance-progress-{id}"))
                         .accessibility_id(format!("enhance-progress-{id}"))
                         .role(Role::ProgressIndicator)
-                        .aria_label(self.batch_line(b))
+                        .aria_label(status)
                         .aria_numeric_value((f64::from(done) * 100.).round())
                         .mt(px(6.))
                         .child(meter((done * 1000.) as usize, 1000, t)),

@@ -41,6 +41,20 @@ impl Desk {
                 .child(div().text_color(rgb(t.second)).child(self.tr(label)))
                 .child(div().min_w_0().text_right().child(value))
         };
+        if !self.restore.wanted.is_empty() {
+            let names: Vec<_> = self
+                .restore
+                .wanted
+                .iter()
+                .map(|f| match f {
+                    Feature::Detect => self.tr("Finding mosaics"),
+                    Feature::Decensor => self.tr("Rebuilding mosaics"),
+                    Feature::Deblur => self.tr("Removing blur"),
+                    Feature::Upscale => self.tr("Enlarging 2× and 4×"),
+                })
+                .collect();
+            facts = facts.child(fact("Runtime and models", names.join(" · ")));
+        }
         if let Some(plan) = &snap.plan {
             facts = facts
                 .child(fact("To download", self.bytes(plan.download)))
@@ -68,13 +82,12 @@ impl Desk {
             .role(Role::ProgressIndicator)
             .aria_label(line.clone());
         if let Some((done, all)) = fraction {
-            progress = progress
-                .aria_numeric_value((done as f64 / all.max(1) as f64 * 100.).round())
-                .child(div().mt(px(14.)).child(meter(
-                    (done / (1 << 20)) as usize,
-                    (all / (1 << 20)).max(1) as usize,
-                    t,
-                )));
+            let ratio = done.min(all) as f64 / all.max(1) as f64;
+            progress = progress.aria_numeric_value((ratio * 100.).round()).child(
+                div()
+                    .mt(px(14.))
+                    .child(meter((ratio * 1000.).round() as usize, 1000, t)),
+            );
         }
         if !line.is_empty() {
             progress = progress.child(meta(line, t).mt(px(8.)));
@@ -207,13 +220,15 @@ impl Desk {
                     .border_t_1()
                     .border_color(rgb(t.rule))
                     .child(actions)
-                    .child(
-                        meta(
-                            "You can keep reading while this runs. Downloaded parts are kept if you stop.",
-                            t,
+                    .when(snap.setup != SetupView::Ready, |d| {
+                        d.child(
+                            meta(
+                                "You can keep reading while this runs. Downloaded parts are kept if you stop.",
+                                t,
+                            )
+                            .mt(px(10.)),
                         )
-                        .mt(px(10.)),
-                    ),
+                    }),
             )
     }
 }
