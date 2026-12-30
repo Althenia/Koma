@@ -131,7 +131,7 @@ impl Desk {
                     .id("restore-reconstruct-unavailable")
                     .accessibility_id("restore-reconstruct-unavailable")
                     .role(Role::Label)
-                    .aria_label(unavail)
+                    .aria_value(unavail)
                     .into_any_element();
                 let fault_text = self.fault_text(fault);
                 area = area
@@ -252,7 +252,7 @@ impl Desk {
                         .id(id)
                         .accessibility_id(id)
                         .role(Role::Label)
-                        .aria_label(value.clone())
+                        .aria_value(value.clone())
                         .min_w_0()
                         .text_right()
                         .child(value),

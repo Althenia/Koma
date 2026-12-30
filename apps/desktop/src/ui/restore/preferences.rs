@@ -39,7 +39,7 @@ impl Desk {
                     .id("enhance-default-recipe")
                     .accessibility_id("enhance-default-recipe")
                     .role(Role::Label)
-                    .aria_label(default_steps.clone())
+                    .aria_value(default_steps.clone())
                     .child(default_steps)
                     .into_any_element(),
                 t,
@@ -146,7 +146,7 @@ impl Desk {
                     .id(format!("enhance-feature-{idx}"))
                     .accessibility_id(format!("enhance-feature-{idx}"))
                     .role(Role::Label)
-                    .aria_label(state_text)
+                    .aria_value(state_text)
                     .into_any_element(),
                 t,
             ));
