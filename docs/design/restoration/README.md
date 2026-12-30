@@ -6,10 +6,12 @@ The six restoration states were drawn in Google Stitch in the project "Koma, all
 | --- | --- | --- | --- |
 | Enhance sheet in the reader | `edbde5037f1545298c354ff0675f5ce9` | [recipe](stitch/recipe.jpg) | [1366×768 dark](native/enhance-sheet-1366x768-dark.jpg), [800×600 light](native/enhance-sheet-800x600-light.jpg), [Enlarge on](native/enhance-sheet-upscale-1366x768-light.jpg) |
 | First-use setup | `8799bf93ee9249cfab95d68170e4956f` | [setup](stitch/setup.jpg) | [1366×768 dark](native/enhance-setup-1366x768-dark.jpg), [800×600 light](native/enhance-setup-800x600-light.jpg) |
-| Comparison with mask | `5d27da83e7ab4e268105f53e8c9dc87e` | [compare](stitch/compare.jpg) | Not captured: it needs a stored result, and no runtime produced one yet |
+| Comparison with mask | `5d27da83e7ab4e268105f53e8c9dc87e` | [compare](stitch/compare.jpg) | Windows, RTX 5080, real result: [mask on](native/windows-compare-mask-rtx5080-dark.jpg), [split moved](native/windows-compare-split-rtx5080-dark.jpg) |
 | Enhancing in Downloads | `cced9708b1b04708a803dde7cb42bd6b` | [jobs](stitch/jobs.jpg) | [800×600 light](native/enhance-jobs-800x600-light.jpg) |
 | Library selection | `3dfeee58ccaa4db3a4ea24f5a17baed9` | [library](stitch/library.jpg) | [picked bar](native/enhance-picked-1366x768-light.jpg), [sheet for books](native/enhance-books-800x600-dark.jpg) |
 | Settings, Enhancement | `31a65bd950cd47f19de7766500be4278` | [settings](stitch/settings.jpg) | [1366×768 dark](native/enhance-settings-1366x768-dark.jpg) |
+
+The Windows captures come from a release build driven through UI Automation on an RTX 5080, with Pepper&Carrot pages (CC-BY 4.0, David Revoy) carrying synthetic mosaics: the [chosen version in the reader](native/windows-reader-enhanced-dark.jpg), the [export imported back](native/windows-library-reimported-dark.jpg) and [that book open](native/windows-reimported-reader-dark.jpg).
 
 ## Where native and Stitch differ, on purpose
 
