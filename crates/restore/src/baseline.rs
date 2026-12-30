@@ -5,9 +5,11 @@ use crate::metrics::gaussian;
 
 /// Bicubic (Catmull–Rom) enlargement by a whole factor.
 pub fn bicubic(page: &Raster, factor: u32) -> Raster {
-    let image = page
-        .to_image()
-        .resize_exact(page.width * factor, page.height * factor, image::imageops::FilterType::CatmullRom);
+    let image = page.to_image().resize_exact(
+        page.width * factor,
+        page.height * factor,
+        image::imageops::FilterType::CatmullRom,
+    );
     let mut out = Raster::from_image(image);
     out.layout = page.layout;
     out

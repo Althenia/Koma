@@ -34,7 +34,16 @@ fn site(page: &Raster, rng: &mut Rng, radius: f32, avoid: &[Mask]) -> Option<(f3
     for _ in 0..40 {
         let cx = rng.range(radius + 20.0, page.width as f32 - radius - 20.0);
         let cy = rng.range(radius + 20.0, page.height as f32 - radius - 20.0);
-        let probe = Mask::from_rect(page.width, page.height, Rect::new((cx - radius * 1.5) as u32, (cy - radius * 1.5) as u32, (radius * 3.0) as u32, (radius * 3.0) as u32));
+        let probe = Mask::from_rect(
+            page.width,
+            page.height,
+            Rect::new(
+                (cx - radius * 1.5) as u32,
+                (cy - radius * 1.5) as u32,
+                (radius * 3.0) as u32,
+                (radius * 3.0) as u32,
+            ),
+        );
         if avoid.iter().any(|m| m.intersection_area(&probe) > 0) {
             continue;
         }
@@ -53,14 +62,21 @@ fn site(page: &Raster, rng: &mut Rng, radius: f32, avoid: &[Mask]) -> Option<(f3
 }
 
 /// Mosaics on a page at the most detailed places.
-fn add_mosaics(page: &Raster, seed: u64, cells: &[u32], radius: (f32, f32)) -> (Raster, Vec<Truth>) {
+fn add_mosaics(
+    page: &Raster,
+    seed: u64,
+    cells: &[u32],
+    radius: (f32, f32),
+) -> (Raster, Vec<Truth>) {
     let mut rng = Rng::new(seed);
     let mut out = page.clone();
     let mut truths: Vec<Truth> = Vec::new();
     for &cell in cells {
         let r = rng.range(radius.0, radius.1);
         let avoid: Vec<Mask> = truths.iter().map(|t| t.cells.clone()).collect();
-        let Some((cx, cy)) = site(&out, &mut rng, r, &avoid) else { continue };
+        let Some((cx, cy)) = site(&out, &mut rng, r, &avoid) else {
+            continue;
+        };
         let blob = synth::blob(&mut rng, cx, cy, r, page.width, page.height);
         let phase = (rng.int(0, cell), rng.int(0, cell));
         let (p, t) = synth::mosaic(&out, &blob, cell, phase);
@@ -75,6 +91,10 @@ fn add_mosaics(page: &Raster, seed: u64, cells: &[u32], radius: (f32, f32)) -> (
 
 #[derive(Default, Clone, Copy)]
 struct Tally {
+    /// Unmatched predictions that overlap a true mosaic (split or partial) and that do not.
+    fp_touching: usize,
+    fp_away: usize,
+    fp_auto: usize,
     pages: usize,
     truth: usize,
     predicted: usize,
@@ -96,7 +116,13 @@ impl Tally {
         self.any_auto += d.regions.iter().any(|r| r.review == Review::Auto) as usize;
         let mut used = vec![false; d.regions.len()];
         for t in truths {
-            let best = d.regions.iter().enumerate().filter(|(i, _)| !used[*i]).map(|(i, r)| (i, t.iou(&r.mask))).max_by(|a, b| a.1.total_cmp(&b.1));
+            let best = d
+                .regions
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| !used[*i])
+                .map(|(i, r)| (i, t.iou(&r.mask)))
+                .max_by(|a, b| a.1.total_cmp(&b.1));
             if let Some((i, iou)) = best
                 && iou >= 0.5
             {
@@ -106,23 +132,70 @@ impl Tally {
                 self.auto_tp += (d.regions[i].review == Review::Auto) as usize;
             }
         }
+        for (i, r) in d.regions.iter().enumerate() {
+            if used[i] {
+                continue;
+            }
+            if truths
+                .iter()
+                .any(|t| t.cells.intersection_area(&r.mask) > 0)
+            {
+                self.fp_touching += 1;
+            } else {
+                self.fp_away += 1;
+            }
+            self.fp_auto += (r.review == Review::Auto) as usize;
+        }
     }
 
     fn row(&self, name: &str) -> String {
         let fp = self.predicted - self.tp;
         let fn_ = self.truth - self.tp;
-        let precision = if self.predicted == 0 { 1.0 } else { self.tp as f64 / self.predicted as f64 };
-        let recall = if self.truth == 0 { 1.0 } else { self.tp as f64 / self.truth as f64 };
-        let iou = if self.tp == 0 { 0.0 } else { self.iou_sum / self.tp as f64 };
-        let auto = if self.tp == 0 { 0.0 } else { self.auto_tp as f64 / self.tp as f64 };
+        let precision = if self.predicted == 0 {
+            1.0
+        } else {
+            self.tp as f64 / self.predicted as f64
+        };
+        let recall = if self.truth == 0 {
+            1.0
+        } else {
+            self.tp as f64 / self.truth as f64
+        };
+        let iou = if self.tp == 0 {
+            0.0
+        } else {
+            self.iou_sum / self.tp as f64
+        };
+        let auto = if self.tp == 0 {
+            0.0
+        } else {
+            self.auto_tp as f64 / self.tp as f64
+        };
         format!(
             "| {name} | {} | {} | {} | {} | {fp} | {fn_} | {precision:.3} ({}/{}) | {recall:.3} ({}/{}) | {iou:.3} | {:.0} % ({}/{}) | {:.0} |",
-            self.pages, self.truth, self.predicted, self.tp, self.tp, self.predicted, self.tp, self.truth, auto * 100.0, self.auto_tp, self.tp, self.ms / self.pages.max(1) as f64
+            self.pages,
+            self.truth,
+            self.predicted,
+            self.tp,
+            self.tp,
+            self.predicted,
+            self.tp,
+            self.truth,
+            auto * 100.0,
+            self.auto_tp,
+            self.tp,
+            self.ms / self.pages.max(1) as f64
         )
     }
 
     fn clean_row(&self, name: &str) -> String {
-        format!("| {name} | {} | {} | {} | {:.0} |", self.pages, self.any, self.any_auto, self.ms / self.pages.max(1) as f64)
+        format!(
+            "| {name} | {} | {} | {} | {:.0} |",
+            self.pages,
+            self.any,
+            self.any_auto,
+            self.ms / self.pages.max(1) as f64
+        )
     }
 }
 
@@ -147,34 +220,85 @@ fn overlay(page: &Raster, d: &Detection, truths: &[Truth], path: &Path) {
             }
         }
     }
-    let boxes: Vec<Rect> = truths.iter().filter_map(|t| t.cells.bounds()).chain(d.regions.iter().map(|r| r.bounds)).collect();
+    let boxes: Vec<Rect> = truths
+        .iter()
+        .filter_map(|t| t.cells.bounds())
+        .chain(d.regions.iter().map(|r| r.bounds))
+        .collect();
     let Some(first) = boxes.first() else { return };
-    let b = boxes.iter().fold(*first, |a, r| a.union(r)).pad(24, page.width, page.height);
-    image::imageops::crop_imm(&img, b.x, b.y, b.width, b.height).to_image().save(path).expect("crop saves");
+    let b = boxes
+        .iter()
+        .fold(*first, |a, r| a.union(r))
+        .pad(24, page.width, page.height);
+    image::imageops::crop_imm(&img, b.x, b.y, b.width, b.height)
+        .to_image()
+        .save(path)
+        .expect("crop saves");
 }
 
 fn crop_save(page: &Raster, r: Rect, path: &Path) {
-    page.crop(r).expect("crop").to_image().save(path).expect("crop saves");
+    page.crop(r)
+        .expect("crop")
+        .to_image()
+        .save(path)
+        .expect("crop saves");
 }
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let pepper = PathBuf::from(args.get(1).expect("pepper-carrot dir"));
     let out = PathBuf::from(args.get(2).expect("out dir"));
+    let only = args.get(3).cloned().unwrap_or_default();
     std::fs::create_dir_all(&out).expect("out dir");
-    let mut names: Vec<PathBuf> = std::fs::read_dir(&pepper).expect("pages").flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "jpg")).collect();
+    let mut names: Vec<PathBuf> = std::fs::read_dir(&pepper)
+        .expect("pages")
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "jpg"))
+        .collect();
     names.sort();
-    let real: Vec<Raster> = names.iter().map(|p| Raster::decode(&std::fs::read(p).expect("read")).expect("decode")).collect();
+    let real: Vec<Raster> = names
+        .iter()
+        .map(|p| Raster::decode(&std::fs::read(p).expect("read")).expect("decode"))
+        .collect();
     println!("Pepper&Carrot pages: {}", real.len());
 
+    if only != "deblur" {
+        detection(&real, &out);
+    }
+    if only == "detect" {
+        return;
+    }
+    deblur_and_baselines(&real, &out);
+}
+
+fn detection(real: &[Raster], out: &Path) {
     // ---- Detection ----
     let cells_syn = [8u32, 12, 16, 24, 32, 40];
-    let mut fam: Vec<(&str, Tally)> = vec![("Synthetic mosaic", Tally::default()), ("Synthetic mosaic + JPEG", Tally::default()), ("Synthetic mosaic + resize + JPEG", Tally::default()), ("P&C colour mosaic", Tally::default()), ("P&C grey mosaic", Tally::default()), ("P&C mosaic + JPEG 75", Tally::default()), ("P&C mosaic + resize 0.75 + JPEG 85", Tally::default())];
-    let mut clean: Vec<(&str, Tally)> = vec![("Synthetic clean", Tally::default()), ("Synthetic clean + JPEG 10/20/35", Tally::default()), ("Look-alike pages", Tally::default()), ("P&C clean colour", Tally::default()), ("P&C clean grey", Tally::default())];
+    let mut fam: Vec<(&str, Tally)> = vec![
+        ("Synthetic mosaic", Tally::default()),
+        ("Synthetic mosaic + JPEG", Tally::default()),
+        ("Synthetic mosaic + resize + JPEG", Tally::default()),
+        ("P&C colour mosaic", Tally::default()),
+        ("P&C grey mosaic", Tally::default()),
+        ("P&C mosaic + JPEG 75", Tally::default()),
+        ("P&C mosaic + resize 0.75 + JPEG 85", Tally::default()),
+    ];
+    let mut clean: Vec<(&str, Tally)> = vec![
+        ("Synthetic clean", Tally::default()),
+        ("Synthetic clean + JPEG 10/20/35", Tally::default()),
+        ("Look-alike pages", Tally::default()),
+        ("P&C clean colour", Tally::default()),
+        ("P&C clean grey", Tally::default()),
+    ];
     let mut failures: Vec<String> = Vec::new();
     for seed in 1000..1048u64 {
         let color = seed % 2 == 0;
-        let base = synth::page(seed, W, H, color).canvas.to_raster(if color { Layout::Rgb } else { Layout::Gray });
+        let base = synth::page(seed, W, H, color).canvas.to_raster(if color {
+            Layout::Rgb
+        } else {
+            Layout::Gray
+        });
         let mut rng = Rng::new(seed);
         let n = 1 + (seed % 3) as usize;
         let cells: Vec<u32> = (0..n).map(|_| cells_syn[rng.int(0, 6) as usize]).collect();
@@ -208,31 +332,59 @@ fn main() {
             t.tp
         };
         if missed > 0 {
-            failures.push(format!("synthetic seed {seed} resize {f}: {missed} of {} missed", rs.len()));
+            failures.push(format!(
+                "synthetic seed {seed} resize {f}: {missed} of {} missed",
+                rs.len()
+            ));
         }
         fam[2].1.add(&d, &rs, ms);
         let (d, ms) = detect(&base);
         clean[0].1.add(&d, &[], ms);
         if !d.regions.is_empty() {
-            failures.push(format!("synthetic clean seed {seed}: {} regions", d.regions.len()));
+            failures.push(format!(
+                "synthetic clean seed {seed}: {} regions",
+                d.regions.len()
+            ));
             overlay(&base, &d, &[], &out.join(format!("fp-syn-{seed}.png")));
         }
         let qj = [10u8, 20, 35][(seed % 3) as usize];
         let (d, ms) = detect(&synth::jpeg(&base, qj));
         clean[1].1.add(&d, &[], ms);
         if !d.regions.is_empty() {
-            failures.push(format!("synthetic clean seed {seed} JPEG {qj}: {} regions ({} Auto)", d.regions.len(), d.regions.iter().filter(|r| r.review == Review::Auto).count()));
+            failures.push(format!(
+                "synthetic clean seed {seed} JPEG {qj}: {} regions ({} Auto)",
+                d.regions.len(),
+                d.regions
+                    .iter()
+                    .filter(|r| r.review == Review::Auto)
+                    .count()
+            ));
         }
     }
-    let fills = [Fill::Screentone, Fill::AlignedHalftone, Fill::LineTone, Fill::Checker, Fill::Bricks, Fill::Lettering, Fill::Gradient, Fill::Blank];
+    let fills = [
+        Fill::Screentone,
+        Fill::AlignedHalftone,
+        Fill::LineTone,
+        Fill::Checker,
+        Fill::Bricks,
+        Fill::Lettering,
+        Fill::Gradient,
+        Fill::Blank,
+    ];
     for i in 0..24u64 {
         let fill = fills[(i % 8) as usize];
         let color = i % 3 == 1;
-        let page = synth::page_of(2000 + i, W, H, color, fill).canvas.to_raster(if color { Layout::Rgb } else { Layout::Gray });
+        let page = synth::page_of(2000 + i, W, H, color, fill)
+            .canvas
+            .to_raster(if color { Layout::Rgb } else { Layout::Gray });
         let (d, ms) = detect(&page);
         clean[2].1.add(&d, &[], ms);
         if !d.regions.is_empty() {
-            failures.push(format!("look-alike {fill:?} seed {}: {} regions", 2000 + i, d.regions.len()));
+            failures.push(format!(
+                "look-alike {fill:?} seed {}: {} regions",
+                2000 + i,
+                d.regions.len()
+            ));
             overlay(&page, &d, &[], &out.join(format!("fp-look-{i}.png")));
         }
     }
@@ -261,17 +413,29 @@ fn main() {
         }
         let (d, ms) = detect(&synth::jpeg(&small, 85));
         fam[6].1.add(&d, &rs, ms);
-        for (k, (pg, label)) in [(page.clone(), "colour"), (gray(page), "grey")].into_iter().enumerate() {
+        for (k, (pg, label)) in [(page.clone(), "colour"), (gray(page), "grey")]
+            .into_iter()
+            .enumerate()
+        {
             let (d, ms) = detect(&pg);
             clean[3 + k].1.add(&d, &[], ms);
             if !d.regions.is_empty() {
-                failures.push(format!("P&C clean {label} page {i}: {} regions ({} Auto)", d.regions.len(), d.regions.iter().filter(|r| r.review == Review::Auto).count()));
+                failures.push(format!(
+                    "P&C clean {label} page {i}: {} regions ({} Auto)",
+                    d.regions.len(),
+                    d.regions
+                        .iter()
+                        .filter(|r| r.review == Review::Auto)
+                        .count()
+                ));
                 overlay(&pg, &d, &[], &out.join(format!("fp-pc-{label}-{i}.png")));
             }
         }
     }
     println!("\n### Detection on mosaicked pages\n");
-    println!("| Family | Pages | True regions | Predicted | Matched | FP | FN | Precision | Recall | Mean IoU | Auto | ms/page |");
+    println!(
+        "| Family | Pages | True regions | Predicted | Matched | FP | FN | Precision | Recall | Mean IoU | Auto | ms/page |"
+    );
     println!("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
     let mut total = Tally::default();
     for (name, t) in &fam {
@@ -285,6 +449,12 @@ fn main() {
         total.ms += t.ms;
     }
     println!("{}", total.row("**All**"));
+    let (touch, away, fauto): (usize, usize, usize) = fam.iter().fold((0, 0, 0), |a, (_, t)| {
+        (a.0 + t.fp_touching, a.1 + t.fp_away, a.2 + t.fp_auto)
+    });
+    println!(
+        "\nUnmatched predictions: {touch} overlap a true mosaic (split or partial), {away} lie elsewhere; {fauto} of them were Auto."
+    );
     println!("\n### Detection on clean pages\n");
     println!("| Family | Pages | With any region | With an Auto region | ms/page |");
     println!("| --- | --- | --- | --- | --- |");
@@ -301,25 +471,57 @@ fn main() {
     for f in &failures {
         println!("- {f}");
     }
+}
 
+fn deblur_and_baselines(real: &[Raster], out: &Path) {
     // ---- Deblur ----
     println!("\n### Deblur\n");
-    println!("| Set | Blur | Pages | Estimate (median) | Blurred PSNR / SSIM | Sharpen-only PSNR / SSIM | Deblurred PSNR / SSIM | Gain over blurred | Pages improved |");
+    println!(
+        "| Set | Blur | Pages | Estimate (median) | Blurred PSNR / SSIM | Sharpen-only PSNR / SSIM | Deblurred PSNR / SSIM | Gain over blurred | Pages improved |"
+    );
     println!("| --- | --- | --- | --- | --- | --- | --- | --- | --- |");
-    let syn_sharp: Vec<Raster> = (1000..1012u64).map(|s| synth::page(s, W, H, s % 2 == 0).canvas.to_raster(if s % 2 == 0 { Layout::Rgb } else { Layout::Gray })).collect();
-    let sets: Vec<(&str, &Vec<Raster>)> = vec![("Synthetic", &syn_sharp), ("P&C", &real)];
-    let blurs = [Blur::Defocus { sigma: 1.5 }, Blur::Defocus { sigma: 2.5 }, Blur::Motion { length: 9.0, angle: 30.0 }];
-    let settings = DeblurSettings { strength: 1.0, scope: Scope::Global, auto: true };
+    let syn_sharp: Vec<Raster> = (1000..1012u64)
+        .map(|s| {
+            synth::page(s, W, H, s % 2 == 0)
+                .canvas
+                .to_raster(if s % 2 == 0 {
+                    Layout::Rgb
+                } else {
+                    Layout::Gray
+                })
+        })
+        .collect();
+    let sets: Vec<(&str, &[Raster])> = vec![("Synthetic", &syn_sharp), ("P&C", real)];
+    let blurs = [
+        Blur::Defocus { sigma: 1.5 },
+        Blur::Defocus { sigma: 2.5 },
+        Blur::Motion {
+            length: 9.0,
+            angle: 30.0,
+        },
+    ];
+    let settings = DeblurSettings {
+        strength: 1.0,
+        scope: Scope::Global,
+        auto: true,
+    };
     let mut gating = (0usize, 0usize);
     let mut deblur_ms = Vec::new();
     for (set, pages) in &sets {
-        for page in pages.iter() {
-            let (o, _) = deblur::deblur(page, &settings);
+        for (i, page) in pages.iter().enumerate() {
+            let (o, rep) = deblur::deblur(page, &settings);
             gating.0 += 1;
             gating.1 += (o == *page) as usize;
+            if o != *page {
+                println!(
+                    "Gating changed sharp {set} page {i}: estimate {:?}, confidence {:.2}",
+                    rep.estimate, rep.confidence
+                );
+            }
         }
         for blur in blurs {
-            let (mut b_p, mut b_s, mut s_p, mut s_s, mut d_p, mut d_s, mut better) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0);
+            let (mut b_p, mut b_s, mut s_p, mut s_s, mut d_p, mut d_s, mut better) =
+                (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0);
             let mut ests: Vec<String> = Vec::new();
             let mut spreads: Vec<f32> = Vec::new();
             for (i, truth) in pages.iter().enumerate() {
@@ -330,7 +532,10 @@ fn main() {
                 };
                 let t = Instant::now();
                 let (o, rep) = deblur::deblur(&blurred, &settings);
-                deblur_ms.push((truth.width * truth.height, t.elapsed().as_secs_f64() * 1000.0));
+                deblur_ms.push((
+                    truth.width * truth.height,
+                    t.elapsed().as_secs_f64() * 1000.0,
+                ));
                 let sharp = baseline::sharpen(&blurred, 1.5, 1.0);
                 let (bp, sp, dp) = (psnr(truth, &blurred), psnr(truth, &sharp), psnr(truth, &o));
                 b_p += bp;
@@ -350,8 +555,16 @@ fn main() {
                         Blur::Sharp => String::new(),
                     };
                     crop_save(truth, r, &out.join(format!("deblur-pc-{tag}-0-sharp.png")));
-                    crop_save(&blurred, r, &out.join(format!("deblur-pc-{tag}-1-blurred.png")));
-                    crop_save(&sharp, r, &out.join(format!("deblur-pc-{tag}-2-sharpen.png")));
+                    crop_save(
+                        &blurred,
+                        r,
+                        &out.join(format!("deblur-pc-{tag}-1-blurred.png")),
+                    );
+                    crop_save(
+                        &sharp,
+                        r,
+                        &out.join(format!("deblur-pc-{tag}-2-sharpen.png")),
+                    );
                     crop_save(&o, r, &out.join(format!("deblur-pc-{tag}-3-deblurred.png")));
                 }
             }
@@ -361,12 +574,28 @@ fn main() {
             let median = &ests[ests.len() / 2];
             println!(
                 "| {set} | {blur:?} | {} | {median} | {:.2} dB / {:.3} | {:.2} dB / {:.3} | {:.2} dB / {:.3} | {:+.2} dB / {:+.3} | {better}/{} |",
-                pages.len(), b_p / n, b_s / n, s_p / n, s_s / n, d_p / n, d_s / n, (d_p - b_p) / n, (d_s - b_s) / n, pages.len()
+                pages.len(),
+                b_p / n,
+                b_s / n,
+                s_p / n,
+                s_s / n,
+                d_p / n,
+                d_s / n,
+                (d_p - b_p) / n,
+                (d_s - b_s) / n,
+                pages.len()
             );
         }
     }
-    println!("\nSharp pages left byte-identical under automatic gating: {}/{}.", gating.1, gating.0);
-    let mpx: f64 = deblur_ms.iter().map(|(px, ms)| ms / (*px as f64 / 1e6)).sum::<f64>() / deblur_ms.len() as f64;
+    println!(
+        "\nSharp pages left byte-identical under automatic gating: {}/{}.",
+        gating.1, gating.0
+    );
+    let mpx: f64 = deblur_ms
+        .iter()
+        .map(|(px, ms)| ms / (*px as f64 / 1e6))
+        .sum::<f64>()
+        / deblur_ms.len() as f64;
     println!("Mean deblur time: {mpx:.0} ms per megapixel (this machine, release build).");
 
     // ---- Upscaling baselines ----
@@ -378,7 +607,9 @@ fn main() {
             let (mut bp, mut bs, mut sp, mut ss) = (0.0, 0.0, 0.0, 0.0);
             for truth in pages.iter() {
                 let small = baseline::reduce(truth, f);
-                let target = truth.crop(Rect::new(0, 0, small.width * f, small.height * f)).expect("crop");
+                let target = truth
+                    .crop(Rect::new(0, 0, small.width * f, small.height * f))
+                    .expect("crop");
                 let up = baseline::bicubic(&small, f);
                 let sh = baseline::sharpen(&up, f as f32 * 0.5, 0.8);
                 bp += psnr(&target, &up);
@@ -387,7 +618,14 @@ fn main() {
                 ss += ssim(&target, &sh);
             }
             let n = pages.len() as f64;
-            println!("| {set} | {f}× | {} | {:.2} dB / {:.3} | {:.2} dB / {:.3} |", pages.len(), bp / n, bs / n, sp / n, ss / n);
+            println!(
+                "| {set} | {f}× | {} | {:.2} dB / {:.3} | {:.2} dB / {:.3} |",
+                pages.len(),
+                bp / n,
+                bs / n,
+                sp / n,
+                ss / n
+            );
         }
     }
 
@@ -397,18 +635,43 @@ fn main() {
     let mut after = Tally::default();
     for seed in 1000..1012u64 {
         let color = seed % 2 == 0;
-        let base = synth::page(seed, W, H, color).canvas.to_raster(if color { Layout::Rgb } else { Layout::Gray });
+        let base = synth::page(seed, W, H, color).canvas.to_raster(if color {
+            Layout::Rgb
+        } else {
+            Layout::Gray
+        });
         let (m, truths) = add_mosaics(&base, seed * 77, &[16], (60.0, 110.0));
         let mixed = synth::defocus(&m, 1.2);
         let (d, ms) = detect(&mixed);
         first.add(&d, &truths, ms);
-        let (db, _) = deblur::deblur(&mixed, &DeblurSettings { strength: 1.0, scope: Scope::Global, auto: false });
+        let (db, _) = deblur::deblur(
+            &mixed,
+            &DeblurSettings {
+                strength: 1.0,
+                scope: Scope::Global,
+                auto: false,
+            },
+        );
         let (d, ms) = detect(&db);
         after.add(&d, &truths, ms);
     }
     println!("| Order | Pages | True regions | Matched | Predicted | Mean IoU |");
     println!("| --- | --- | --- | --- | --- | --- |");
-    for (name, t) in [("Detect first (Koma's order)", first), ("Deblur first", after)] {
-        println!("| {name} | {} | {} | {} | {} | {:.3} |", t.pages, t.truth, t.tp, t.predicted, if t.tp == 0 { 0.0 } else { t.iou_sum / t.tp as f64 });
+    for (name, t) in [
+        ("Detect first (Koma's order)", first),
+        ("Deblur first", after),
+    ] {
+        println!(
+            "| {name} | {} | {} | {} | {} | {:.3} |",
+            t.pages,
+            t.truth,
+            t.tp,
+            t.predicted,
+            if t.tp == 0 {
+                0.0
+            } else {
+                t.iou_sum / t.tp as f64
+            }
+        );
     }
 }
