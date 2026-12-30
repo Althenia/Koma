@@ -12,6 +12,10 @@ license = "MIT"
 [profile.release]
 trim-paths = "object"
 
+# Pixel loops in restoration are too slow unoptimized, even in tests.
+[profile.dev.package.koma-restore]
+opt-level = 3
+
 [workspace.dependencies]
 koma-domain = { path = "crates/domain" }
 koma-provider = { path = "crates/provider" }

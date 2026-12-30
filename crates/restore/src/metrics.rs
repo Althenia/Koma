@@ -108,6 +108,18 @@ pub fn ssim(a: &Raster, b: &Raster) -> f64 {
     total / x.data.len() as f64
 }
 
+/// IoU with a "don't care" zone: predictions inside `may` are not false positives, and only
+/// `must` (a subset of `may`) has to be covered. `|p ∩ may| / |p ∪ must|`.
+pub fn iou_ignoring(predicted: &Mask, must: &Mask, may: &Mask) -> f64 {
+    let hit = predicted.intersection_area(may) as f64;
+    let union = (predicted.area() + must.area() - predicted.intersection_area(must)) as f64;
+    if union == 0.0 {
+        1.0
+    } else {
+        hit.min(union) / union
+    }
+}
+
 /// Region-level detection counts against ground truth: a prediction matches a truth region
 /// when their masks overlap with IoU of at least `min_iou`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

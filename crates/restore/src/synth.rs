@@ -589,12 +589,36 @@ pub fn blob(rng: &mut Rng, cx: f32, cy: f32, radius: f32, width: u32, height: u3
     m
 }
 
-/// Pixelates every grid cell that touches `area`; returns the page and the exact changed cells.
-/// Grid lines fall at `phase + k × cell`, so cells need not line up with the page origin.
-pub fn mosaic(page: &Raster, area: &Mask, cell: u32, phase: (u32, u32)) -> (Raster, Mask) {
+/// Where a synthetic mosaic is. Cells over plain paper or solid fill change nothing, so a
+/// detector must find `changed` and may include the rest of `cells`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Truth {
+    /// Every pixelated cell.
+    pub cells: Mask,
+    /// Cells whose pixels the mosaic changed.
+    pub changed: Mask,
+}
+
+impl Truth {
+    pub fn empty(width: u32, height: u32) -> Self {
+        Self {
+            cells: Mask::empty(width, height),
+            changed: Mask::empty(width, height),
+        }
+    }
+
+    /// IoU that ignores unchanged mosaic cells: `|p ∩ cells| / |p ∪ changed|`.
+    pub fn iou(&self, predicted: &Mask) -> f64 {
+        crate::metrics::iou_ignoring(predicted, &self.changed, &self.cells)
+    }
+}
+
+/// Pixelates every grid cell that touches `area`. Grid lines fall at `phase + k × cell`, so
+/// cells need not line up with the page origin.
+pub fn mosaic(page: &Raster, area: &Mask, cell: u32, phase: (u32, u32)) -> (Raster, Truth) {
     let mut out = page.clone();
     let (w, h) = (page.width, page.height);
-    let mut truth = Mask::empty(w, h);
+    let mut truth = Truth::empty(w, h);
     let Some(b) = area.bounds() else {
         return (out, truth);
     };
@@ -636,12 +660,25 @@ pub fn mosaic(page: &Raster, area: &Mask, cell: u32, phase: (u32, u32)) -> (Rast
             }
             let n = r.area();
             let mean: Vec<u8> = sum.iter().map(|s| ((*s + n / 2) / n) as u8).collect();
+            let mut change = 0u64;
             for y in r.y..r.bottom() {
                 for x in r.x..r.right() {
-                    out.pixel_mut(x, y).copy_from_slice(&mean);
+                    let px = out.pixel_mut(x, y);
+                    change += px
+                        .iter()
+                        .zip(&mean)
+                        .map(|(a, b)| a.abs_diff(*b) as u64)
+                        .max()
+                        .unwrap_or(0);
+                    px.copy_from_slice(&mean);
                 }
             }
-            truth.paint(&crate::Shape::Rect(r), true);
+            // A visible change: on average more than 4 levels per pixel.
+            let changed = change > 4 * n;
+            truth.cells.paint(&crate::Shape::Rect(r), true);
+            if changed {
+                truth.changed.paint(&crate::Shape::Rect(r), true);
+            }
         }
     }
     (out, truth)
@@ -693,8 +730,8 @@ pub fn jpeg(page: &Raster, quality: u8) -> Raster {
     out
 }
 
-/// Resamples a page and its truth mask by `factor`.
-pub fn resize(page: &Raster, truth: &Mask, factor: f32) -> (Raster, Mask) {
+/// Resamples a page and its truth by `factor`.
+pub fn resize(page: &Raster, truth: &Truth, factor: f32) -> (Raster, Truth) {
     let (w, h) = (
         ((page.width as f32) * factor).round() as u32,
         ((page.height as f32) * factor).round() as u32,
@@ -704,18 +741,27 @@ pub fn resize(page: &Raster, truth: &Mask, factor: f32) -> (Raster, Mask) {
         h,
         image::imageops::FilterType::Triangle,
     ));
-    let mut cov = vec![0u8; w as usize * h as usize];
-    for y in 0..h {
-        for x in 0..w {
-            let sx = (((x as f32 + 0.5) / factor) as u32).min(page.width - 1);
-            let sy = (((y as f32 + 0.5) / factor) as u32).min(page.height - 1);
-            cov[(y * w + x) as usize] = truth.get(sx, sy) as u8;
+    let map = |m: &Mask| {
+        let mut cov = vec![0u8; w as usize * h as usize];
+        for y in 0..h {
+            for x in 0..w {
+                let sx = (((x as f32 + 0.5) / factor) as u32).min(page.width - 1);
+                let sy = (((y as f32 + 0.5) / factor) as u32).min(page.height - 1);
+                cov[(y * w + x) as usize] = m.get(sx, sy) as u8;
+            }
         }
-    }
-    (out, Mask::from_page(w, h, &cov))
+        Mask::from_page(w, h, &cov)
+    };
+    (
+        out,
+        Truth {
+            cells: map(&truth.cells),
+            changed: map(&truth.changed),
+        },
+    )
 }
 
-/// Picks a line-art panel location for a mosaic blob so it covers drawn content.
+/// Picks a spot in a line-art panel for a mosaic blob, preferring spots with the most detail.
 pub fn mosaic_site(rng: &mut Rng, page: &Page) -> (f32, f32, f32) {
     let candidates: Vec<&(Rect, Fill)> = page
         .panels
@@ -724,13 +770,38 @@ pub fn mosaic_site(rng: &mut Rng, page: &Page) -> (f32, f32, f32) {
         .collect();
     let (r, _) = candidates[rng.int(0, candidates.len() as u32) as usize];
     let radius = rng.range(40.0, (r.width.min(r.height) as f32 / 3.0).max(45.0));
-    let cx = rng.range(
-        r.x as f32 + radius,
-        (r.right() as f32 - radius).max(r.x as f32 + radius + 1.0),
-    );
-    let cy = rng.range(
-        r.y as f32 + radius,
-        (r.bottom() as f32 - radius).max(r.y as f32 + radius + 1.0),
-    );
-    (cx, cy, radius)
+    let mut best = (f32::MIN, 0.0, 0.0);
+    for _ in 0..16 {
+        let cx = rng.range(
+            r.x as f32 + radius,
+            (r.right() as f32 - radius).max(r.x as f32 + radius + 1.0),
+        );
+        let cy = rng.range(
+            r.y as f32 + radius,
+            (r.bottom() as f32 - radius).max(r.y as f32 + radius + 1.0),
+        );
+        // Detail: how much neighbouring samples differ, so the mosaic hides drawing.
+        let mut ink = 0.0;
+        let (x0, y0) = ((cx - radius).max(0.0) as u32, (cy - radius).max(0.0) as u32);
+        let (x1, y1) = (
+            ((cx + radius) as u32).min(page.canvas.width - 2),
+            ((cy + radius) as u32).min(page.canvas.height - 2),
+        );
+        for y in (y0..y1).step_by(2) {
+            for x in (x0..x1).step_by(2) {
+                let (p, q, r) = (
+                    page.canvas.get(x, y),
+                    page.canvas.get(x + 1, y),
+                    page.canvas.get(x, y + 1),
+                );
+                ink += (0..3)
+                    .map(|k| (p[k] - q[k]).abs() + (p[k] - r[k]).abs())
+                    .sum::<f32>();
+            }
+        }
+        if ink > best.0 {
+            best = (ink, cx, cy);
+        }
+    }
+    (best.1, best.2, radius)
 }
