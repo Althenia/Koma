@@ -4,7 +4,7 @@
 //!
 //! ```sh
 //! # 1. Pages and truth for one run (run 1: seed 1000, run 2: 3000, run 3: 6000).
-//! cargo run --release -p koma-restore --example evaluate -- generate <pepper-carrot-dir> <run-dir> <first-seed>
+//! cargo run --release -p koma-restore --example evaluate -- generate <pepper-carrot-dir> <run-dir> <first-seed> [mosaic-seed]
 //! # 2. The runtime's detect and deblur jobs over <run-dir>/detect/pages and <run-dir>/deblur/pages,
 //! #    one result per page with the page's stem (scripts/restore/check, owned by the runtime).
 //! # 3. Scores.
@@ -16,7 +16,7 @@
 //! `<pepper-carrot-dir>` holds the pages listed in `crates/restore/eval/peppercarrot*.sha256`
 //! (fetch them with `curl` from the listed URLs and check with `shasum -a 256 -c`). Synthetic
 //! pages use seeds from `first-seed`, look-alikes 1000 above it; mosaics on Pepper&Carrot pages
-//! use seeds 5000 + page. `sweep` takes `<run-dir>=<results>` pairs and prints the totals over a
+//! use seeds `mosaic-seed` + page (5000 unless given; runs 1 and 2 used 5000). `sweep` takes `<run-dir>=<results>` pairs and prints the totals over a
 //! grid of Auto and review thresholds; it is for choosing them on tuning runs only. Scores
 //! print as Markdown; overlays and native-resolution crops go to `<results>/inspect`.
 
@@ -64,6 +64,8 @@ fn main() {
                 Path::new(&arg(1, "pages")),
                 Path::new(&arg(2, "run dir")),
                 first,
+                args.get(4)
+                    .map_or(5000, |v| v.parse().expect("mosaic seed")),
             );
         }
         "detect" => {
@@ -220,7 +222,7 @@ impl Writer {
     }
 }
 
-fn generate(pepper: &Path, run: &Path, first: u64) {
+fn generate(pepper: &Path, run: &Path, first: u64, mosaic_seed: u64) {
     let mut names: Vec<PathBuf> = std::fs::read_dir(pepper)
         .expect("pages")
         .flatten()
@@ -306,7 +308,7 @@ fn generate(pepper: &Path, run: &Path, first: u64) {
     let cells_real = [10u32, 14, 20, 28];
     for (i, page) in real.iter().enumerate() {
         let cells: Vec<u32> = (0..1 + i % 2).map(|k| cells_real[(i + k) % 4]).collect();
-        let (m, truths) = add_mosaics(page, 5000 + i as u64, &cells, (70.0, 130.0));
+        let (m, truths) = add_mosaics(page, mosaic_seed + i as u64, &cells, (70.0, 130.0));
         d.detect(&format!("p{i:02}-m"), FAMILIES[3], &m, &truths);
         d.detect(&format!("p{i:02}-mg"), FAMILIES[4], &gray(&m), &truths);
         d.detect(
