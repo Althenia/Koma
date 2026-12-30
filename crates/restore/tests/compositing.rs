@@ -1,5 +1,6 @@
 use koma_restore::composite::{
-    changed_outside, composite, crops, feather, plan, prepare, prepare_mask, reconstruct, restore,
+    changed_outside, composite, crops, feather, grown, plan, prepare, prepare_mask, reconstruct,
+    restore,
 };
 use koma_restore::*;
 use std::cell::Cell;
@@ -162,10 +163,11 @@ fn only_masked_pixels_change_and_everything_else_is_bit_exact() {
             (out.width, out.height, out.layout),
             (src.width, src.height, src.layout)
         );
+        // The accepted mask grows by the feather width before compositing.
         assert_eq!(
-            changed_outside(&src, &out, &mask),
+            changed_outside(&src, &out, &grown(&mask, 4)),
             0,
-            "{layout:?}: pixels outside the mask changed"
+            "{layout:?}: pixels outside the grown mask changed"
         );
         let inside = (0..src.height)
             .flat_map(|y| (0..src.width).map(move |x| (x, y)))
@@ -280,4 +282,62 @@ fn the_model_mask_lands_where_the_page_mask_is() {
     let set = m.data.iter().filter(|v| **v == 255).count() as f64;
     let expect = 60.0 * 30.0 * p.scale * p.scale;
     assert!((set - expect).abs() / expect < 0.05);
+}
+
+/// A stand-in model that paints everything one value.
+fn flat(input: &Raster, _mask: &Raster) -> Result<Raster> {
+    let mut out = input.clone();
+    for px in out.data.chunks_exact_mut(input.channels()) {
+        px[0] = 7;
+    }
+    Ok(out)
+}
+
+#[test]
+fn the_mask_grows_by_the_feather_so_its_own_edge_is_fully_replaced() {
+    let src = Raster::filled(200, 160, Layout::Gray, &[200]);
+    let mask = Mask::from_rect(200, 160, Rect::new(60, 50, 48, 36));
+    for feather_px in [0u32, 4, 9] {
+        let out = reconstruct(
+            &src,
+            &mask,
+            Context::Crop { pad: 32 },
+            ModelSize::default(),
+            feather_px,
+            flat,
+        )
+        .unwrap()
+        .unwrap();
+        // Every pixel of the mask itself, its edge included, is the model's.
+        for y in 50..86 {
+            for x in 60..108 {
+                assert_eq!(out.pixel(x, y)[0], 7, "feather {feather_px}: ({x}, {y})");
+            }
+        }
+        // The blend lies in the margin outside it, and nothing beyond the margin changes.
+        let g = grown(&mask, feather_px);
+        assert_eq!(changed_outside(&src, &out, &g), 0, "feather {feather_px}");
+        assert_eq!(out.pixel(60 - feather_px - 1, 60)[0], 200);
+        if feather_px > 0 {
+            let v = out.pixel(60 - feather_px / 2 - 1, 60)[0];
+            assert!(
+                v > 7 && v < 200,
+                "feather {feather_px}: the margin blends, got {v}"
+            );
+        }
+    }
+}
+
+#[test]
+fn growing_a_mask_is_a_fixed_euclidean_margin_on_the_page() {
+    let mask = Mask::from_rect(100, 80, Rect::new(10, 10, 20, 10));
+    assert_eq!(grown(&mask, 0), mask);
+    let g = grown(&mask, 4);
+    assert_eq!(g.bounds(), Some(Rect::new(6, 6, 28, 18)));
+    assert!(!g.get(6, 6), "corners are rounded, not squared");
+    assert!(g.get(8, 8));
+    // At the page edge the margin is cut off, not wrapped.
+    let edge = grown(&Mask::from_rect(100, 80, Rect::new(0, 0, 10, 10)), 4);
+    assert_eq!(edge.bounds(), Some(Rect::new(0, 0, 14, 14)));
+    assert!(grown(&Mask::empty(100, 80), 4).is_empty());
 }

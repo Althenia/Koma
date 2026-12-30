@@ -355,11 +355,20 @@ pub fn crops(mask: &Mask, context: Context) -> Vec<Rect> {
         .collect()
 }
 
+/// The mask as composited: grown by a fixed Euclidean margin of `feather_px`, so the feather
+/// blends in that margin and every pixel of the mask itself is fully replaced.
+pub fn grown(mask: &Mask, feather_px: u32) -> Mask {
+    let mut m = mask.clone();
+    m.dilate(feather_px);
+    m
+}
+
 /// Runs a model over every masked part of a page and composites the results.
 ///
-/// Returns `Ok(None)` without calling the model when the mask is empty. The model receives the
-/// prepared input and the mask in input coordinates and returns an image of the input size (or
-/// a whole multiple of it).
+/// The mask is first grown by the feather width ([`grown`]); nothing outside the grown mask
+/// changes. Returns `Ok(None)` without calling the model when the mask is empty. The model
+/// receives the prepared input and the grown mask in input coordinates and returns an image of
+/// the input size (or a whole multiple of it).
 pub fn reconstruct(
     page: &Raster,
     mask: &Mask,
@@ -371,6 +380,7 @@ pub fn reconstruct(
     if mask.width != page.width || mask.height != page.height {
         return Err(Error::Invalid("mask and page sizes differ".into()));
     }
+    let mask = &grown(mask, feather_px);
     let parts = crops(mask, context);
     if parts.is_empty() {
         return Ok(None);

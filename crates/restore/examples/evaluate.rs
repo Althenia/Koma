@@ -47,6 +47,8 @@ const CLEAN: [&str; 5] = [
     "P&C clean colour",
     "P&C clean grey",
 ];
+/// The compositing margin: the default feather width.
+const MARGIN: u32 = 4;
 /// The mixed-defect family: a mosaic, then defocus σ 1.2. Reported apart from the totals.
 const MIXED: &str = "Mosaic then defocus σ 1.2";
 
@@ -473,6 +475,8 @@ struct Tally {
     tp: usize,
     auto_tp: usize,
     iou_sum: f64,
+    /// IoU of the same matches after the mask grows by the compositing margin.
+    grown_sum: f64,
     any: usize,
     any_auto: usize,
 }
@@ -499,6 +503,7 @@ impl Tally {
                 used[i] = true;
                 self.tp += 1;
                 self.iou_sum += iou;
+                self.grown_sum += t.iou(&composite::grown(&d.regions[i].mask, MARGIN));
                 self.auto_tp += (d.regions[i].review == Review::Auto) as usize;
             }
         }
@@ -528,6 +533,7 @@ impl Tally {
         self.tp += o.tp;
         self.auto_tp += o.auto_tp;
         self.iou_sum += o.iou_sum;
+        self.grown_sum += o.grown_sum;
         self.any += o.any;
         self.any_auto += o.any_auto;
     }
@@ -556,6 +562,14 @@ impl Tally {
         }
     }
 
+    fn grown(&self) -> f64 {
+        if self.tp == 0 {
+            0.0
+        } else {
+            self.grown_sum / self.tp as f64
+        }
+    }
+
     fn auto(&self) -> f64 {
         if self.tp == 0 {
             0.0
@@ -566,7 +580,7 @@ impl Tally {
 
     fn row(&self, name: &str) -> String {
         format!(
-            "| {name} | {} | {} | {} | {} | {} | {} | {:.3} ({}/{}) | {:.3} ({}/{}) | {:.3} | {:.0} % ({}/{}) |",
+            "| {name} | {} | {} | {} | {} | {} | {} | {:.3} ({}/{}) | {:.3} ({}/{}) | {:.3} | {:.3} | {:.0} % ({}/{}) |",
             self.pages,
             self.truth,
             self.predicted,
@@ -580,6 +594,7 @@ impl Tally {
             self.tp,
             self.truth,
             self.iou(),
+            self.grown(),
             self.auto() * 100.0,
             self.auto_tp,
             self.tp,
@@ -636,9 +651,9 @@ fn report_detect(cases: &[Case], s: &DetectSettings) {
     let fams = tally(cases, s);
     println!("\n#### Detection on mosaicked pages\n");
     println!(
-        "| Family | Pages | True regions | Predicted | Matched | FP | FN | Precision | Recall | Mean IoU | Auto |"
+        "| Family | Pages | True regions | Predicted | Matched | FP | FN | Precision | Recall | Mean IoU | IoU grown 4 px | Auto |"
     );
-    println!("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
+    println!("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
     for (f, t) in fams.iter().filter(|(f, _)| FAMILIES.contains(&f.as_str())) {
         println!("{}", t.row(f));
     }
@@ -657,9 +672,9 @@ fn report_detect(cases: &[Case], s: &DetectSettings) {
     println!("{}", c.clean_row("**All**"));
     println!("\n#### Mosaics under blur\n");
     println!(
-        "| Family | Pages | True regions | Predicted | Matched | FP | FN | Precision | Recall | Mean IoU | Auto |"
+        "| Family | Pages | True regions | Predicted | Matched | FP | FN | Precision | Recall | Mean IoU | IoU grown 4 px | Auto |"
     );
-    println!("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
+    println!("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
     for (f, t) in fams.iter().filter(|(f, _)| f == MIXED) {
         println!("{}", t.row(f));
     }
