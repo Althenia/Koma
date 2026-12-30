@@ -184,31 +184,53 @@ fn books_removed_and_added_during_a_save_are_neither_doubled_nor_lost() {
     assert_eq!(saved.favorites, lib.favorites);
 }
 
+/// Time to copy the whole library at once, as the median of three copies made now.
+fn whole_copy(lib: &Library) -> Duration {
+    let mut times: Vec<Duration> = (0..3)
+        .map(|_| {
+            let start = Instant::now();
+            let copy = lib.clone();
+            let time = start.elapsed();
+            drop(copy);
+            time
+        })
+        .collect();
+    times.sort();
+    times[1]
+}
+
+/// The longest step of one copy in pieces.
+fn longest_step(saver: &mut Saver, lib: &mut Library) -> Duration {
+    let now = Instant::now();
+    let mut longest = Duration::ZERO;
+    saver.changed(now);
+    saver.hurry(now);
+    loop {
+        let step = Instant::now();
+        let wait = saver.step(lib, now);
+        longest = longest.max(step.elapsed());
+        if wait.is_none() {
+            return longest;
+        }
+    }
+}
+
+/// Copies `lib` in pieces up to 20 times and returns the first round whose longest step is
+/// under half of a whole copy measured in the same round, or the last round. Other programs can
+/// pause the test thread in the middle of any step, which makes that step look long; a step
+/// that really copies too much is long in every round.
 fn longest_step_and_whole_copy(mut lib: Library) -> (Duration, Duration) {
     let home = home();
-    let whole = Instant::now();
-    let copy = lib.clone();
-    let whole = whole.elapsed();
-    drop(copy);
     let (mut saver, _reports) = saver(&home.file);
-    let longest = (0..3)
-        .map(|_| {
-            let now = Instant::now();
-            let mut longest = Duration::ZERO;
-            saver.changed(now);
-            saver.hurry(now);
-            loop {
-                let step = Instant::now();
-                let wait = saver.step(&mut lib, now);
-                longest = longest.max(step.elapsed());
-                if wait.is_none() {
-                    break longest;
-                }
-            }
-        })
-        .min()
-        .unwrap();
-    (longest, whole)
+    let mut round = (Duration::MAX, Duration::ZERO);
+    for _ in 0..20 {
+        let whole = whole_copy(&lib);
+        round = (longest_step(&mut saver, &mut lib), whole);
+        if round.0 < whole / 2 {
+            break;
+        }
+    }
+    round
 }
 
 #[test]
