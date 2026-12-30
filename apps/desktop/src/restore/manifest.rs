@@ -309,6 +309,9 @@ impl Manifest {
                 }
             }
             for detector in &profile.detect {
+                if super::DetectModel::from_id(&detector.id).is_none() {
+                    return Err(format!("detector {} is unknown", detector.id));
+                }
                 let dest = format!("{DETECT_FOLDER}/{}", detector.file);
                 let listed = profile.models.iter().any(|m| {
                     m.feature == Feature::Detect

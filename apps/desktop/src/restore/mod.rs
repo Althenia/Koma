@@ -120,14 +120,18 @@ pub enum Work {
 pub enum DetectModel {
     /// hent-AI model 268 (Mask R-CNN), classes `bar` and `mosaic`.
     HentaiMrcnn268,
+    /// kitsumed YOLOv11m-seg 2D censorship detector (AGPL-3.0, runtime download only),
+    /// upstream classes `Censor Bar` and `Pixelation` mapped to `bar` and `mosaic`.
+    Yolo11mSeg2d,
 }
 
 impl DetectModel {
-    pub const ALL: [Self; 1] = [Self::HentaiMrcnn268];
+    pub const ALL: [Self; 2] = [Self::HentaiMrcnn268, Self::Yolo11mSeg2d];
 
     pub fn id(self) -> &'static str {
         match self {
             Self::HentaiMrcnn268 => "hentai-mrcnn-268",
+            Self::Yolo11mSeg2d => "yolo11m-seg-2d",
         }
     }
 

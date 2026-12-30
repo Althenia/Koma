@@ -22,6 +22,7 @@ use std::{
 pub const NODES_INIT: &str = include_str!("../../assets/restore/koma_nodes/__init__.py");
 pub const NODES_FORMAT: &str = include_str!("../../assets/restore/koma_nodes/conditioning_file.py");
 pub const NODES_MRCNN: &str = include_str!("../../assets/restore/koma_nodes/mrcnn.py");
+pub const NODES_YOLO: &str = include_str!("../../assets/restore/koma_nodes/yolo.py");
 pub const NODES_DEBLUR: &str = include_str!("../../assets/restore/koma_nodes/deblur_arch.py");
 pub const POSITIVE: &[u8] =
     include_bytes!("../../assets/restore/conditioning/decensor_positive.safetensors");
@@ -455,6 +456,7 @@ fn stage(
     fs::write(nodes.join("__init__.py"), NODES_INIT).map_err(io)?;
     fs::write(nodes.join("conditioning_file.py"), NODES_FORMAT).map_err(io)?;
     fs::write(nodes.join("mrcnn.py"), NODES_MRCNN).map_err(io)?;
+    fs::write(nodes.join("yolo.py"), NODES_YOLO).map_err(io)?;
     fs::write(nodes.join("deblur_arch.py"), NODES_DEBLUR).map_err(io)?;
     write_embedded(staged, profile).map_err(io)?;
     fs::create_dir_all(staged.join("web")).map_err(io)?;

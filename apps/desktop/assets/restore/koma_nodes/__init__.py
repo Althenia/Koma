@@ -412,20 +412,30 @@ class KomaDetect:
         return sha256_file(os.path.join(folder_paths.get_input_directory(), _plain_name(name, (".png",))))
 
     def detect(self, name, model, model_id, sha256, floor, output):
-        from . import mrcnn
-
         page_path = os.path.join(folder_paths.get_input_directory(), _plain_name(name, (".png",)))
         output = _plain_name(output, (".json",))
-        session = _detector(_plain_name(model, (".onnx",)), sha256, floor)
+        session = _detector(_plain_name(model, (".onnx",)), model_id, sha256, floor)
         with Image.open(page_path) as opened:
             picture = node_helpers.pillow(ImageOps.exif_transpose, opened)
             picture.load()
         page = np.asarray(picture.convert("RGB"))
-        feeds, window, molded = mrcnn.prepare(mrcnn.to_rgb(page))
         bar = comfy.utils.ProgressBar(1)
-        detections, masks = session.run(None, feeds)
-        bar.update(1)
-        found = mrcnn.regions(detections[0], masks[0], page.shape, molded, window)
+        if model_id == "hentai-mrcnn-268":
+            from . import mrcnn
+
+            feeds, window, molded = mrcnn.prepare(mrcnn.to_rgb(page))
+            detections, masks = session.run(None, feeds)
+            bar.update(1)
+            found = mrcnn.regions(detections[0], masks[0], page.shape, molded, window)
+        elif model_id == "yolo11m-seg-2d":
+            from . import yolo
+
+            feeds, molded = yolo.prepare(yolo.to_rgb(page))
+            output0, output1 = session.run(None, feeds)
+            bar.update(1)
+            found = yolo.regions(output0[0], output1[0], page.shape, molded, floor=floor)
+        else:
+            raise ValueError(f"Koma: unknown detector {model_id!r}")
         folder = folder_paths.get_output_directory()
         stem = output[: -len(".json")]
         regions, written = [], []
@@ -593,16 +603,13 @@ def _deblurrer(model: str, model_id: str, arch: str, sha256: str):
 
 _DETECTORS: dict = {}
 
-def _detector(model: str, sha256: str, floor: float):
-    """An ONNX Runtime session for ``model`` with the graph's score floor set to
-    ``floor`` (see ``mrcnn.with_floor``); one per model and floor, dropped when the
-    runtime frees memory. The bytes the session is built from are hashed again."""
+def _detector(model: str, model_id: str, sha256: str, floor: float):
+    """An ONNX Runtime session for ``model``; one per model, id and floor, dropped when
+    the runtime frees memory. The bytes the session is built from are hashed again."""
     import onnxruntime as ort
 
-    from . import mrcnn
-
     path = folder_paths.get_full_path_or_raise(DETECT, model)
-    key = (path, sha256.lower(), float(floor))
+    key = (path, model_id, sha256.lower(), float(floor))
     if key in _DETECTORS:
         return _DETECTORS[key][0]
     providers = ["CPUExecutionProvider"]
@@ -619,8 +626,18 @@ def _detector(model: str, sha256: str, floor: float):
     actual = hashlib.sha256(model_bytes).hexdigest()
     if actual != sha256.lower():
         raise RuntimeError(f"Koma: {model} has SHA-256 {actual}, expected {sha256}; refusing it")
-    session = ort.InferenceSession(mrcnn.with_floor(model_bytes, floor), providers=providers)
-    logger.info("Koma: detector %s sha256=%s verified, providers %s, floor %.2f", model, sha256, session.get_providers(), floor)
+    if model_id == "hentai-mrcnn-268":
+        from . import mrcnn
+
+        session = ort.InferenceSession(mrcnn.with_floor(model_bytes, floor), providers=providers)
+    elif model_id == "yolo11m-seg-2d":
+        from . import yolo
+
+        session = ort.InferenceSession(model_bytes, providers=providers)
+        yolo.check_metadata(dict(session.get_modelmeta().custom_metadata_map))
+    else:
+        raise ValueError(f"Koma: unknown detector {model_id!r}")
+    logger.info("Koma: detector %s (%s) sha256=%s verified, providers %s, floor %.2f", model, model_id, sha256, session.get_providers(), floor)
     _DETECTORS[key] = (session,)
     return session
 

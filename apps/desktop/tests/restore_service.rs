@@ -1452,6 +1452,7 @@ fn a_detect_job_installs_its_detector_and_publishes_regions_with_masks() {
             .exists()
     );
     assert!(set.join("comfy/custom_nodes/koma_nodes/mrcnn.py").is_file());
+    assert!(set.join("comfy/custom_nodes/koma_nodes/yolo.py").is_file());
     // Nothing of the job is left in the runtime's folders.
     let runtime = root.path().join("Runtime");
     assert_eq!(fs::read_dir(runtime.join("work/input")).unwrap().count(), 0);
@@ -1459,6 +1460,51 @@ fn a_detect_job_installs_its_detector_and_publishes_regions_with_masks() {
         fs::read_dir(runtime.join("work/output")).unwrap().count(),
         0
     );
+}
+
+#[test]
+fn a_yolo_detect_job_installs_its_detector_and_publishes_regions_with_masks() {
+    let files = file_server();
+    let root = TempDir::new().unwrap();
+    let mut manifest = test_manifest(&files, 1, "");
+    let yolo = files.add("yolo11m-seg-2d.onnx", vec![8; 1600]);
+    manifest.profiles[0].models.push(ModelFile {
+        feature: Feature::Detect,
+        artifact: yolo.clone(),
+        dest: "koma_detect/yolo11m-seg-2d.onnx".into(),
+    });
+    manifest.profiles[0].detect.push(manifest::Detector {
+        id: "yolo11m-seg-2d".into(),
+        file: "yolo11m-seg-2d.onnx".into(),
+        sha256: yolo.sha256.clone(),
+    });
+    let service = Service::open(options(root.path(), manifest));
+    let input = page(root.path(), "p01.png", 40, 30);
+    let output = root.path().join("out/p01.json");
+    let id = service.run(Job {
+        input,
+        output: output.clone(),
+        work: Work::Detect {
+            model: DetectModel::Yolo11mSeg2d,
+        },
+        priority: 1,
+    });
+    match finished(&service, id) {
+        JobState::Done { width, height, .. } => assert_eq!((width, height), (40, 30)),
+        other => panic!("{other:?}"),
+    }
+    let detection: Detection = serde_json::from_str(&fs::read_to_string(&output).unwrap()).unwrap();
+    assert_eq!(detection.model, "yolo11m-seg-2d");
+    assert_eq!(detection.revision, yolo.sha256);
+    assert_eq!(detection.regions.len(), 1);
+    assert_eq!(detection.regions[0].mask, "p01-0.png");
+    assert_eq!(
+        image::image_dimensions(root.path().join("out/p01-0.png")).unwrap(),
+        (20, 15)
+    );
+    let set = set_dir(root.path(), &service);
+    assert!(set.join("models/koma_detect/yolo11m-seg-2d.onnx").is_file());
+    assert!(set.join("comfy/custom_nodes/koma_nodes/yolo.py").is_file());
 }
 
 fn deblur_job(root: &Path, model: DeblurModel) -> Job {

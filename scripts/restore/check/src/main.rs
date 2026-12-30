@@ -20,6 +20,11 @@
 //! * `--offline` sends every download and update check to an unreachable address;
 //! * `--remote <http://127.0.0.1:port/manifest.json>` checks for updates at a local
 //!   server, still requiring the release signature;
+//! * `--evaluate-detect <folder>` adds every `<model id>.onnx` in the folder to this
+//!   run's manifest and imports it by its SHA-256, so core's evaluation runs detectors
+//!   the signed manifest doesn't ship yet. Nothing is downloaded for them and the signed
+//!   manifest is unchanged; the node still checks each file's hash. Use a separate
+//!   `<root>` for evaluation: the set it installs remembers these models.
 //! * `--evaluate-deblur <folder>` adds every `<model id>.safetensors` in the folder (made
 //!   by `scripts/restore/convert_deblur.py`) to this run's manifest and imports it by its
 //!   SHA-256, so core's evaluation runs deblur models Koma doesn't ship. Nothing is
@@ -29,7 +34,7 @@
 
 use koma_desktop::restore::{
     DeblurModel, DetectModel, Feature, Job, JobState, Options, Repair, Service, Setup, Work, fetch,
-    manifest::{Artifact, DEBLUR_FOLDER, Deblurrer, ModelFile},
+    manifest::{Artifact, DEBLUR_FOLDER, DETECT_FOLDER, Deblurrer, Detector, ModelFile},
 };
 use std::{
     path::{Path, PathBuf},
@@ -54,6 +59,9 @@ fn main() -> ExitCode {
                 }
                 flags.remote = Some(url);
             }
+            "--evaluate-detect" if !args.is_empty() => {
+                flags.evaluate_detect = Some(PathBuf::from(args.remove(0)));
+            }
             "--evaluate-deblur" if !args.is_empty() => {
                 flags.evaluate_deblur = Some(PathBuf::from(args.remove(0)));
             }
@@ -74,6 +82,17 @@ fn main() -> ExitCode {
         .and_then(|s| s.parse::<u64>().ok())
         .map(Duration::from_secs);
     let mut options = options(&root, idle, &flags);
+    let evaluated_detect = match flags.evaluate_detect.as_deref().map(evaluation_detectors) {
+        None => Vec::new(),
+        Some(Ok(models)) => models,
+        Some(Err(why)) => {
+            eprintln!("--evaluate-detect: {why}");
+            return ExitCode::from(2);
+        }
+    };
+    for (_, model, artifact) in &evaluated_detect {
+        add_detector(&mut options, *model, artifact);
+    }
     let evaluated = match flags.evaluate_deblur.as_deref().map(evaluation_models) {
         None => Vec::new(),
         Some(Ok(models)) => models,
@@ -86,6 +105,14 @@ fn main() -> ExitCode {
         add_deblurrer(&mut options, *model, artifact);
     }
     let service = Service::open(options);
+    for (path, model, _) in &evaluated_detect {
+        let imported = service.import(path);
+        println!("evaluate_import {} {imported:?}", model.id());
+        if !matches!(imported, Ok(Some(_))) {
+            service.shutdown();
+            return ExitCode::FAILURE;
+        }
+    }
     for (path, model, _) in &evaluated {
         let imported = service.import(path);
         println!("evaluate_import {} {imported:?}", model.id());
@@ -137,7 +164,58 @@ struct Flags {
     cpu: bool,
     offline: bool,
     remote: Option<String>,
+    evaluate_detect: Option<PathBuf>,
     evaluate_deblur: Option<PathBuf>,
+}
+
+/// Every detector ONNX model in `folder`: its path, model and artifact.
+fn evaluation_detectors(folder: &Path) -> Result<Vec<(PathBuf, DetectModel, Artifact)>, String> {
+    let mut models = Vec::new();
+    let entries = std::fs::read_dir(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    for entry in entries {
+        let path = entry.map_err(|e| e.to_string())?.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()).map(str::to_owned) else {
+            continue;
+        };
+        let Some(id) = name.strip_suffix(".onnx") else {
+            continue;
+        };
+        let model = DetectModel::from_id(id)
+            .ok_or_else(|| format!("{name} is no detect model Koma knows"))?;
+        let size = std::fs::metadata(&path).map_err(|e| e.to_string())?.len();
+        let sha256 = fetch::sha256_file(&path).map_err(|e| e.to_string())?;
+        let artifact = Artifact {
+            url: format!("https://127.0.0.1:9/evaluation-only/{name}"),
+            name,
+            sha256,
+            size,
+        };
+        models.push((path, model, artifact));
+    }
+    models.sort_by_key(|(_, model, _)| model.id());
+    if models.is_empty() {
+        return Err(format!("no <model id>.onnx in {}", folder.display()));
+    }
+    Ok(models)
+}
+
+/// Lists `model` in every profile that doesn't ship it.
+fn add_detector(options: &mut Options, model: DetectModel, artifact: &Artifact) {
+    for profile in &mut options.manifest.profiles {
+        if profile.detect.iter().any(|d| d.id == model.id()) {
+            continue;
+        }
+        profile.models.push(ModelFile {
+            feature: Feature::Detect,
+            artifact: artifact.clone(),
+            dest: format!("{DETECT_FOLDER}/{}", artifact.name),
+        });
+        profile.detect.push(Detector {
+            id: model.id().to_owned(),
+            file: artifact.name.clone(),
+            sha256: artifact.sha256.clone(),
+        });
+    }
 }
 
 /// Every converted deblur model in `folder`: its path, model and artifact.

@@ -885,6 +885,58 @@ fn a_detector_without_its_model_file_is_refused() {
 }
 
 #[test]
+fn yolo11m_seg_2d_is_a_known_detector_accepted_by_the_manifest_and_graph() {
+    use koma_desktop::restore::DetectModel;
+    assert_eq!(DetectModel::Yolo11mSeg2d.id(), "yolo11m-seg-2d");
+    assert_eq!(
+        DetectModel::from_id("yolo11m-seg-2d"),
+        Some(DetectModel::Yolo11mSeg2d)
+    );
+    assert!(DetectModel::ALL.contains(&DetectModel::Yolo11mSeg2d));
+    let key = key();
+    let mut manifest = sample(5);
+    let sha = "c58d61183be02522a10ef915c554f85de75f3064017e4904bf3c501809f309b9";
+    manifest.profiles[0].models.push(manifest::ModelFile {
+        feature: Feature::Detect,
+        artifact: manifest::Artifact {
+            name: "yolo11m-seg-2d.onnx".into(),
+            url: "https://example.invalid/yolo11m-seg-2d.onnx".into(),
+            sha256: sha.into(),
+            size: 45_170_538,
+        },
+        dest: "koma_detect/yolo11m-seg-2d.onnx".into(),
+    });
+    manifest.profiles[0].detect.push(manifest::Detector {
+        id: "yolo11m-seg-2d".into(),
+        file: "yolo11m-seg-2d.onnx".into(),
+        sha256: sha.into(),
+    });
+    let (bytes, signature) = signed(&manifest, &key);
+    let accepted =
+        manifest::accept(&bytes, &signature, &public(&key), None, "0.4.0-alpha.5").unwrap();
+    let detector = accepted.profiles[0]
+        .detect
+        .iter()
+        .find(|d| d.id == "yolo11m-seg-2d")
+        .unwrap();
+    let graph = graph::detect(detector, "in.png", "out.json", 0.05).unwrap();
+    let node = &graph["1"];
+    assert_eq!(node["class_type"], "KomaDetect");
+    assert_eq!(node["inputs"]["model"], "yolo11m-seg-2d.onnx");
+    assert_eq!(node["inputs"]["model_id"], "yolo11m-seg-2d");
+    assert_eq!(node["inputs"]["sha256"], sha);
+    assert_eq!(node["inputs"]["floor"], 0.05);
+
+    let mut bad = manifest.clone();
+    bad.profiles[0].detect[1].id = "unknown-detector".into();
+    let (bytes, signature) = signed(&bad, &key);
+    assert!(matches!(
+        manifest::accept(&bytes, &signature, &public(&key), None, "0.4.0-alpha.5"),
+        Err(Refusal::Malformed(_))
+    ));
+}
+
+#[test]
 fn the_detect_graph_names_the_pinned_file_its_hash_and_the_floor() {
     let profile = &manifest::embedded().profiles[1];
     let graph = graph::detect(&profile.detect[0], "in.png", "out.json", 0.05).unwrap();
