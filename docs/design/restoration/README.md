@@ -11,7 +11,7 @@ The six restoration states were drawn in Google Stitch in the project "Koma, all
 | Library selection | `3dfeee58ccaa4db3a4ea24f5a17baed9` | [library](stitch/library.jpg) | [picked bar](native/enhance-picked-1366x768-light.jpg), [sheet for books](native/enhance-books-800x600-dark.jpg) |
 | Settings, Enhancement | `31a65bd950cd47f19de7766500be4278` | [settings](stitch/settings.jpg) | [1366×768 dark](native/enhance-settings-1366x768-dark.jpg) |
 
-The Windows captures come from a release build driven through UI Automation on an RTX 5080, with Pepper&Carrot pages (CC-BY 4.0, David Revoy) carrying synthetic mosaics: the [chosen version in the reader](native/windows-reader-enhanced-dark.jpg), the [export imported back](native/windows-library-reimported-dark.jpg) and [that book open](native/windows-reimported-reader-dark.jpg).
+The Windows captures come from the packaged `0.4.0-alpha.5` (`0a8ddfc53cb1`) release build driven through UI Automation on an RTX 5080 with published models (`hentai-mrcnn-268`, `moss_i2i_decensor_v2`, Real-CUGAN 2×), using Pepper&Carrot pages (CC-BY 4.0, David Revoy) carrying synthetic mosaics: the [chosen version in the reader](native/windows-reader-enhanced-dark.jpg), the [export imported back](native/windows-library-reimported-dark.jpg) and [that book open](native/windows-reimported-reader-dark.jpg).
 
 ## Where native and Stitch differ, on purpose
 
