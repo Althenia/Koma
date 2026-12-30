@@ -155,6 +155,11 @@ impl Desk {
             .when(!settled, |d| {
                 d.child(
                     div()
+                        .id(format!("enhance-progress-{id}"))
+                        .accessibility_id(format!("enhance-progress-{id}"))
+                        .role(Role::ProgressIndicator)
+                        .aria_label(self.batch_line(b))
+                        .aria_numeric_value((f64::from(done) * 100.).round())
                         .mt(px(6.))
                         .child(meter((done * 1000.) as usize, 1000, t)),
                 )

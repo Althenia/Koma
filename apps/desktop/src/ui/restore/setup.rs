@@ -71,15 +71,27 @@ impl Desk {
             SetupView::NotInstalled => (self.tr("Starting…").into(), None),
             SetupView::Failed(_) => (String::new(), None),
         };
+        // One progress node, so a screen reader hears the phase and how far it has come.
+        let shown = fraction.is_some() || !line.is_empty();
+        let mut progress = div()
+            .id("setup-progress")
+            .accessibility_id("setup-progress")
+            .role(Role::ProgressIndicator)
+            .aria_label(line.clone());
         if let Some((done, all)) = fraction {
-            body = body.child(div().mt(px(14.)).child(meter(
-                (done / (1 << 20)) as usize,
-                (all / (1 << 20)).max(1) as usize,
-                t,
-            )));
+            progress = progress
+                .aria_numeric_value((done as f64 / all.max(1) as f64 * 100.).round())
+                .child(div().mt(px(14.)).child(meter(
+                    (done / (1 << 20)) as usize,
+                    (all / (1 << 20)).max(1) as usize,
+                    t,
+                )));
         }
         if !line.is_empty() {
-            body = body.child(meta(line, t).mt(px(8.)));
+            progress = progress.child(meta(line, t).mt(px(8.)));
+        }
+        if shown {
+            body = body.child(progress);
         }
         if let SetupView::Failed(fault) = &snap.setup {
             body = body.child(
