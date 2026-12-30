@@ -445,7 +445,7 @@ impl Desk {
                 let on = index == active;
                 let title = self.tab_title(site, tab);
                 let sentence = self.sentence(&tab.list().search);
-                let mut said = if sentence.is_empty() || sentence == title.as_ref() {
+                let mut said = if sentence.is_empty() || sentence == title {
                     title.to_string()
                 } else {
                     format!("{title}, {sentence}")
