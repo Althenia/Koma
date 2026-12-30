@@ -136,9 +136,12 @@ impl Desk {
                 },
             ));
         }
+        let max_card = (self.viewport.1 - 48.).max(200.);
+        let max_body = (max_card - 220.).max(80.);
         column()
             .min_h_0()
-            .max_h(px((self.viewport.1 - 48.).max(200.)))
+            .max_h(px(max_card))
+            .overflow_hidden()
             .child(
                 row()
                     .flex_none()
@@ -153,7 +156,7 @@ impl Desk {
             .child(
                 div()
                     .id("setup-sheet")
-                    .flex_shrink(1.)
+                    .max_h(px(max_body))
                     .min_h_0()
                     .overflow_y_scroll()
                     .px(px(28.))
