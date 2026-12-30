@@ -379,3 +379,43 @@ fn mosaics_with_alternating_cells_are_still_found() {
         assert!(iou >= 0.5, "{fill:?} seed {seed} cell {cell}: IoU {iou:.3}");
     }
 }
+
+/// A mosaic over soft shading or tone has cells that barely differ in places. The whole
+/// mosaic must come out as one region covering those faint cells, not cut back to its
+/// high-contrast part.
+#[test]
+fn faint_parts_of_a_mosaic_join_its_region() {
+    for (fill, seed, cell) in [
+        (Fill::Gradient, 88u64, 8u32),
+        (Fill::Gradient, 82, 16),
+        (Fill::Screentone, 82, 16),
+        (Fill::Screentone, 88, 8),
+    ] {
+        let p = synth::page_of(seed, W, H, false, fill);
+        let page = p.canvas.to_raster(Layout::Gray);
+        let (panel, _) = p
+            .panels
+            .iter()
+            .max_by_key(|(r, _)| r.width.min(r.height))
+            .expect("a panel");
+        let (cx, cy) = (
+            panel.x as f32 + panel.width as f32 / 2.0,
+            panel.y as f32 + panel.height as f32 / 2.0,
+        );
+        let r = (panel.width.min(panel.height) as f32 / 2.0 - 3.0 * cell as f32).min(90.0);
+        let mut rng = Rng::new(seed);
+        let area = synth::blob(&mut rng, cx, cy, r, W, H);
+        let (out, truth) = synth::mosaic(&page, &area, cell, (seed as u32 % cell, 3));
+        let d = Detector::default().detect(&out);
+        let (iou, _) = best_iou(&d, &truth);
+        let touching = d
+            .regions
+            .iter()
+            .filter(|r| truth.cells.intersection_area(&r.mask) > 0)
+            .count();
+        assert!(
+            iou >= 0.7 && touching == 1,
+            "{fill:?} seed {seed} cell {cell}: IoU {iou:.3}, {touching} regions on the mosaic"
+        );
+    }
+}

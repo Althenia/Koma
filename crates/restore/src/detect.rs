@@ -51,6 +51,10 @@ const CHECKER_REPEAT: f32 = 0.1;
 /// A region whose cells fit a plane plus a checkerboard term this closely (residual relative
 /// to that term) is a checkerboard.
 const CHECKER_FIT: f32 = 0.5;
+/// Smallest step between flat cells that extends a confirmed region (one grey level).
+const FAINT: f32 = 0.006;
+/// A confirmed region extends by at most this many times its own cells.
+const ANNEX_SHARE: usize = 2;
 const MERGE_CELL: f32 = 0.08;
 
 /// Candidate mosaics found on one page.
@@ -697,6 +701,7 @@ impl Level {
             + 0.2 * flatness
             + 0.2 * regularity;
         let score = (base * (0.85 + 0.15 * size) * jpeg).clamp(0.0, 1.0);
+        let region = grid.annex(region);
         Some((region, score, period, (grid.xs.clone(), grid.ys.clone())))
     }
 }
@@ -851,12 +856,16 @@ impl Grid<'_> {
 
     /// Whether two neighbouring flat cells differ by an abrupt step at their shared edge.
     fn abrupt(&mut self, a: (usize, usize), b: (usize, usize)) -> bool {
+        self.abrupt_at(a, b, CONTRAST)
+    }
+
+    fn abrupt_at(&mut self, a: (usize, usize), b: (usize, usize), contrast: f32) -> bool {
         let (ca, cb) = (self.cell(a), self.cell(b));
         if !ca.flat || !cb.flat {
             return false;
         }
         let diff = (ca.mean - cb.mean).abs();
-        if diff < CONTRAST {
+        if diff < contrast {
             return false;
         }
         // Compare the two pixels on each side of the edge: a ramp across cells shows little.
@@ -885,6 +894,65 @@ impl Grid<'_> {
             }
         }
         near / n >= 0.6 * diff
+    }
+
+    /// Extends a confirmed region over neighbouring flat cells that meet it, or each other, at
+    /// a faint step on the lattice: the parts of a mosaic over tone or soft shading, where cells
+    /// barely differ.
+    fn annex(&mut self, region: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
+        let (nx, ny) = (self.xs.len() - 1, self.ys.len() - 1);
+        let core = region.len();
+        let mut inside: HashSet<(usize, usize)> = region.iter().copied().collect();
+        let mut queue: VecDeque<(usize, usize)> = region.into_iter().collect();
+        let mut added = 0usize;
+        while let Some(c) = queue.pop_front() {
+            if added >= ANNEX_SHARE * core {
+                break;
+            }
+            for d in [(-1i64, 0i64), (1, 0), (0, -1), (0, 1)] {
+                let (i, j) = (c.0 as i64 + d.0, c.1 as i64 + d.1);
+                if i < 0 || j < 0 || i as usize >= nx || j as usize >= ny {
+                    continue;
+                }
+                let o = (i as usize, j as usize);
+                if inside.contains(&o) || !self.cell(o).flat {
+                    continue;
+                }
+                let (a, b) = if d.0 + d.1 > 0 { (c, o) } else { (o, c) };
+                // Strong steps were already followed by the growth: a cell it left out over a
+                // strong step lacks a second one and is page content, not mosaic.
+                let faint = self.abrupt_at(a, b, FAINT) && !self.abrupt_at(a, b, CONTRAST);
+                if faint && self.faint_edges(o, &inside) >= 1 {
+                    inside.insert(o);
+                    queue.push_back(o);
+                    added += 1;
+                }
+            }
+        }
+        let mut out: Vec<(usize, usize)> = inside.into_iter().collect();
+        out.sort_unstable();
+        out
+    }
+
+    /// How many edges from a cell to cells outside `inside` show a faint step on the lattice.
+    /// A mosaic continues past such a cell; paper or texture beside a mosaic steps only towards
+    /// it, even in a corner of its staircase outline.
+    fn faint_edges(&mut self, c: (usize, usize), inside: &HashSet<(usize, usize)>) -> usize {
+        let (nx, ny) = (self.xs.len() - 1, self.ys.len() - 1);
+        let mut n = 0;
+        for d in [(-1i64, 0i64), (1, 0), (0, -1), (0, 1)] {
+            let (i, j) = (c.0 as i64 + d.0, c.1 as i64 + d.1);
+            if i < 0 || j < 0 || i as usize >= nx || j as usize >= ny {
+                continue;
+            }
+            let o = (i as usize, j as usize);
+            if inside.contains(&o) {
+                continue;
+            }
+            let (a, b) = if d.0 + d.1 > 0 { (c, o) } else { (o, c) };
+            n += self.abrupt_at(a, b, FAINT) as usize;
+        }
+        n
     }
 
     /// Cells with abrupt steps to at least two flat neighbours.
