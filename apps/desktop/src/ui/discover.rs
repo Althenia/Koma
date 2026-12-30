@@ -13,6 +13,7 @@ mod hints;
 mod moves;
 mod page;
 mod saved;
+mod tabs;
 mod tags;
 
 pub(super) use moves::SiteAct;
@@ -51,6 +52,9 @@ pub(super) struct Sites {
     dismissed: Option<String>,
     form: saved::Form,
     directory: tags::Directory,
+    memos: HashMap<u64, tabs::Memo>,
+    behind: bool,
+    strip: [ScrollHandle; 2],
 }
 
 impl Sites {
@@ -72,6 +76,9 @@ impl Sites {
             dismissed: None,
             form: saved::Form::new(cx),
             directory: tags::Directory::new(cx),
+            memos: HashMap::new(),
+            behind: false,
+            strip: Default::default(),
         }
     }
 }
@@ -93,7 +100,8 @@ pub(super) struct SearchPool {
     requests: Sender<Job>,
     hints: Sender<HintJob>,
     epoch: Arc<AtomicU64>,
-    running: HashMap<Site, ReadControl>,
+    /// The read each provider tab waits for.
+    running: HashMap<u64, ReadControl>,
     suggestion: Option<ReadControl>,
 }
 
@@ -184,8 +192,14 @@ impl SearchPool {
         }
     }
 
-    fn stop(&mut self, site: Site) {
-        if let Some(read) = self.running.remove(&site) {
+    fn stop(&mut self, tab: u64) {
+        if let Some(read) = self.running.remove(&tab) {
+            read.cancel();
+        }
+    }
+
+    fn stop_all(&mut self) {
+        for (_, read) in self.running.drain() {
             read.cancel();
         }
     }
@@ -194,9 +208,7 @@ impl SearchPool {
 impl Drop for SearchPool {
     fn drop(&mut self) {
         self.forget_hints();
-        for site in Site::ALL {
-            self.stop(site);
-        }
+        self.stop_all();
     }
 }
 
@@ -275,17 +287,23 @@ impl Desk {
         shelf.scroll.set_offset(point(px(0.), px(scroll)));
     }
 
+    /// Stop the read of the tab shown for this site.
+    fn stop_shown(&mut self, site: Site) {
+        let tab = self.catalog.active_id(site);
+        self.search_pool.stop(tab);
+    }
+
     fn send_request(&mut self, request: Request) {
-        let site = request.site;
-        self.search_pool.stop(site);
+        let tab = request.tab();
+        self.search_pool.stop(tab);
         let control = ReadControl::default();
-        self.search_pool.running.insert(site, control.clone());
+        self.search_pool.running.insert(tab, control.clone());
         let job = Job {
             control,
             request: request.clone(),
         };
         if self.search_pool.requests.try_send(job).is_err() {
-            self.search_pool.stop(site);
+            self.search_pool.stop(tab);
             self.catalog.finish(
                 request,
                 Err("The search could not start. Try again.".to_owned()),
@@ -295,9 +313,15 @@ impl Desk {
 
     pub(super) fn receive_results(&mut self, request: Request, result: Result<Page, String>) {
         let site = request.site;
+        let tab = request.tab();
+        let shown = tab == self.catalog.active_id(site);
         let arrived = result.is_ok();
         let size = request.size;
-        if self.catalog.finish(request, result) && arrived {
+        if !self.catalog.finish(request, result) {
+            return;
+        }
+        self.search_pool.running.remove(&tab);
+        if arrived {
             if size != self.lib.discovery.books_per_page(site) {
                 self.lib.discovery.set_books_per_page(site, size);
                 self.sites
@@ -305,10 +329,14 @@ impl Desk {
                     .retain(|_, parked| parked.list.search.query.source != Some(site));
                 self.save();
             }
-            self.search_pool.running.remove(&site);
-            self.show_page_at(site, 0.);
-            self.mark_seen(site);
+            if shown {
+                self.show_page_at(site, 0.);
+                self.mark_seen(site);
+            } else if let Some(memo) = self.sites.memos.get_mut(&tab) {
+                memo.page_arrived();
+            }
         }
+        self.tabs_changed(site);
     }
 
     pub(super) fn submit(&mut self, site: Site) {
@@ -352,6 +380,7 @@ impl Desk {
             None => self.catalog.begin(site),
         };
         self.send_request(request);
+        self.remember_tabs(site);
     }
 
     fn park(&mut self, site: Site) {
@@ -367,7 +396,7 @@ impl Desk {
                 && quick_feed(item.feed) == search.feed
         });
         if pinned && self.catalog.list(site).page().is_some() {
-            self.search_pool.stop(site);
+            self.stop_shown(site);
             let scroll = self.scroll_place(site);
             let list = self.catalog.suspend(site);
             self.sites.parked.insert(name, Parked { list, scroll });
@@ -409,7 +438,7 @@ impl Desk {
             feed: Feed::Newest,
             filters,
         };
-        self.run_search(site, search, w, cx);
+        self.open_search(site, search, None, w, cx);
     }
 
     pub(super) fn search_picture(&mut self, hash: String, w: &mut Window, cx: &mut Context<Self>) {
@@ -537,13 +566,13 @@ impl Desk {
     }
 
     fn stop_search(&mut self, site: Site) {
-        self.search_pool.stop(site);
+        self.stop_shown(site);
         self.catalog.stop(site);
     }
 
     pub(super) fn cancel_discovery(&mut self) {
+        self.search_pool.stop_all();
         for site in Site::ALL {
-            self.search_pool.stop(site);
             self.catalog.cancel(site);
         }
         self.sites.timer = None;
@@ -557,7 +586,7 @@ impl Desk {
         self.sites.directory.stop();
         self.sites.without = None;
         if let Some(site) = self.place().site() {
-            self.search_pool.stop(site);
+            self.stop_shown(site);
             self.catalog.cancel(site);
             if unsent {
                 let search = &mut self.catalog.list_mut(site).search;
@@ -572,8 +601,8 @@ impl Desk {
     }
 
     pub(super) fn reload_site(&mut self, site: Site, cx: &mut Context<Self>) {
-        self.search_pool.stop(site);
-        self.catalog.forget(site);
+        self.catalog.forget_tabs(site);
+        self.tabs_changed(site);
         self.shelves[site_tab(site)].reset();
         self.sites.parked.clear();
         self.sites.news.clear();
@@ -640,7 +669,7 @@ impl Desk {
         let site = self.tag_site();
         let mut search = self.inherited(&tag, site);
         search.query.add(tag, excluded);
-        self.run_search(site, search, w, cx);
+        self.open_search(site, search, None, w, cx);
     }
 
     pub(super) fn follow_tag(&mut self, tag: Tag, w: &mut Window, cx: &mut Context<Self>) {
@@ -662,8 +691,7 @@ impl Desk {
             feed: Feed::Related(id),
             ..Search::new(Site::Nh)
         };
-        self.sites.related = Some((id, g));
-        self.run_search(Site::Nh, search, w, cx);
+        self.open_search(Site::Nh, search, Some((id, g)), w, cx);
     }
 
     pub(super) fn collection_key(

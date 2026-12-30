@@ -481,11 +481,68 @@ pub struct DiscoveryPreferences {
     pub watched: Option<(Query, Advanced)>,
     pub ex_books: usize,
     pub nh_books: usize,
+    pub ex_tabs: SiteTabs,
+    pub nh_tabs: SiteTabs,
 }
 
 pub const BOOKS_PER_PAGE: [usize; 3] = [25, 50, 100];
 
+/// What a site's result list shows in a provider tab, kept on disk without the provider type.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub enum TabFeed {
+    #[default]
+    Newest,
+    Popular,
+    Watched,
+    Favorites,
+    RankDay,
+    RankMonth,
+    RankYear,
+    RankAll,
+    Random,
+    Related(u64),
+    Tagged(u64),
+}
+
+/// One provider tab as it is restored after a relaunch: the search and the page,
+/// never the books it showed.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct SavedTab {
+    pub query: Query,
+    pub feed: TabFeed,
+    pub filters: Advanced,
+    pub size: usize,
+    pub cursor: Option<String>,
+    pub skip: usize,
+    pub backward: bool,
+    pub stride: Option<u32>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct SiteTabs {
+    pub tabs: Vec<SavedTab>,
+    pub active: usize,
+}
+
 impl DiscoveryPreferences {
+    pub fn tabs(&self, site: Site) -> &SiteTabs {
+        if site == Site::Nh {
+            &self.nh_tabs
+        } else {
+            &self.ex_tabs
+        }
+    }
+
+    pub fn set_tabs(&mut self, site: Site, tabs: SiteTabs) {
+        match site {
+            Site::Ex => self.ex_tabs = tabs,
+            Site::Nh => self.nh_tabs = tabs,
+            Site::Local => {}
+        }
+    }
+
     pub fn books_per_page(&self, site: Site) -> usize {
         let size = if site == Site::Nh {
             self.nh_books

@@ -957,6 +957,7 @@ impl Desk {
                 }
                 _ => return,
             }
+        } else if self.site_tab_key(e, w, cx) {
         } else if key == "l" && primary && !mods.shift && !e.is_held {
             self.paste_link(cx);
         } else if key == "o" && primary && !e.is_held {

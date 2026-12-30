@@ -209,7 +209,7 @@ impl Desk {
         self.park(site);
         let fresh = self.saved_news(name).is_none();
         if let Some(parked) = self.sites.parked.remove(name).filter(|_| fresh) {
-            self.search_pool.stop(site);
+            self.stop_shown(site);
             self.navigate(site_tab(site), cx);
             self.sites.directory.open = false;
             self.catalog.resume(site, parked.list);

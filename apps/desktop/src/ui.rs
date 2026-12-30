@@ -339,6 +339,7 @@ impl Desk {
             opening_link: None,
             after_unlock: None,
         };
+        desk.restore_tab_queries(w, cx);
         desk.guard_session(w, cx);
         desk.watch_tag_field(cx);
         cx.observe(&desk.shelving.find, |_, _, c| c.notify())

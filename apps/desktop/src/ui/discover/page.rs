@@ -25,6 +25,13 @@ const ADDED: [(&str, &str); 4] = [
     ("This week", "7d"),
     ("This month", "1m"),
 ];
+pub(super) fn board_label(feed: Feed) -> &'static str {
+    BOARDS
+        .iter()
+        .find(|(board, _)| *board == feed)
+        .map_or("Newest", |(_, label)| label)
+}
+
 const BOARDS: [(Feed, &str); 4] = [
     (Feed::RankDay, "Yesterday"),
     (Feed::RankMonth, "Past month"),
@@ -1370,7 +1377,7 @@ impl Desk {
             }
         }
         search.show(other, Feed::Newest);
-        self.run_search(other, search, w, cx);
+        self.open_search(other, search, None, w, cx);
     }
 
     fn stopped(&self, site: Site, cx: &Context<Self>) -> AnyElement {
@@ -1776,6 +1783,7 @@ impl Desk {
         column()
             .relative()
             .size_full()
+            .child(self.tab_strip(site, cx))
             .child(top)
             .child(
                 column()

@@ -735,3 +735,15 @@ compare-export,,New,"Compare, Export…",library,,change,needs an enhanced page
 compare-export-folder,,New,"Compare, Export to a new folder",library,,change,needs an enhanced page
 compare-export-cbz,,New,"Compare, Export as a CBZ file",library,,change,needs an enhanced page
 compare-revert,,New,"Compare, Revert this book to its originals",library,,change,needs an enhanced page
+ex-tab-0,,New,"ExHentai, tab strip, a tab: shows its own search, page, scroll and open book",library,cmd+2;cmd+t,change,
+ex-tab-close-1,,New,"ExHentai, tab strip, Close tab",library,cmd+2;cmd+t,change,
+ex-new-tab,,New,"ExHentai, tab strip, New tab",library,cmd+2,change,
+ex-tabs,,New,"ExHentai, tab strip, drag a tab onto another to move it",library,cmd+2,change,drag only
+nh-tab-0,,New,"nhentai, tab strip, a tab",library,cmd+3;cmd+t,change,
+nh-tab-close-1,,New,"nhentai, tab strip, Close tab",library,cmd+3;cmd+t,change,
+nh-new-tab,,New,"nhentai, tab strip, New tab",library,cmd+3,change,
+key:cmd+t,,New,"ExHentai and nhentai, New tab",library,cmd+2,change,
+key:cmd+w,,New,"ExHentai and nhentai, Close tab; the last tab empties instead",library,cmd+2;cmd+t,change,
+key:cmd+shift+t,,New,"ExHentai and nhentai, reopen the closed tab",library,cmd+2;cmd+t;cmd+w,change,
+key:ctrl+tab,,New,"ExHentai and nhentai, next tab; Tab elsewhere",library,cmd+2;cmd+t,change,
+key:ctrl+shift+tab,,New,"ExHentai and nhentai, previous tab",library,cmd+2;cmd+t,change,

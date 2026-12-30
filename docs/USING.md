@@ -4,11 +4,23 @@
 
 The top bar holds Home, ExHentai, nhentai, Library, Downloads and Settings.
 
-- **ExHentai and nhentai** each keep their own search, filters and page. Type the words you search for and pick the rest from the filter rows. The bar at the bottom turns pages, and ExHentai can also jump to a date.
+- **ExHentai and nhentai** each keep their own tabs, and every tab keeps its own search, filters and page. Type the words you search for and pick the rest from the filter rows. The bar at the bottom turns pages, and ExHentai can also jump to a date.
 - **Library** holds saved books, reading history and folders.
 - **Settings** has a search line and one page per subject.
 
 Sign in to ExHentai with your E-Hentai account. You can search, read and download individual pages on nhentai without signing in. Favorites, comments, site archives and torrents need an account.
+
+## Keep searches in tabs
+
+ExHentai and nhentai each have a row of tabs above the search line, like a browser. Each tab keeps its own words, filters, sort order, books per page, page, scroll position and open book with its details. Switching tabs shows all of that again at once.
+
+- Click a tag, artist, group or other name in a book's details, or **Related books**, and the search opens in a new tab beside the current one. The tab you came from stays exactly as it was. Hold Ctrl (macOS: Command) while you click, or click with the middle button, to open the tab in the background.
+- **+** or Ctrl+T opens an empty tab at the end of the row. **×**, a middle click on the tab or Ctrl+W closes it. Closing the last tab empties it instead.
+- Ctrl+Shift+T opens the tab you closed last, at its place, with its search and page.
+- Ctrl+Tab and Ctrl+Shift+Tab go to the next and previous tab. Drag a tab to move it.
+- A tab shows a circular arrow while its books load and an info mark when they could not load. When there are many tabs, they get narrower and then the row scrolls.
+
+Koma remembers your tabs, their order and the chosen tab when it closes, and loads their books again when you open it. To save memory, only the 8 tabs you used last keep their books while Koma runs. An older tab loads its page again when you go back to it.
 
 ## Choose how many books to show
 
@@ -67,7 +79,7 @@ When a newer version is out, press **Update**. Koma keeps the old version until 
 
 ## Shortcuts
 
-On macOS, use Command for Ctrl.
+On macOS, use Command for Ctrl, except in Ctrl+Tab. Elsewhere in Koma, Ctrl+Tab moves the keyboard focus like Tab, and Ctrl+1 to Ctrl+9 always open places, not tabs.
 
 | Keys | Action |
 | --- | --- |
@@ -76,6 +88,9 @@ On macOS, use Command for Ctrl.
 | Ctrl+K / Ctrl+F | Commands / search |
 | Ctrl+B / Ctrl+Shift+F | More filters / saved searches |
 | Ctrl+L | Open a copied gallery link |
+| Ctrl+T / Ctrl+W | New tab / close tab, on ExHentai and nhentai |
+| Ctrl+Shift+T | Open the closed tab again |
+| Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab (Control on macOS too) |
 | Alt+Left | Back |
 | Alt+Right or Alt+PageDown, Alt+PageUp | Next, previous result page |
 | F5 or Ctrl+R | Reload the result page |

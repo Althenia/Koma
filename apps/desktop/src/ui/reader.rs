@@ -13,6 +13,8 @@ mod preferences;
 mod share;
 mod tools;
 
+pub(super) use detail::DetailMemo;
+
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 enum Panel {
     #[default]

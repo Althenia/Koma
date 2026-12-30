@@ -7,7 +7,10 @@ use koma_provider::{Facts, Feed, Paging, advanced};
 use std::collections::{HashMap, HashSet};
 
 pub const KEPT_PAGES: usize = 5;
+mod tabs;
 mod window;
+use tabs::Strip;
+pub use tabs::{CLOSED_TABS, KEPT_TABS, Tab, TabTitle};
 use window::Slice;
 pub use window::WindowPage;
 
@@ -281,6 +284,14 @@ pub struct Request {
     slice: Slice,
     adjacent: Vec<String>,
     serial: u64,
+    tab: u64,
+}
+
+impl Request {
+    /// The tab that asked. Its answer belongs to that tab alone.
+    pub fn tab(&self) -> u64 {
+        self.tab
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -446,8 +457,9 @@ impl SiteList {
 
 pub struct Catalog {
     serial: u64,
-    ex: SiteList,
-    nh: SiteList,
+    ids: u64,
+    ex: Strip,
+    nh: Strip,
 }
 
 impl Default for Catalog {
@@ -458,21 +470,32 @@ impl Default for Catalog {
 
 impl Catalog {
     pub fn new(prefs: &DiscoveryPreferences) -> Self {
+        let mut ids = 0;
+        let ex = Strip::restore(Site::Ex, prefs, &mut ids);
+        let nh = Strip::restore(Site::Nh, prefs, &mut ids);
         Self {
             serial: 0,
-            ex: SiteList::new(Site::Ex, prefs.books_per_page(Site::Ex)),
-            nh: SiteList::new(Site::Nh, prefs.books_per_page(Site::Nh)),
+            ids,
+            ex,
+            nh,
         }
     }
-    pub fn list(&self, site: Site) -> &SiteList {
+    fn strip(&self, site: Site) -> &Strip {
         if site == Site::Nh { &self.nh } else { &self.ex }
     }
-    pub fn list_mut(&mut self, site: Site) -> &mut SiteList {
+    fn strip_mut(&mut self, site: Site) -> &mut Strip {
         if site == Site::Nh {
             &mut self.nh
         } else {
             &mut self.ex
         }
+    }
+    /// The list of the tab shown for this site.
+    pub fn list(&self, site: Site) -> &SiteList {
+        &self.strip(site).current().list
+    }
+    pub fn list_mut(&mut self, site: Site) -> &mut SiteList {
+        &mut self.strip_mut(site).current_mut().list
     }
     pub fn items(&self, site: Site) -> &[Gallery] {
         self.list(site).page().map_or(&[], |page| &page.rows)
@@ -554,9 +577,23 @@ impl Catalog {
         visit: Visit,
         size: usize,
     ) -> Request {
+        let at = self.strip(site).active;
+        self.load_in(site, at, cursor, slice, visit, size)
+    }
+    fn load_in(
+        &mut self,
+        site: Site,
+        at: usize,
+        cursor: Option<String>,
+        slice: Slice,
+        visit: Visit,
+        size: usize,
+    ) -> Request {
         self.serial += 1;
         let serial = self.serial;
-        let list = self.list_mut(site);
+        let tab = &mut self.strip_mut(site).tabs[at];
+        let id = tab.id;
+        let list = &mut tab.list;
         let adjacent = match (visit, list.page()) {
             (Visit::Next(_) | Visit::Previous, Some(page)) => {
                 page.rows.iter().map(identity).collect()
@@ -572,6 +609,7 @@ impl Catalog {
             slice,
             adjacent,
             serial,
+            tab: id,
         };
         list.state = SourceState::Loading;
         list.pending = Some((request.clone(), visit));
@@ -712,7 +750,21 @@ impl Catalog {
     }
 
     pub fn finish(&mut self, request: Request, result: Result<Page, String>) -> bool {
-        let list = self.list_mut(request.site);
+        let strip = self.strip_mut(request.site);
+        let Some(at) = strip.index(request.tab) else {
+            return false;
+        };
+        let landed = strip.tabs[at].list.land(request, result);
+        if landed {
+            strip.trim(at);
+        }
+        landed
+    }
+}
+
+impl SiteList {
+    fn land(&mut self, request: Request, result: Result<Page, String>) -> bool {
+        let list = self;
         let Some((pending, visit)) = &list.pending else {
             return false;
         };

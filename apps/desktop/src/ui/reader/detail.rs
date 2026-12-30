@@ -5,6 +5,9 @@ use koma_desktop::book::{
 use koma_desktop::pictures::size_text;
 use net::community::Topic;
 
+mod memo;
+pub(in crate::ui) use memo::DetailMemo;
+
 const MENU: &str = "book-menu";
 const TAG_MENU: &str = "tag-menu";
 
@@ -1164,6 +1167,7 @@ impl Desk {
             .hint_text()
             .map_or_else(|| more.to_owned(), |hint| format!("{hint} · {more}"));
         let follow = tag.clone();
+        let behind = tag.clone();
         let pointed = tag.clone();
         let keyed = tag.clone();
         let spot = std::rc::Rc::new(std::cell::Cell::new(point(px(0.), px(0.))));
@@ -1183,6 +1187,12 @@ impl Desk {
             .when(excluded, |d| d.line_through())
             .when_some(watch, |d, color| d.border_b_2().border_color(rgb(color)))
             .hover(move |d| d.bg(rgb(t.hover)))
+            .on_aux_click(cx.listener(move |s, e: &ClickEvent, w, c| {
+                if e.is_middle_click() {
+                    s.search_tag_behind(behind.clone(), w, c);
+                    c.stop_propagation();
+                }
+            }))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |s, e: &MouseDownEvent, w, c| {
