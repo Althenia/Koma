@@ -292,6 +292,7 @@ impl Desk {
     }
 
     fn rerun(&mut self, cx: &mut Context<Self>) {
+        let blocked = (self.restore.engine.snapshot.blocker.as_ref()).map(|f| self.fault_text(f));
         let Some(c) = self.restore.compare.as_mut() else {
             return;
         };
@@ -299,6 +300,10 @@ impl Desk {
             c.message = "Find mosaics on this page first, then correct the mask.".into();
             return;
         };
+        if let Some(text) = blocked {
+            c.message = text;
+            return;
+        }
         if masks.nothing_accepted() {
             c.message = "The mask is empty, so nothing is rebuilt. Add an area first.".into();
             return;
@@ -308,7 +313,7 @@ impl Desk {
         let (book, page) = (c.book.clone(), c.page);
         c.message =
             "Running this area again. The current version stays until the new one is ready.".into();
-        let features = engine::features(&recipe);
+        let features = plan::features(&recipe);
         if !self.restore.engine.snapshot.ready_for(&features) {
             self.restore.wanted = features.clone();
             self.restore.engine.send(Request::Provision(features));

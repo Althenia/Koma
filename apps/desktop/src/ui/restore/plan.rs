@@ -1,6 +1,7 @@
 //! What the enhance sheet asks for before anything runs: which pages, which steps, how many
 //! pages that is and about how much room the results take.
 
+use crate::restore::Feature;
 use koma_restore::{
     DeblurSettings, DetectSettings, Op, Preset, Recipe, Scale, Scope, UpscaleSettings,
 };
@@ -242,4 +243,35 @@ pub const TYPICAL: (u32, u32) = (1280, 1810);
 /// Parses a typed seed. Empty or invalid text keeps the current one.
 pub fn seed(text: &str) -> Option<u64> {
     text.trim().parse().ok()
+}
+
+/// The runtime parts a recipe needs. Finding mosaics and removing blur need none.
+pub fn features(recipe: &Recipe) -> Vec<Feature> {
+    let mut f = vec![];
+    if recipe.reconstruct.is_some() {
+        f.push(Feature::Decensor);
+    }
+    if recipe.upscale.is_some() {
+        f.push(Feature::Upscale);
+    }
+    f
+}
+
+/// The recipe as it runs on a computer that can or can't rebuild mosaics. Without rebuilding,
+/// mosaics are still found, so the person can review them.
+pub fn runnable(recipe: &Recipe, can_rebuild: bool) -> Recipe {
+    if can_rebuild {
+        recipe.clone()
+    } else {
+        toggle(recipe, Step::Reconstruct, false)
+    }
+}
+
+/// The runtime parts worth installing on a computer that can or can't rebuild mosaics.
+pub fn installable(features: &[Feature], can_rebuild: bool) -> Vec<Feature> {
+    features
+        .iter()
+        .copied()
+        .filter(|f| can_rebuild || *f != Feature::Decensor)
+        .collect()
 }

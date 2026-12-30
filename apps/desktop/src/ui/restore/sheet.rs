@@ -21,7 +21,7 @@ impl Desk {
                 .map(|p| self.image_size(g, p).unwrap_or(plan::TYPICAL))
                 .collect::<Vec<_>>()
         });
-        plan::estimate(&sheet.recipe, sizes)
+        plan::estimate(&self.runnable(&sheet.recipe), sizes)
     }
     fn edit_sheet(&mut self, f: impl FnOnce(&mut Sheet)) {
         if let Some(sheet) = self.restore.sheet.as_mut() {
@@ -122,8 +122,16 @@ impl Desk {
             ),
             t,
         ));
+        let blocker = self.restore.engine.snapshot.blocker.as_ref();
         for step in Step::ALL {
             let on = r.enabled(step.op());
+            if let Some(fault) = blocker.filter(|_| step == Step::Reconstruct) {
+                let state = meta("Not available on this computer", t).into_any_element();
+                area = area
+                    .child(setting_row(step.label(), step.hint(), state, t))
+                    .child(told(self.fault_text(fault), t).pb(px(6.)));
+                continue;
+            }
             let control = self.switch(
                 cx,
                 format!("restore-step-{step:?}"),
@@ -214,6 +222,7 @@ impl Desk {
         let t = self.theme();
         let pages = self.sheet_pages(sheet);
         let bytes = self.sheet_bytes(sheet);
+        let runnable = self.runnable(&sheet.recipe);
         let line = |label: &'static str, value: String| {
             row()
                 .justify_between()
@@ -234,7 +243,7 @@ impl Desk {
             .border_t_1()
             .border_b_1()
             .border_color(rgb(t.rule))
-            .child(line("Recipe", steps_text(self, &sheet.recipe)))
+            .child(line("Recipe", steps_text(self, &runnable)))
             .child(line(
                 "Pages",
                 if pages == 1 {
@@ -245,7 +254,7 @@ impl Desk {
             ))
             .child(line("On this device", storage))
             .child(line("Graphics", self.device_line()))
-            .when(sheet.recipe.enabled(Op::Reconstruct), |d| {
+            .when(runnable.enabled(Op::Reconstruct), |d| {
                 d.child(
                     div()
                         .pt(px(6.))
@@ -257,7 +266,7 @@ impl Desk {
 
     fn sheet_actions(&self, sheet: &Sheet, cx: &Context<Self>) -> Div {
         let pages = self.sheet_pages(sheet);
-        let go = if plan::detect_only(&sheet.recipe) {
+        let go = if plan::detect_only(&self.runnable(&sheet.recipe)) {
             self.tr("Find mosaics on {n} pages")
         } else {
             self.tr("Enhance {n} pages")

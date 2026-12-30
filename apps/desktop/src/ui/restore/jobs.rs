@@ -23,7 +23,7 @@ impl Desk {
                     .restore
                     .engine
                     .snapshot
-                    .ready_for(&engine::features(&b.recipe)) =>
+                    .ready_for(&plan::features(&b.recipe)) =>
             {
                 format!("{} · {count}", self.tr("Waiting for setup"))
             }

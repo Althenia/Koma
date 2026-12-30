@@ -1,6 +1,7 @@
+use koma_desktop::restore::Feature;
 use koma_desktop::restore_plan::{
-    Step, TYPICAL, Target, detect_only, effective, estimate, export_name, seed, set_local,
-    set_scale, set_seed, set_strength, strength, toggle,
+    Step, TYPICAL, Target, detect_only, effective, estimate, export_name, features, installable,
+    runnable, seed, set_local, set_scale, set_seed, set_strength, strength, toggle,
 };
 use koma_restore::{Op, Preset, Recipe, Scale, Scope};
 
@@ -118,4 +119,22 @@ fn an_export_is_named_after_the_book_without_characters_disks_refuse() {
     assert_eq!(export_name("<>|*"), "Book");
     assert_eq!(export_name(""), "Book");
     assert_eq!(export_name(&"a".repeat(200)).chars().count(), 80);
+}
+
+#[test]
+fn a_computer_that_cannot_rebuild_still_finds_mosaics_and_never_installs_the_rebuilder() {
+    let auto = Recipe::auto();
+    assert_eq!(features(&auto), vec![Feature::Decensor]);
+    let here = runnable(&auto, false);
+    assert!(here.enabled(Op::Detect) && !here.enabled(Op::Reconstruct));
+    assert_eq!(here.enabled(Op::Deblur), auto.enabled(Op::Deblur));
+    assert!(features(&here).is_empty());
+    assert_eq!(runnable(&auto, true), auto);
+
+    let both = [Feature::Decensor, Feature::Upscale];
+    assert_eq!(installable(&both, false), vec![Feature::Upscale]);
+    assert_eq!(installable(&both, true), both.to_vec());
+    assert!(installable(&[Feature::Decensor], false).is_empty());
+    let only = Recipe::detect_only();
+    assert_eq!(runnable(&only, false), only);
 }

@@ -198,6 +198,11 @@ impl Desk {
         true
     }
 
+    /// The recipe as it can run here: without rebuilding when this computer can't rebuild.
+    pub(super) fn runnable(&self, recipe: &Recipe) -> Recipe {
+        plan::runnable(recipe, self.restore.engine.snapshot.blocker.is_none())
+    }
+
     /// Queues the sheet's pages and, on first use, sets the runtime up first. The job starts
     /// by itself once setup is done.
     fn run_sheet(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -217,7 +222,8 @@ impl Desk {
         let visible = (sheet.seat == Seat::Reader)
             .then(|| self.active.as_ref().map(|g| (g.url.clone(), self.page)))
             .flatten();
-        let features = engine::features(&sheet.recipe);
+        let recipe = self.runnable(&sheet.recipe);
+        let features = plan::features(&recipe);
         if !self.restore.engine.snapshot.ready_for(&features) {
             self.restore.wanted = features.clone();
             self.restore.engine.send(Request::Provision(features));
@@ -225,7 +231,7 @@ impl Desk {
         }
         self.restore.engine.send(Request::Enqueue {
             books,
-            recipe: sheet.recipe,
+            recipe,
             visible,
         });
         if sheet.seat == Seat::Reader {

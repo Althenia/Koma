@@ -52,18 +52,12 @@ impl Snapshot {
     pub(super) fn ready_for(&self, features: &[Feature]) -> bool {
         self.setup == SetupView::Ready && features.iter().all(|f| self.features.contains(f))
     }
-}
 
-/// The steps of a recipe that need the runtime.
-pub(super) fn features(recipe: &Recipe) -> Vec<Feature> {
-    let mut f = vec![];
-    if recipe.reconstruct.is_some() {
-        f.push(Feature::Decensor);
+    /// The steps worth installing here: rebuilding is left out when the runtime reports
+    /// why it can't run on this computer, such as a processor without graphics.
+    pub(super) fn installable(&self, features: &[Feature]) -> Vec<Feature> {
+        plan::installable(features, self.blocker.is_none())
     }
-    if recipe.upscale.is_some() {
-        f.push(Feature::Upscale);
-    }
-    f
 }
 
 #[derive(Clone, Debug)]
@@ -168,7 +162,8 @@ impl Probe {
             snap.blocker = status.decensor_blocker;
             snap.unsupported = status.choice.err();
             snap.runtime_bytes = status.usage;
-            let missing: Vec<_> = [Feature::Decensor, Feature::Upscale]
+            let missing: Vec<_> = snap
+                .installable(&[Feature::Decensor, Feature::Upscale])
                 .into_iter()
                 .filter(|f| !snap.features.contains(f))
                 .collect();

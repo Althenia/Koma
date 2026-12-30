@@ -102,29 +102,31 @@ impl Desk {
             (Feature::Upscale, "Enlarging 2× and 4×"),
         ] {
             let on = snap.features.contains(&feature);
-            page = page.child(setting_row(
-                label,
-                "",
-                meta(if on { "Installed" } else { "Not installed" }, t).into_any_element(),
-                t,
-            ));
+            let state = if on {
+                "Installed"
+            } else if snap.installable(&[feature]).is_empty() {
+                "Not available on this computer"
+            } else {
+                "Not installed"
+            };
+            page = page.child(setting_row(label, "", meta(state, t).into_any_element(), t));
         }
         for fault in [&snap.blocker, &snap.unsupported].into_iter().flatten() {
             page = page.child(told(self.fault_text(fault), t).py(px(6.)));
         }
         let mut setup = row().gap(px(20.)).flex_wrap().py(px(10.));
         let installed = snap.features.clone();
-        if installed.len() < 2 {
+        let all = snap.installable(&[Feature::Decensor, Feature::Upscale]);
+        if all.iter().any(|f| !installed.contains(f)) {
             setup = setup.child(self.action(
                 cx,
                 "enhance-setup-now",
                 ButtonKind::Secondary,
                 Icon::Download,
                 "Set up now",
-                |s, _, cx| {
-                    let all = vec![Feature::Decensor, Feature::Upscale];
+                move |s, _, cx| {
                     s.restore.wanted = all.clone();
-                    s.restore.engine.send(Request::Provision(all));
+                    s.restore.engine.send(Request::Provision(all.clone()));
                     s.restore.setup_open = true;
                     cx.notify();
                 },

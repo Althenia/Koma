@@ -2796,6 +2796,7 @@ labels! {
     "No NVIDIA graphics card was found. Only enlarging runs, on the processor." => ["未找到 NVIDIA 显卡。只能用处理器放大。", "找不到 NVIDIA 顯示卡。只能用處理器放大。", "NVIDIA 그래픽 카드를 찾지 못했습니다. 확대만 프로세서로 실행됩니다.", "Nenhuma placa NVIDIA encontrada. Só a ampliação funciona, no processador.", "Видеокарта NVIDIA не найдена. Работает только увеличение, на процессоре."],
     "No connection. Setup resumes where it stopped when you are back online." => ["没有网络。恢复连接后会从中断处继续。", "沒有網路。恢復連線後會從中斷處繼續。", "연결이 없습니다. 다시 연결되면 멈춘 곳부터 계속합니다.", "Sem conexão. A instalação continua de onde parou quando você voltar a ficar online.", "Нет подключения. Установка продолжится с того же места, когда сеть появится."],
     "No result for this page yet. Enhance it from the reader." => ["这一页还没有结果。请在阅读器中增强。", "這一頁還沒有結果。請在閱讀器中增強。", "이 페이지에는 아직 결과가 없습니다. 리더에서 향상하세요.", "Ainda não há resultado para esta página. Melhore-a pelo leitor.", "Для этой страницы ещё нет результата. Улучшите её в читалке."],
+    "Not available on this computer" => ["此电脑不可用", "此電腦無法使用", "이 컴퓨터에서는 사용할 수 없음", "Indisponível neste computador", "Недоступно на этом компьютере"],
     "Not installed" => ["未安装", "未安裝", "설치 안 됨", "Não instalado", "Не установлено"],
     "Nothing to do" => ["无需处理", "無需處理", "할 일 없음", "Nada a fazer", "Нечего делать"],
     "On this device" => ["本机占用", "本機佔用", "이 기기 사용량", "Neste dispositivo", "На этом устройстве"],
