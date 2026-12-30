@@ -16,6 +16,7 @@ pub mod deblur;
 pub mod detect;
 mod error;
 pub mod export;
+mod fft;
 mod geometry;
 pub mod job;
 pub mod key;
