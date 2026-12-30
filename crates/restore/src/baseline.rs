@@ -5,7 +5,38 @@ use crate::metrics::gaussian;
 
 /// Bicubic (Catmull–Rom) enlargement by a whole factor.
 pub fn bicubic(page: &Raster, factor: u32) -> Raster {
-    page.resize(page.width * factor, page.height * factor)
+    let image = page
+        .to_image()
+        .resize_exact(page.width * factor, page.height * factor, image::imageops::FilterType::CatmullRom);
+    let mut out = Raster::from_image(image);
+    out.layout = page.layout;
+    out
+}
+
+/// Reduction by a whole factor, averaging each `factor` × `factor` block (area averaging).
+/// Edges that do not fill a block are cropped.
+pub fn reduce(page: &Raster, factor: u32) -> Raster {
+    let (w, h) = (page.width / factor, page.height / factor);
+    let c = page.channels();
+    let mut out = Raster::new(w, h, page.layout);
+    let n = factor * factor;
+    for y in 0..h {
+        for x in 0..w {
+            let mut sum = vec![0u32; c];
+            for dy in 0..factor {
+                for dx in 0..factor {
+                    for (k, s) in sum.iter_mut().enumerate() {
+                        *s += page.pixel(x * factor + dx, y * factor + dy)[k] as u32;
+                    }
+                }
+            }
+            let px = out.pixel_mut(x, y);
+            for k in 0..c {
+                px[k] = ((sum[k] + n / 2) / n) as u8;
+            }
+        }
+    }
+    out
 }
 
 /// Unsharp mask: `page + amount × (page − blur(page, sigma))`, alpha untouched.

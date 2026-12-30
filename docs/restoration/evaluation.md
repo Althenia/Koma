@@ -59,4 +59,106 @@ A failed threshold is reported as failed; thresholds are not moved after the run
 
 ## Results
 
-Not yet run.
+### Run 1: pre-registered held-out run
+
+Command, on macOS (Apple M5 Pro) with a release build of commit `f63c17f`:
+
+```sh
+cargo run --release -p koma-restore --example evaluate -- <pepper-carrot-dir> <out-dir>
+```
+
+The whole run took 4 min 12 s. All counts are from that single run.
+
+#### Verdict against the thresholds
+
+| Check | Threshold | Result | Verdict |
+| --- | --- | --- | --- |
+| Region precision | ≥ 0.95 | 0.886 (226/255) | **Failed** |
+| Region recall | ≥ 0.90 | 0.628 (226/360) | **Failed** |
+| Mean mask IoU of matched regions | ≥ 0.80 | 0.815 | Passed |
+| Matched regions accepted by Auto | ≥ 85 % | 70 % (158/226) | **Failed** |
+| Clean pages with an Auto region | ≤ 1 % | 0 % (0/144) | Passed |
+| Clean pages with any region | ≤ 5 % | 0.7 % (1/144) | Passed |
+| Deblur PSNR gain over the blurred page | ≥ +1.0 dB mean, above sharpen-only | +1.03 to +2.49 dB in every set; above sharpen-only in 5 of 6 sets (synthetic defocus σ = 1.5: 20.21 dB against 20.26 dB) | **Failed** in 1 of 6 sets |
+| Deblur SSIM gain | > 0 mean | +0.036 to +0.117 in every set | Passed |
+| Sharp pages byte-identical under gating | ≥ 95 % | 87.5 % (21/24) | **Failed** |
+
+#### Detection on mosaicked pages
+
+| Family | Pages | True regions | Predicted | Matched | FP | FN | Precision | Recall | Mean IoU | Auto | ms/page |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Synthetic mosaic | 48 | 96 | 61 | 57 | 4 | 39 | 0.934 (57/61) | 0.594 (57/96) | 0.805 | 77 % (44/57) | 74 |
+| Synthetic mosaic + JPEG | 48 | 96 | 60 | 54 | 6 | 42 | 0.900 (54/60) | 0.562 (54/96) | 0.779 | 67 % (36/54) | 72 |
+| Synthetic mosaic + resize + JPEG | 48 | 96 | 54 | 47 | 7 | 49 | 0.870 (47/54) | 0.490 (47/96) | 0.783 | 49 % (23/47) | 39 |
+| P&C colour mosaic | 12 | 18 | 20 | 17 | 3 | 1 | 0.850 (17/20) | 0.944 (17/18) | 0.896 | 100 % (17/17) | 65 |
+| P&C grey mosaic | 12 | 18 | 20 | 17 | 3 | 1 | 0.850 (17/20) | 0.944 (17/18) | 0.890 | 100 % (17/17) | 63 |
+| P&C mosaic + JPEG 75 | 12 | 18 | 21 | 16 | 5 | 2 | 0.762 (16/21) | 0.889 (16/18) | 0.851 | 88 % (14/16) | 63 |
+| P&C mosaic + resize 0.75 + JPEG 85 | 12 | 18 | 19 | 18 | 1 | 0 | 0.947 (18/19) | 1.000 (18/18) | 0.859 | 39 % (7/18) | 36 |
+| **All** | 192 | 360 | 255 | 226 | 29 | 134 | 0.886 (226/255) | 0.628 (226/360) | 0.815 | 70 % (158/226) | 60 |
+
+Truth regions per page: one to three on synthetic pages, one or two on Pepper&Carrot pages.
+
+#### Detection on clean pages
+
+| Family | Pages | With any region | With an Auto region | ms/page |
+| --- | --- | --- | --- | --- |
+| Synthetic clean | 48 | 0 | 0 | 92 |
+| Synthetic clean + JPEG 10/20/35 | 48 | 1 | 0 | 33 |
+| Look-alike pages | 24 | 0 | 0 | 134 |
+| P&C clean colour | 12 | 0 | 0 | 57 |
+| P&C clean grey | 12 | 0 | 0 | 56 |
+| **All** | 144 | 1 | 0 | 73 |
+
+The one region on a clean page (synthetic seed 1028 after JPEG at quality 35) went to review, not Auto.
+
+#### Deblur
+
+| Set | Blur | Pages | Estimate (median) | Blurred PSNR / SSIM | Sharpen-only PSNR / SSIM | Deblurred PSNR / SSIM | Gain over blurred | Pages improved |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Synthetic | Defocus { sigma: 1.5 } | 12 | Defocus { sigma: 1.4018995 } | 18.44 dB / 0.798 | 20.26 dB / 0.861 | 20.21 dB / 0.867 | +1.77 dB / +0.069 | 12/12 |
+| Synthetic | Defocus { sigma: 2.5 } | 12 | Defocus { sigma: 2.3646996 } | 16.00 dB / 0.665 | 16.47 dB / 0.691 | 17.03 dB / 0.738 | +1.03 dB / +0.073 | 12/12 |
+| Synthetic | Motion { length: 9.0, angle: 30.0 } | 12 | Motion { length: 9.058228, angle: 31.0557 } | 17.16 dB / 0.744 | 17.44 dB / 0.765 | 19.66 dB / 0.862 | +2.49 dB / +0.117 | 12/12 |
+| P&C | Defocus { sigma: 1.5 } | 12 | Defocus { sigma: 1.4163313 } | 25.53 dB / 0.852 | 27.03 dB / 0.890 | 27.64 dB / 0.896 | +2.10 dB / +0.044 | 12/12 |
+| P&C | Defocus { sigma: 2.5 } | 12 | Defocus { sigma: 2.4878793 } | 23.31 dB / 0.768 | 23.80 dB / 0.786 | 25.31 dB / 0.837 | +2.00 dB / +0.069 | 12/12 |
+| P&C | Motion { length: 9.0, angle: 30.0 } | 12 | Motion { length: 8.985144, angle: 29.59647 } | 24.22 dB / 0.814 | 24.26 dB / 0.820 | 26.60 dB / 0.850 | +2.39 dB / +0.036 | 10/12 |
+
+PSNR is over colour channels, SSIM over luminance; "sharpen-only" is an unsharp mask (σ = 1.5, amount 1.0). Mean deblur time was 1.4 s per megapixel on this machine.
+
+#### Upscaling baselines
+
+| Set | Scale | Pages | Bicubic PSNR / SSIM | Bicubic + sharpen PSNR / SSIM |
+| --- | --- | --- | --- | --- |
+| Synthetic | 2× | 12 | 22.08 dB / 0.910 | 23.14 dB / 0.930 |
+| Synthetic | 4× | 12 | 17.12 dB / 0.728 | 17.57 dB / 0.752 |
+| P&C | 2× | 12 | 28.83 dB / 0.927 | 29.56 dB / 0.937 |
+| P&C | 4× | 12 | 24.22 dB / 0.806 | 24.54 dB / 0.819 |
+
+These are the baselines a super-resolution model must beat: the page reduced by area averaging and enlarged back, against the original. The model itself runs in the desktop runtime and is not measured here.
+
+#### Order on mixed defects
+
+| Order | Pages | True regions | Matched | Predicted | Mean IoU |
+| --- | --- | --- | --- | --- | --- |
+| Detect first (Koma's order) | 12 | 12 | 4 | 4 | 0.868 |
+| Deblur first | 12 | 12 | 7 | 7 | 0.845 |
+
+The mixed pages carry a 16-pixel mosaic and then defocus σ = 1.2; "deblur first" deconvolves with the estimated kernel before detection.
+
+### What run 1 shows
+
+- **Clean pages are safe.** Across 144 clean pages, including heavy JPEG blocking, eight kinds of look-alike texture and real painted pages with lettering, no region reached Auto. Reconstruction is never called on them.
+- **Real-art mosaics are found; synthetic ones are missed.** On Pepper&Carrot pages recall was 0.889–1.000 and mean IoU 0.851–0.896. On synthetic pages recall was 0.490–0.594. The overlays inspected (seeds 1000–1003) show why: the held-out generator places each mosaic where the page has the most detail, which on synthetic pages is usually a screentone, line-tone or halftone panel. Averaging such a texture leaves a nearly uniform grey patch with no visible grid. Those cells count as changed, so they are truth, but they carry almost no mosaic signal. Resized synthetic mosaics were missed most often (recall 0.490).
+- **Precision.** 29 predicted regions matched no true region at IoU ≥ 0.5. Their causes were not broken down in this run.
+- **Auto is cautious on resized pages.** Resized mosaics were matched but went to review more often (Auto 39 % on Pepper&Carrot, 49 % on synthetic).
+- **Detection before deblur loses blurred mosaics.** With defocus on top of the mosaic, detecting first found 4 of 12 regions; deblurring first found 7 of 12. Koma's order stays detect → reconstruct → deblur because reconstruction must see the original pixels, so heavily blurred mosaics need the manual mask tools or a review pass.
+- **Deblur works on every blur tested** but does not beat a tuned unsharp mask by PSNR on mild synthetic defocus (σ = 1.5), where it was 0.05 dB behind while ahead in SSIM. On 3 of 24 sharp pages automatic gating still changed pixels.
+
+### Native-resolution inspection
+
+Crops of the first Pepper&Carrot page (320 × 320 at native resolution) were inspected for every blur:
+
+- **Motion 9 px at 30°:** lettering is legible again with no invented letters; strokes come out slightly bolder, with a faint trailing ghost on some letters; no ringing bands in the paper areas.
+- **Defocus σ = 2.5:** no halos around speech bubbles or lettering; strokes are bolder than the original and fine texture (the coins in the hand) is not recovered.
+- **Detection overlays:** masks follow the mosaic cells exactly, including irregular edges. Missed cells are mostly edge cells over painted background that the mosaic barely changed.
+
+Reconstruction output (generated detail) is produced by the runtime and assessed there.
