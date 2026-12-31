@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.4.0-alpha.6](docs/releases/v0.4.0-alpha.6.md) (pre-release)
+
+- Enhance now rebuilds censor bars as well as mosaics. The detector's `bar` regions reach Auto and review like `mosaic` ones, so a page censored with bars is rebuilt instead of reported clean. Only the detector's null `background` class is dropped.
+- The compare view names the kind of censor behind each uncertain area, and the enhancement copy says "censored areas" rather than "mosaic" wherever both kinds are meant.
+- Saved masks from an earlier version keep working: a region recorded without a class reads back as a mosaic.
+
 ## [0.4.0-alpha.5](docs/releases/v0.4.0-alpha.5.md) (pre-release)
 
 - Enhance pages on this computer from the reader, a book's menu or several books picked in the Library. **Auto** finds mosaics and rebuilds the confident ones; each step, detection alone, deblur and 2× or 4× enlarging can be chosen independently. The sheet shows the steps, page count, storage and graphics device first, and remembers a default and per-book recipes.

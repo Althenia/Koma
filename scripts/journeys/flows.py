@@ -9,8 +9,8 @@ from app import KEYS, SIZES, DeadRoute, Releases, Sites, World, bundle, end, pic
 
 ALL = []
 DEBUG = None
-VERSION = "0.4.0-alpha.5"
-NEWER = "0.4.0-alpha.6"
+VERSION = "0.4.0-alpha.6"
+NEWER = "0.4.0-alpha.7"
 TITLE = 32
 BAR = 68
 NARROW = 1000
