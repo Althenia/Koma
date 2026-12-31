@@ -168,7 +168,7 @@ impl Desk {
     fn archive_line(&mut self, line: &ArchiveLine, cx: &Context<Self>) -> Div {
         use JobState::*;
         let status = self.archive_status(line);
-        let mut actions = row().flex_none().justify_end().gap(px(22.)).w(px(240.));
+        let mut actions = row().flex_none().justify_end().gap(px(14.)).w(px(240.));
         let key = line
             .id
             .map_or_else(|| line.book.url.clone(), |id| id.to_string());
@@ -281,7 +281,8 @@ impl Desk {
         actions: Div,
     ) -> Div {
         let t = self.theme();
-        let narrow = self.narrow();
+        let narrow = self.available < 1120.;
+        let compact = self.available < 800.;
         let state = div()
             .truncate()
             .font_weight(FontWeight::SEMIBOLD)
@@ -290,7 +291,7 @@ impl Desk {
         let item = row()
             .w_full()
             .h(px(98.))
-            .gap(px(24.))
+            .gap(px(if narrow { 12. } else { 24. }))
             .border_b_1()
             .border_color(rgb(t.rule))
             .child(
@@ -315,6 +316,17 @@ impl Desk {
                     .child(title(line.book.title.clone()).truncate())
                     .child(meta(self.tr(line.source), t).truncate()),
             );
+        if compact {
+            return item.child(
+                column()
+                    .w(px(252.))
+                    .flex_none()
+                    .items_end()
+                    .child(state.w_full().text_right())
+                    .child(meta(note, t).w_full().text_right().truncate())
+                    .child(actions.h(px(40.))),
+            );
+        }
         let item = if narrow {
             item.child(
                 column()
@@ -467,7 +479,7 @@ impl Desk {
             }
             Some((_, None)) => row()
                 .gap(px(14.))
-                .child(meta("Balance unavailable", t))
+                .child(meta("Balance unavailable", t).flex_1().min_w_0().truncate())
                 .child(self.button(
                     cx,
                     "archive-balance",
@@ -479,17 +491,37 @@ impl Desk {
             None => meta("Balance…", t).into_any_element(),
         };
         let head = row()
+            .w_full()
+            .flex_none()
             .flex_wrap()
-            .h(px(64.))
-            .gap(px(48.))
-            .child(balance)
+            .min_h(px(64.))
+            .py(px(8.))
+            .gap_x(px(26.))
+            .gap_y(px(4.))
             .child(
                 row()
+                    .w(px(244.))
+                    .flex_none()
+                    .h(px(40.))
+                    .truncate()
+                    .child(balance),
+            )
+            .child(
+                row()
+                    .flex_none()
+                    .whitespace_nowrap()
                     .gap(px(14.))
                     .child(meta("At the same time", t))
                     .child(jobs),
             )
-            .child(row().gap(px(14.)).child(meta("Archive bot", t)).child(bot))
+            .child(
+                row()
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .gap(px(14.))
+                    .child(meta("Archive bot", t))
+                    .child(bot),
+            )
             .child(daily);
         let mut screen = column()
             .relative()
@@ -525,10 +557,17 @@ impl Desk {
         );
         if self.layer_open(BOT) {
             let body = column()
+                .id("archive-bot-panel")
+                .max_h(px((self.viewport.1 - frame::BAR - 136.).max(120.)))
+                .overflow_y_scroll()
                 .p(px(22.))
                 .gap(px(8.))
                 .child(self.bot_controls(cx))
-                .child(told(self.sources.preview.notice.clone(), t));
+                .child(
+                    told(self.sources.preview.notice.clone(), t)
+                        .w_full()
+                        .min_h(px(19.)),
+                );
             screen = screen.child(deferred(
                 div()
                     .absolute()

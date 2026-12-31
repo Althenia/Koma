@@ -326,20 +326,27 @@ impl Desk {
         let (w, h) = self.stage_size();
         let start_x = (-x).max(0.);
         let start_y = (-y).max(0.);
+        let visible_width = (width - start_x).min(w - x.max(0.)).max(1.);
+        let compact = visible_width < 420. || h < 400.;
         let state = div()
             .absolute()
             .left(px(start_x))
             .top(px(start_y))
-            .w(px((width - start_x).min(w - x.max(0.)).max(1.)))
+            .w(px(visible_width))
             .h(px((height - start_y).min(h - y.max(0.)).max(1.)))
             .flex()
             .flex_col()
             .justify_end()
-            .p(px(44.))
+            .overflow_hidden()
+            .p(px(if compact { 12. } else { 44. }))
             .bg(rgb(t.raised))
             .text_color(rgb(t.ink))
-            .child(folio_num(page.to_string(), 72.).text_color(rgb(t.edge)));
-        let title = |text: &'static str| heading(text, 28.).mt(px(14.));
+            .child(
+                folio_num(page.to_string(), if compact { 32. } else { 72. })
+                    .truncate()
+                    .text_color(rgb(t.edge)),
+            );
+        let title = |text: &'static str| heading(text, if compact { 18. } else { 28. }).mt(px(14.));
         let state = if too_large {
             state
                 .child(title("This page is over your size limit"))
@@ -405,7 +412,7 @@ impl Desk {
                         }),
                 )
         } else {
-            state.child(title("Loading page…"))
+            state.child(title("Loading page…").truncate())
         };
         layer = layer.child(state.occlude());
         layer.into_any_element()
@@ -843,6 +850,7 @@ impl Desk {
                     .absolute()
                     .bottom(px(14.))
                     .right(px(20.))
+                    .whitespace_nowrap()
                     .text_color(rgb(t.third)),
                 );
             }
@@ -866,6 +874,7 @@ impl Desk {
                     .bottom(px(144.))
                     .left_0()
                     .w(px(self.stage_size().0))
+                    .px(px(16.))
                     .flex()
                     .justify_center()
                     .child(self.button(

@@ -446,7 +446,8 @@ impl Desk {
             });
         column()
             .w_full()
-            .child(setting_row(
+            .child(status_row(
+                "pictures-cache-size",
                 "Saved pictures",
                 hint,
                 self.button(
@@ -474,7 +475,11 @@ impl Desk {
             Location::Downloads => "downloads",
             Location::Images => "images",
         };
-        let mut control = row().gap(px(18.));
+        let mut control = row()
+            .w(px(if custom { 196. } else { 92. }))
+            .min_h(px(40.))
+            .justify_end()
+            .gap(px(18.));
         if !self.storage.busy() && self.storage.destination.is_none() {
             control = control
                 .when(custom, |d| {
@@ -509,7 +514,13 @@ impl Desk {
                 },
             ));
         }
-        setting_row(label, hint, control.into_any_element(), self.theme())
+        status_row(
+            format!("storage-path-{id}"),
+            label,
+            hint,
+            control.into_any_element(),
+            self.theme(),
+        )
     }
 
     pub(super) fn download_folder_rows(&self, cx: &Context<Self>) -> AnyElement {
@@ -584,20 +595,27 @@ impl Desk {
             display_path(&images.to_string_lossy()),
             !self.lib.image_directory.is_empty(),
         ))
-        .when(!self.storage.notice.is_empty(), |d| {
-            let ink = if self.storage.failed {
-                t.coral
-            } else {
-                t.second
-            };
-            d.child(
-                told(self.storage.notice.clone(), t)
-                    .id("storage-notice")
-                    .role(Role::Status)
-                    .py(px(10.))
-                    .text_color(rgb(ink)),
-            )
-        })
+        .child(
+            div()
+                .w_full()
+                .min_h(px(39.))
+                .when(!self.storage.notice.is_empty(), |d| {
+                    let ink = if self.storage.failed {
+                        t.coral
+                    } else {
+                        t.second
+                    };
+                    d.child(
+                        told(self.storage.notice.clone(), t)
+                            .id("storage-notice")
+                            .w_full()
+                            .when(!self.storage.failed, |d| d.truncate())
+                            .role(Role::Status)
+                            .py(px(10.))
+                            .text_color(rgb(ink)),
+                    )
+                }),
+        )
         .into_any_element()
     }
 }

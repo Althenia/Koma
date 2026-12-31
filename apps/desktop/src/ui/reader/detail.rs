@@ -1110,15 +1110,17 @@ impl Desk {
             left = left.child(meta("Expunged by provider", t).text_color(rgb(t.amber)));
         }
         if self.reader.refreshing {
-            left = left.child(meta("Loading…", t));
+            left = left.child(meta("Loading…", t).min_h(px(19.)).truncate());
         } else if !self.community.pane.error.is_empty() {
             left = left.child(
                 row()
-                    .flex_wrap()
+                    .w_full()
+                    .min_h(px(40.))
                     .gap_x(px(14.))
                     .child(
                         told(self.community.pane.error.clone(), t)
-                            .max_w_full()
+                            .flex_1()
+                            .min_w_0()
                             .text_color(rgb(t.amber)),
                     )
                     .child(self.button(
@@ -1315,7 +1317,11 @@ impl Desk {
                 picture = picture.child(img(image).size_full().object_fit(ObjectFit::Contain));
             } else {
                 failed = self.image_failed(g, p);
-                picture = picture.child(meta(if failed { "Retry" } else { "Loading…" }, t));
+                picture = picture.child(
+                    meta(if failed { "Retry" } else { "Loading…" }, t)
+                        .min_w_0()
+                        .truncate(),
+                );
             }
         }
         let book = g.clone();
@@ -1427,6 +1433,8 @@ impl Desk {
                 .child(next);
         }
         let mut header = row()
+            .w_full()
+            .min_h(px(40.))
             .mb(px(10.))
             .child(
                 meta(
@@ -1436,7 +1444,9 @@ impl Desk {
                         .replace("{total}", &g.pages.to_string()),
                     t,
                 )
-                .flex_1(),
+                .flex_1()
+                .min_w_0()
+                .truncate(),
             )
             .children(self.reveal_button(g, cx));
         if g.pages > per && width > 450. {
@@ -1511,9 +1521,9 @@ impl Desk {
                 if d.newer.is_none() && d.parent.is_none() {
                     list = list.child(meta("This book has no other versions.", t).mt(px(14.)));
                 }
-                if pane.following {
-                    list = list.child(meta("Opening version…", t).mt(px(14.)));
-                }
+                list = list.child(div().min_h(px(19.)).mt(px(14.)).when(pane.following, |d| {
+                    d.child(meta("Opening version…", t).truncate())
+                }));
             }
             None if self.reader.refreshing => list = list.child(meta("Loading…", t)),
             None => {
@@ -1590,6 +1600,7 @@ impl Desk {
     ) -> Div {
         let t = self.theme();
         row()
+            .w_full()
             .min_h(px(if self.band_height() < 380. { 44. } else { 56. }))
             .flex_shrink_0()
             .gap(px(if self.band_narrow() { 8. } else { 14. }))
@@ -1602,7 +1613,14 @@ impl Desk {
                     .child(title(label).truncate())
                     .child(meta(detail, t).truncate()),
             )
-            .child(row().min_w(px(72.)).flex_none().justify_end().child(end))
+            .child(
+                row()
+                    .min_w(px(96.))
+                    .max_w(relative(0.62))
+                    .flex_none()
+                    .justify_end()
+                    .child(end),
+            )
     }
     fn download_tab(&self, g: &Gallery, cx: &Context<Self>) -> Div {
         if let Some(review) = self.source_review(g, cx) {
@@ -1633,7 +1651,7 @@ impl Desk {
                         row()
                             .gap(px(16.))
                             .items_center()
-                            .child(heading("In Downloads", 18.).flex_1())
+                            .child(heading("In Downloads", 18.).flex_1().min_w_0().truncate())
                             .child(self.action(
                                 cx,
                                 "download-saved",
@@ -1651,8 +1669,8 @@ impl Desk {
         if !short {
             body = body.child(
                 row()
+                    .w_full()
                     .mb(px(4.))
-                    .flex_wrap()
                     .child(
                         heading(
                             if queued {
@@ -1662,7 +1680,9 @@ impl Desk {
                             },
                             18.,
                         )
-                        .flex_1(),
+                        .flex_1()
+                        .min_w_0()
+                        .truncate(),
                     )
                     .children(self.archive_balance(&g.url)),
             );
@@ -1736,7 +1756,7 @@ impl Desk {
                     "Download",
                     move |s, _, _| s.download_as(book.clone(), original, group.clone()),
                 ))
-                .child(meta(summary, t).min_w_0().truncate()),
+                .child(meta(summary, t).flex_1().min_w_0().truncate()),
         )
     }
     fn book_body(&self, g: &Gallery, width: f32, cx: &Context<Self>) -> AnyElement {

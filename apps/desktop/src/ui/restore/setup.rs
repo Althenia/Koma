@@ -32,14 +32,28 @@ impl Desk {
         let mut facts = column().mt(px(14.)).border_t_1().border_color(rgb(t.rule));
         let fact = |label: &'static str, value: String| {
             row()
+                .w_full()
                 .min_h(px(40.))
                 .py(px(6.))
                 .gap(px(16.))
                 .justify_between()
                 .border_b_1()
                 .border_color(rgb(t.rule))
-                .child(div().text_color(rgb(t.second)).child(self.tr(label)))
-                .child(div().min_w_0().text_right().child(value))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .whitespace_nowrap()
+                        .text_color(rgb(t.second))
+                        .child(self.tr(label)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_right()
+                        .when(label != "Runtime and models", |d| d.truncate())
+                        .child(value),
+                )
         };
         if !self.restore.wanted.is_empty() {
             let names: Vec<_> = self
@@ -55,14 +69,17 @@ impl Desk {
                 .collect();
             facts = facts.child(fact("Runtime and models", names.join(" · ")));
         }
-        if let Some(plan) = &snap.plan {
-            facts = facts
-                .child(fact("To download", self.bytes(plan.download)))
-                .child(fact("Space it takes", self.bytes(plan.disk)));
-        }
-        if let Some(free) = snap.disk.free {
-            facts = facts.child(fact("Free on this disk", self.bytes(free)));
-        }
+        let bytes = |n: Option<u64>| n.map_or_else(|| "—".to_string(), |n| self.bytes(n));
+        facts = facts
+            .child(fact(
+                "To download",
+                bytes(snap.plan.as_ref().map(|p| p.download)),
+            ))
+            .child(fact(
+                "Space it takes",
+                bytes(snap.plan.as_ref().map(|p| p.disk)),
+            ))
+            .child(fact("Free on this disk", bytes(snap.disk.free)));
         facts = facts.child(fact("Graphics", self.device_line()));
         body = body.child(facts);
         let (line, fraction) = match &snap.setup {
@@ -74,42 +91,45 @@ impl Desk {
             SetupView::NotInstalled => (self.tr("Starting…").into(), None),
             SetupView::Failed(_) => (String::new(), None),
         };
-        // One progress node, so a screen reader hears the phase and how far it has come.
-        let shown = fraction.is_some() || !line.is_empty();
-        let mut progress = div()
-            .id("setup-progress")
-            .accessibility_id("setup-progress")
-            .role(Role::ProgressIndicator)
-            .aria_label(line.clone());
-        if let Some((done, all)) = fraction {
-            let ratio = done.min(all) as f64 / all.max(1) as f64;
-            progress = progress.aria_numeric_value((ratio * 100.).round()).child(
-                div()
-                    .mt(px(14.))
-                    .child(meter((ratio * 1000.).round() as usize, 1000, t)),
-            );
-        }
-        if !line.is_empty() {
-            progress = progress.child(meta(line, t).mt(px(8.)));
-        }
-        if shown {
-            body = body.child(progress);
-        }
-        if let SetupView::Failed(fault) = &snap.setup {
-            body = body.child(
+        // Keep the live status with the controls, not below the scrollable facts.
+        let feedback = column().w_full().flex_none().min_h(px(44.)).px(px(28.));
+        let feedback = if let SetupView::Failed(fault) = &snap.setup {
+            feedback.child(
                 row()
+                    .w_full()
                     .mt(px(12.))
+                    .min_h(px(32.))
                     .gap(px(8.))
                     .text_color(rgb(t.amber))
                     .child(Icon::Info.draw(16., t.amber))
-                    .child(div().min_w_0().child(self.fault_text(fault))),
-            );
-        }
+                    .child(div().flex_1().min_w_0().child(self.fault_text(fault))),
+            )
+        } else {
+            let mut progress = column()
+                .id("setup-progress")
+                .accessibility_id("setup-progress")
+                .role(Role::ProgressIndicator)
+                .aria_label(line.clone())
+                .w_full();
+            let units = if let Some((done, all)) = fraction {
+                let ratio = done.min(all) as f64 / all.max(1) as f64;
+                progress = progress.aria_numeric_value((ratio * 100.).round());
+                (ratio * 1000.).round() as usize
+            } else {
+                0
+            };
+            feedback.child(
+                progress
+                    .child(meter(units, 1000, t).mt(px(6.)))
+                    .child(meta(line, t).w_full().min_h(px(19.)).truncate().mt(px(8.))),
+            )
+        };
         let notices_open = self.restore.setup_notices;
         let notice_count = snap.notices.len();
         if notice_count > 0 {
             body = body.child(
                 row()
+                    .w_full()
                     .mt(px(12.))
                     .pt(px(10.))
                     .border_t_1()
@@ -118,7 +138,10 @@ impl Desk {
                     .gap(px(12.))
                     .child(
                         div()
+                            .flex_1()
                             .min_w_0()
+                            .truncate()
+                            .whitespace_nowrap()
                             .text_size(px(13.))
                             .text_color(rgb(t.second))
                             .child(
@@ -141,9 +164,9 @@ impl Desk {
                 body = body.child(self.notice_rows(t).mt(px(6.)));
             }
         }
-        let mut actions = row().gap(px(20.)).flex_wrap();
-        actions = match &snap.setup {
-            SetupView::Ready => actions.child(self.button(
+        let primary = row().w(px(156.)).min_h(px(40.)).flex_none();
+        let primary = match &snap.setup {
+            SetupView::Ready => primary.child(self.button(
                 cx,
                 "setup-done",
                 ButtonKind::Primary,
@@ -152,7 +175,7 @@ impl Desk {
                     s.close_restoration(w, cx);
                 },
             )),
-            SetupView::Paused(_) | SetupView::Failed(_) => actions.child(self.action(
+            SetupView::Paused(_) | SetupView::Failed(_) => primary.child(self.action(
                 cx,
                 "setup-resume",
                 ButtonKind::Primary,
@@ -164,7 +187,7 @@ impl Desk {
                     s.restore.engine.send(Request::Provision(wanted));
                 },
             )),
-            _ => actions.child(self.action(
+            _ => primary.child(self.action(
                 cx,
                 "setup-pause",
                 ButtonKind::Primary,
@@ -173,6 +196,7 @@ impl Desk {
                 |s, _, _| s.restore.engine.send(Request::PauseSetup),
             )),
         };
+        let mut actions = row().w_full().gap(px(20.)).child(primary);
         if snap.setup != SetupView::Ready {
             actions = actions.child(self.button(
                 cx,
@@ -188,16 +212,24 @@ impl Desk {
         let max_card = (self.viewport.1 - 48.).max(200.);
         let max_body = (max_card - 220.).max(80.);
         column()
+            .w_full()
             .min_h_0()
             .max_h(px(max_card))
             .overflow_hidden()
             .child(
                 row()
+                    .w_full()
                     .flex_none()
                     .justify_between()
+                    .gap(px(12.))
                     .pt(px(22.))
                     .px(px(28.))
-                    .child(heading("Setting up enhancement", 24.))
+                    .child(
+                        heading("Setting up enhancement", 24.)
+                            .flex_1()
+                            .min_w_0()
+                            .truncate(),
+                    )
                     .child(self.icon_button(cx, "setup-close", Icon::Close, "Close", |s, w, cx| {
                         s.close_restoration(w, cx);
                     })),
@@ -212,9 +244,11 @@ impl Desk {
                     .pb(px(18.))
                     .child(body),
             )
+            .child(feedback)
             .child(
                 column()
                     .flex_none()
+                    .min_h(px(98.))
                     .px(px(28.))
                     .py(px(14.))
                     .border_t_1()

@@ -665,11 +665,11 @@ impl Desk {
             })
             .replace("{n}", &count.to_string());
         let bar = row()
-            .flex_wrap()
+            .w_full()
             .min_h(px(64.))
             .px(px(24.))
-            .gap(px(30.))
-            .child(heading(label, 18.))
+            .gap(px(18.))
+            .child(heading(label, 18.).w(px(176.)).min_w_0().truncate())
             .child(self.action(
                 cx,
                 "pick-enhance",
@@ -693,10 +693,15 @@ impl Desk {
                     s.clear_picked()
                 }),
             )
-            .child(meta(
-                "Cmd or Ctrl-click picks a book, Shift-click a run, X the selected one",
-                self.theme(),
-            ));
+            .child(
+                meta(
+                    "Cmd or Ctrl-click picks a book, Shift-click a run, X the selected one",
+                    self.theme(),
+                )
+                .flex_1()
+                .min_w_0()
+                .truncate(),
+            );
         Some(
             self.popover(None, bar)
                 .mx(px(self.pad()))

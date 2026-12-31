@@ -278,7 +278,7 @@ impl Desk {
             page = page.child(self.count_row(cx, id, label, unit, values, field));
         }
         let limit = o.limit.max_kib;
-        let size = self.stepper(
+        let size = self.sized_stepper(
             cx,
             "reader-limit",
             if limit == 0 {
@@ -286,6 +286,7 @@ impl Desk {
             } else {
                 format!("{limit} KiB")
             },
+            108.,
             move |s, delta, _, _| {
                 s.lib.reader.limit.max_kib = neighbor(&LIMITS, limit, delta) as _;
                 s.save();

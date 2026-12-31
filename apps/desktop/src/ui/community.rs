@@ -655,9 +655,13 @@ impl Desk {
         } else {
             t.accent
         };
-        let mut line = row()
-            .flex_wrap()
-            .child(told(state.notice.clone(), t).text_color(rgb(color)));
+        let mut line = row().w_full().min_h(px(40.)).flex_none().child(
+            told(state.notice.clone(), t)
+                .flex_1()
+                .min_w_0()
+                .when(state.pending, |d| d.truncate())
+                .text_color(rgb(color)),
+        );
         if state.error && !state.pending && g.site != Site::Local {
             let tab = state.pane.tab;
             line = line.child(self.button(
@@ -1218,7 +1222,7 @@ impl Desk {
         let header = row()
             .gap(px(26.))
             .mb(px(12.))
-            .child(heading(heading_text, 18.).flex_1())
+            .child(heading(heading_text, 18.).flex_1().min_w_0().truncate())
             .child(self.dropdown(
                 cx,
                 "comment-order",

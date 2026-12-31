@@ -527,7 +527,11 @@ impl Desk {
             .as_ref()
             .filter(|_| state.gallery == url)?
             .balance();
-        (!balance.is_empty()).then(|| meta(balance.to_owned(), self.theme()))
+        (!balance.is_empty()).then(|| {
+            meta(balance.to_owned(), self.theme())
+                .max_w(relative(0.45))
+                .truncate()
+        })
     }
     fn offer_row(
         &self,
@@ -537,7 +541,7 @@ impl Desk {
         cx: &Context<Self>,
     ) -> Div {
         let outdated = "Outdated torrent · May not match this gallery version";
-        let mut actions = row().gap(px(14.));
+        let mut actions = row().min_w_0().gap(px(14.));
         if let Some(link) = offer.magnet() {
             let copied = link.clone();
             actions = actions.child(self.button(
@@ -697,7 +701,11 @@ impl Desk {
                 .child(
                     row()
                         .gap(px(16.))
-                        .child(meta("Site archives and torrents require an account.", t).flex_1())
+                        .child(
+                            meta("Site archives and torrents require an account.", t)
+                                .flex_1()
+                                .min_w_0(),
+                        )
                         .child(self.button(
                             cx,
                             "source-sign-in",
@@ -775,19 +783,16 @@ impl Desk {
         if self.sources.endpoint.is_some() {
             panel = panel.child(self.bot_controls(cx));
         }
-        if !state.notice.is_empty() {
-            panel = panel.child(
-                told(state.notice.clone(), t).text_color(rgb(if state.failed {
-                    t.coral
-                } else {
-                    t.second
-                })),
-            );
-        }
+        let mut status = row().w_full().min_h(px(40.)).child(
+            told(state.notice.clone(), t)
+                .flex_1()
+                .min_w_0()
+                .text_color(rgb(if state.failed { t.coral } else { t.second })),
+        );
         if let Some(stop) = &state.stop
             && !stop.load(Ordering::Acquire)
         {
-            panel = panel.child(self.button(
+            status = status.child(self.button(
                 cx,
                 "source-stop",
                 ButtonKind::Quiet,
@@ -801,6 +806,7 @@ impl Desk {
                 },
             ));
         }
+        panel = panel.child(status);
         if let Some(error) = &self.sources.storage_error {
             panel = panel.child(told(error.clone(), t).text_color(rgb(t.coral)));
         }

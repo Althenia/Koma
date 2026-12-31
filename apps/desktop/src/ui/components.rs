@@ -162,6 +162,7 @@ pub(super) fn title(text: impl Caption) -> Div {
 pub(super) fn key_hint(keys: &str, t: Theme) -> Div {
     div()
         .flex_shrink_0()
+        .whitespace_nowrap()
         .text_size(px(12.))
         .line_height(px(18.))
         .text_color(rgb(t.third))
@@ -178,6 +179,7 @@ pub(super) fn meter(value: usize, total: usize, t: Theme) -> Div {
     let fraction = value.min(total) as f32 / total.max(1) as f32;
     div()
         .h(px(3.))
+        .flex_none()
         .w_full()
         .overflow_hidden()
         .bg(rgb(t.selected))
@@ -189,20 +191,42 @@ pub(super) fn progress_cells(done: usize, total: usize, color: u32, t: Theme) ->
 pub(super) fn page_strip(done: usize, total: usize, color: u32, t: Theme) -> Div {
     cell_strip(done, total, color, None, t)
 }
+fn strip_cells(width: f32, done: usize, total: usize) -> (usize, usize) {
+    let (_, shown) = cells(0, total);
+    let count = shown.min(((width + 2.) / 4.).floor() as usize);
+    if count == 0 || done == 0 {
+        return (0, count);
+    }
+    let filled = (done.min(total) as u128 * count as u128 / total as u128) as usize;
+    (filled.max(1), count)
+}
 fn cell_strip(done: usize, total: usize, color: u32, widest: Option<Pixels>, t: Theme) -> Div {
-    let (filled, shown) = cells(done, total);
-    div()
-        .flex()
-        .w_full()
-        .h(px(14.))
-        .gap(px(2.))
-        .children((0..shown).map(|index| {
-            div()
-                .flex_1()
-                .when_some(widest, |d, widest| d.max_w(widest))
-                .h_full()
-                .bg(rgb(if index < filled { color } else { t.selected }))
-        }))
+    // The gaps alone can be wider than a narrow queue column. Bucket the
+    // cells using the measured width, not the window or the size of the job.
+    div().w_full().min_w_0().flex_none().h(px(14.)).child(
+        canvas(
+            |_, _, _| (),
+            move |area, _, window, _| {
+                let (filled, count) = strip_cells(f32::from(area.size.width), done, total);
+                let width = f32::from(area.size.width);
+                if count == 0 {
+                    return;
+                }
+                let pitch = ((width + 2.) / count as f32)
+                    .min(widest.map_or(f32::INFINITY, |w| f32::from(w) + 2.));
+                for i in 0..count {
+                    let x = area.origin.x + px(i as f32 * pitch);
+                    let bounds = Bounds::new(
+                        point(x, area.origin.y),
+                        size(px(pitch - 2.), area.size.height),
+                    );
+                    let ink = if i < filled { color } else { t.selected };
+                    window.paint_quad(fill(bounds, rgb(ink)));
+                }
+            },
+        )
+        .size_full(),
+    )
 }
 pub(super) fn stars(filled: usize, size: f32, t: Theme) -> Div {
     const FULL: &[u8] = b"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path stroke='currentColor' stroke-width='2' stroke-linejoin='round' d='M12 3.5l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.9l-5.3 3 1.2-6L3.4 9.8l6-.7z'/></svg>";
@@ -305,6 +329,7 @@ pub(super) fn count_bar_beside(
         .text_color(rgb(t.second))
         .child(
             heading(text, 18.)
+                .when(beside.is_some(), |d| d.flex_1())
                 .min_w_0()
                 .truncate()
                 .text_color(rgb(t.ink)),
@@ -336,7 +361,7 @@ pub(super) fn setting_row(
         .flex()
         .flex_wrap()
         .items_center()
-        .gap_x(px(32.))
+        .gap_x(px(20.))
         .gap_y(px(8.))
         .py(px(8.))
         .border_b_1()
@@ -344,7 +369,7 @@ pub(super) fn setting_row(
         .child(
             column()
                 .flex_1()
-                .min_w(px(220.))
+                .min_w(px(160.))
                 .child(title(label))
                 .when(!hint.is_empty(), |d| {
                     d.child(div().text_color(rgb(t.second)).child(spoken(hint)))
@@ -354,10 +379,49 @@ pub(super) fn setting_row(
             div()
                 .flex()
                 .items_center()
+                .min_w_0()
                 .max_w_full()
                 .gap(px(18.))
                 .child(control),
         )
+        .into_any_element()
+}
+/// A changing path or progress hint must not reflow the settings below it.
+/// Keep the complete text available on hover when the row runs out of room.
+pub(super) fn status_row(
+    id: impl Into<SharedString>,
+    label: impl Caption,
+    hint: String,
+    control: AnyElement,
+    t: Theme,
+) -> AnyElement {
+    let label = label.caption();
+    let detail: SharedString = match &label {
+        Cow::Owned(path) => format!("{path} · {hint}").into(),
+        Cow::Borrowed(_) => hint.clone().into(),
+    };
+    row()
+        .w_full()
+        .min_h(px(66.))
+        .gap(px(20.))
+        .py(px(8.))
+        .border_b_1()
+        .border_color(rgb(t.rule))
+        .child(
+            column()
+                .id(id.into())
+                .flex_1()
+                .tooltip(move |_, cx| cx.new(|_| Tip(detail.clone(), t)).into())
+                .child(
+                    div()
+                        .text_size(px(15.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .truncate()
+                        .child(spoken(label)),
+                )
+                .child(div().text_color(rgb(t.second)).truncate().child(hint)),
+        )
+        .child(control)
         .into_any_element()
 }
 pub(super) fn check_box(on: bool, t: Theme) -> Div {
@@ -828,7 +892,14 @@ impl Desk {
             })
             .when(!on, |d| d.hover(move |h| h.text_color(rgb(t.ink))))
             .child(div().min_w_0().truncate().child(label))
-            .children(count.map(|n| div().flex_shrink_0().text_color(rgb(t.third)).child(n)))
+            .children(count.map(|n| {
+                div()
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .min_w(px(20.))
+                    .text_color(rgb(t.third))
+                    .child(n)
+            }))
             .into_any_element()
     }
     pub(super) fn drop_word(
@@ -1035,6 +1106,16 @@ impl Desk {
         value: impl Caption,
         f: impl Fn(&mut Desk, i32, &mut Window, &mut Context<Desk>) + 'static,
     ) -> AnyElement {
+        self.sized_stepper(cx, id, value, 68., f)
+    }
+    pub(super) fn sized_stepper(
+        &self,
+        cx: &Context<Self>,
+        id: impl Into<SharedString>,
+        value: impl Caption,
+        width: f32,
+        f: impl Fn(&mut Desk, i32, &mut Window, &mut Context<Desk>) + 'static,
+    ) -> AnyElement {
         let t = self.theme();
         let id: SharedString = id.into();
         let value = local_label(value, cx);
@@ -1062,10 +1143,11 @@ impl Desk {
             .child(step("less", Icon::Minus, "Decrease", -1))
             .child(
                 segment(true, t)
-                    .min_w(px(38.))
+                    .px(px(6.))
+                    .min_w_0()
+                    .w(px(width))
                     .justify_center()
-                    .whitespace_nowrap()
-                    .child(value.clone()),
+                    .child(div().min_w_0().truncate().child(value.clone())),
             )
             .child(step("more", Icon::Plus, "Increase", 1))
             .into_any_element()
@@ -1177,8 +1259,8 @@ impl Desk {
                     div()
                         .flex()
                         .items_center()
-                        .flex_shrink_0()
-                        .gap(px(22.))
+                        .min_w_0()
+                        .gap(px(if self.narrow() { 14. } else { 22. }))
                         .text_size(px(14.))
                         .line_height(px(20.))
                         .text_color(rgb(t.second))
@@ -1433,5 +1515,24 @@ impl Desk {
                     .children(date),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::strip_cells;
+
+    #[test]
+    fn progress_cells_fit_the_measured_slot_without_moving_as_work_advances() {
+        assert_eq!(strip_cells(0., 1, 12), (0, 0));
+        assert_eq!(strip_cells(64., 0, 0), (0, 0));
+        assert_eq!(strip_cells(64., 0, 12), (0, 12));
+        assert_eq!(strip_cells(64., 1, 2000), (1, 16));
+        assert_eq!(strip_cells(64., 1000, 2000), (8, 16));
+        assert_eq!(strip_cells(64., 1999, 2000), (15, 16));
+        assert_eq!(strip_cells(64., 2000, 2000), (16, 16));
+        assert_eq!(strip_cells(477., 2000, 2000), (119, 119));
+        assert_eq!(strip_cells(478., 2000, 2000), (120, 120));
+        assert_eq!(strip_cells(560., usize::MAX, usize::MAX), (120, 120));
     }
 }

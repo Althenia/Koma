@@ -943,6 +943,7 @@ impl Desk {
                 .border_color(rgb(t.rule))
                 .child(
                     div()
+                        .flex_1()
                         .min_w_0()
                         .truncate()
                         .text_color(rgb(t.accent))
@@ -1171,11 +1172,17 @@ impl Desk {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(self.tr(state)),
                     )
-                    .child(div().line_clamp(2).text_color(rgb(t.second)).child(note)),
+                    .child(
+                        meta(note, t)
+                            .w_full()
+                            .min_h(px(19.))
+                            .when(ink != t.coral, |d| d.truncate())
+                            .when(ink == t.coral, |d| d.line_clamp(2)),
+                    ),
             )
             .child(
                 column()
-                    .w(px(110.))
+                    .w(px(124.))
                     .flex_shrink_0()
                     .items_end()
                     .children(actions),
@@ -1266,7 +1273,8 @@ impl Desk {
                             s.save();
                         },
                     ));
-                setting_row(
+                status_row(
+                    format!("import-scan-{root}"),
                     display_path(root),
                     self.root_hint(root),
                     control.into_any_element(),
@@ -1398,6 +1406,8 @@ impl Desk {
                 div()
                     .mt(px(14.))
                     .max_w(px(560.))
+                    .min_h(px(48.))
+                    .when(self.import.looking.is_some(), |d| d.line_clamp(2))
                     .text_size(px(16.))
                     .line_height(px(24.))
                     .text_color(rgb(t.second))
@@ -1496,11 +1506,14 @@ impl Desk {
         }
         let end = match &self.import.looking {
             Some(looking) => row()
-                .gap(px(22.))
+                .w(px(272.))
+                .gap(px(16.))
                 .child(
-                    self.tr("Looking, {done} of {n}")
-                        .replace("{done}", &grouped(looking.done))
-                        .replace("{n}", &grouped(looking.total)),
+                    div().flex_1().min_w_0().truncate().text_right().child(
+                        self.tr("Looking, {done} of {n}")
+                            .replace("{done}", &grouped(looking.done))
+                            .replace("{n}", &grouped(looking.total)),
+                    ),
                 )
                 .child(self.button(cx, "stop-looking", Quiet, "Stop", |s, _, _| {
                     s.stop_looking();
@@ -2052,7 +2065,9 @@ impl Desk {
         let label = self.many(taken.len(), "Import 1 book", "Import {n} books");
         foot.child(
             div()
-                .flex_shrink_0()
+                .flex()
+                .w(px(204.))
+                .min_w_0()
                 .when(taken.is_empty(), |d| d.opacity(0.45))
                 .child(self.button(cx, "import-begin", Primary, label, |s, _, cx| {
                     s.begin_import(cx);
@@ -2076,7 +2091,7 @@ impl Desk {
                     )),
             )
         })
-        .child(div().flex_shrink_0().ml_auto().child(place))
+        .child(div().flex().min_w_0().ml_auto().child(place))
     }
 
     pub(super) fn choose_cover(&mut self, g: &Gallery, w: &mut Window, cx: &mut Context<Self>) {
@@ -2351,17 +2366,22 @@ impl Desk {
             )
         };
         row()
+            .max_w_full()
             .gap(px(14.))
             .text_color(rgb(t.second))
             .child(
-                self.tr("{from} to {to} of {n}")
-                    .replace("{from}", &grouped(chooser.first + 1))
-                    .replace("{to}", &grouped(last))
-                    .replace("{n}", &grouped(chooser.book.pages)),
+                div().min_w_0().w(px(152.)).text_right().truncate().child(
+                    self.tr("{from} to {to} of {n}")
+                        .replace("{from}", &grouped(chooser.first + 1))
+                        .replace("{to}", &grouped(last))
+                        .replace("{n}", &grouped(chooser.book.pages)),
+                ),
             )
             .child(
                 div()
                     .flex()
+                    .flex_none()
+                    .whitespace_nowrap()
                     .rounded(px(4.))
                     .bg(rgb(t.hover))
                     .child(step("cover-previous", "Previous", -1, chooser.first > 0))

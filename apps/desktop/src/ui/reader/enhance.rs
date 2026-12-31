@@ -427,7 +427,9 @@ impl Desk {
                 .px(px(10.))
                 .py(px(4.))
                 .bg(rgb(t.ground))
-                .child(heading(text, 14.))
+                .max_w(px((width / 2. - 20.).max(0.)))
+                .overflow_hidden()
+                .child(heading(text, 14.).truncate())
         };
         let pictures = div()
             .relative()
@@ -609,9 +611,7 @@ impl Desk {
                 t,
             ));
         }
-        if !sr.message.is_empty() {
-            area = area.child(told(sr.message.clone(), t).mt(px(8.)));
-        }
+        let mut feedback = column().w_full().min_h(px(66.));
         let working = sr.pages.active().is_some() || sr.selecting;
         if let Some(job) = sr.pages.active() {
             let (done, total) = sr.progress;
@@ -624,7 +624,19 @@ impl Desk {
             } else {
                 format!("{done} of {total} tiles")
             };
-            let mut line = row().mt(px(12.)).child(told(progress, t));
+            let mut line = row()
+                .w_full()
+                .min_h(px(40.))
+                .mt(px(12.))
+                .justify_between()
+                .gap(px(12.))
+                .child(
+                    told(progress, t)
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .whitespace_nowrap(),
+                );
             if !job.canceled() {
                 line = line.child(self.button(
                     cx,
@@ -634,19 +646,31 @@ impl Desk {
                     |s, _, _| s.reader.sr.pages.cancel(),
                 ));
             }
-            area = area
+            feedback = feedback
                 .child(line)
                 .child(progress_cells(done, total, t.accent, t));
         } else if let Some(fetch) = &sr.fetch {
             let stopped = fetch.stop.load(Ordering::Acquire);
-            let mut line = row().mt(px(12.)).child(told(
-                if stopped {
-                    "Canceling download…".to_string()
-                } else {
-                    format!("{} / {}", size(fetch.bytes), size(spec.bytes))
-                },
-                t,
-            ));
+            let mut line = row()
+                .w_full()
+                .min_h(px(40.))
+                .mt(px(12.))
+                .justify_between()
+                .gap(px(12.))
+                .child(
+                    told(
+                        if stopped {
+                            "Canceling download…".to_string()
+                        } else {
+                            format!("{} / {}", size(fetch.bytes), size(spec.bytes))
+                        },
+                        t,
+                    )
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .whitespace_nowrap(),
+                );
             if !stopped {
                 line = line.child(self.button(
                     cx,
@@ -660,13 +684,27 @@ impl Desk {
                     },
                 ));
             }
-            area = area
-                .child(line)
-                .child(progress_cells(fetch.bytes, spec.bytes, t.accent, t));
+            feedback =
+                feedback
+                    .child(line)
+                    .child(progress_cells(fetch.bytes, spec.bytes, t.accent, t));
         } else if sr.selecting {
-            area = area.child(meta("Checking local model…", t).mt(px(12.)));
+            feedback = feedback.child(
+                row().w_full().min_h(px(40.)).mt(px(12.)).child(
+                    meta("Checking local model…", t)
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .whitespace_nowrap(),
+                ),
+            );
         }
-        area = area.child(section_title("Downloaded for this", t));
+        if !sr.message.is_empty() {
+            feedback = feedback.child(told(sr.message.clone(), t).mt(px(8.)));
+        }
+        area = area
+            .child(feedback)
+            .child(section_title("Downloaded for this", t));
         let folder = self.model_directory();
         for choice in Variant::ALL {
             let info = choice.spec();
@@ -695,7 +733,17 @@ impl Desk {
             } else {
                 size(info.bytes)
             };
-            area = area.child(setting_row(kind(choice), ready, control, t));
+            let control = row()
+                .w(px(104.))
+                .min_h(px(40.))
+                .justify_end()
+                .child(control);
+            area = area.child(setting_row(
+                kind(choice),
+                ready,
+                control.into_any_element(),
+                t,
+            ));
         }
         area = area.child(setting_row(
             "Your own model file",

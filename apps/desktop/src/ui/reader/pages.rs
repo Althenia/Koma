@@ -97,11 +97,11 @@ impl Desk {
         let left = total.saturating_sub(page);
         let header = row()
             .flex_none()
-            .flex_wrap()
+            .w_full()
             .min_h(px(76.))
             .px(px(pad))
-            .gap(px(26.))
-            .child(self.action(
+            .gap(px(if self.narrow() { 12. } else { 26. }))
+            .child(row().w(px(170.)).flex_none().child(self.action(
                 cx,
                 "reader-pages-back",
                 ButtonKind::Quiet,
@@ -110,13 +110,19 @@ impl Desk {
                 |s, w, cx| {
                     s.close_reader_panel(w, cx);
                 },
-            ))
-            .child(heading(g.title.clone(), 18.).flex_1().min_w_0().truncate())
-            .child(div().text_color(rgb(t.second)).child(format!(
-                "{total} {}, {left} {}",
-                self.tr("pages"),
-                self.tr("left")
             )))
+            .child(
+                column()
+                    .flex_1()
+                    .child(heading(g.title.clone(), 18.).truncate())
+                    .child(
+                        meta(
+                            format!("{total} {}, {left} {}", self.tr("pages"), self.tr("left")),
+                            t,
+                        )
+                        .truncate(),
+                    ),
+            )
             .child(self.reader_choice(cx, "reader-jump", "Go to page", self.jump_items(total)))
             .child(self.stepper(
                 cx,

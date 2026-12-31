@@ -529,13 +529,26 @@ impl Desk {
                 }
             }
         };
-        let mut rows = vec![setting_row(
-            format!("Koma {}", release.version),
-            hint,
-            buttons.into_any_element(),
-            t,
-        )];
-        rows.extend(progress.map(|cells| cells.my(px(12.)).into_any_element()));
+        let version = format!("Koma {}", release.version);
+        let mut rows = vec![if progress.is_some() {
+            status_row(
+                "update-transfer",
+                version,
+                hint,
+                buttons.min_h(px(40.)).into_any_element(),
+                t,
+            )
+        } else {
+            setting_row(version, hint, buttons.into_any_element(), t)
+        }];
+        rows.push(
+            div()
+                .w_full()
+                .min_h(px(38.))
+                .py(px(12.))
+                .children(progress)
+                .into_any_element(),
+        );
         if !release.notes.is_empty() {
             let mut notes = column()
                 .gap(px(6.))
@@ -819,9 +832,11 @@ impl Desk {
     fn log_list(&self, cx: &Context<Self>) -> AnyElement {
         let m = &self.maintenance;
         let t = self.theme();
-        let mut list = column().gap_2();
+        let mut list = column().w_full().min_h(px(40.)).gap_2();
         if m.clearing {
-            return meta("Clearing diagnostics…", t).into_any_element();
+            return list
+                .child(meta("Clearing diagnostics…", t).truncate())
+                .into_any_element();
         }
         if let Some(error) = m.error {
             list = list
@@ -836,7 +851,9 @@ impl Desk {
         } else if let Some(logs) = &m.logs {
             let count = logs.entries.len();
             if logs.bytes == 0 {
-                return meta("No log entries · 0 bytes", t).into_any_element();
+                return list
+                    .child(meta("No log entries · 0 bytes", t).truncate())
+                    .into_any_element();
             }
             list = list.child(title(format!("{count} events · {} bytes", logs.bytes)));
             for (at, notice) in logs.entries.iter().rev().skip(m.page * PAGE).take(PAGE) {
@@ -872,7 +889,9 @@ impl Desk {
                 list = list.child(controls);
             }
         } else {
-            return meta("Reading diagnostics…", t).into_any_element();
+            return list
+                .child(meta("Reading diagnostics…", t).truncate())
+                .into_any_element();
         }
         let actions = if m.confirm {
             row()

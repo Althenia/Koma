@@ -40,6 +40,8 @@ impl Desk {
                     .accessibility_id("enhance-default-recipe")
                     .role(Role::Label)
                     .aria_value(default_steps.clone())
+                    .min_w_0()
+                    .text_right()
                     .child(default_steps)
                     .into_any_element(),
                 t,
@@ -86,7 +88,13 @@ impl Desk {
         page = page.child(setting_row(
             "Graphics",
             "",
-            div().child(self.device_line()).into_any_element(),
+            div()
+                .min_w_0()
+                .text_right()
+                .truncate()
+                .whitespace_nowrap()
+                .child(self.device_line())
+                .into_any_element(),
             t,
         ));
         for (idx, fault) in [&snap.blocker, &snap.unsupported]
@@ -104,9 +112,10 @@ impl Desk {
                     .gap(px(8.))
                     .py(px(8.))
                     .child(Icon::Info.draw(16., t.amber))
-                    .child(told(text, t).min_w_0().text_color(rgb(t.amber))),
+                    .child(told(text, t).flex_1().min_w_0().text_color(rgb(t.amber))),
             );
         }
+        let failed = matches!(snap.setup, SetupView::Failed(_));
         let state = match &snap.setup {
             SetupView::NotInstalled => self.tr("Not installed").to_owned(),
             SetupView::Working(_) => self.tr("Setting up…").to_owned(),
@@ -117,7 +126,11 @@ impl Desk {
         page = page.child(setting_row(
             "Runtime",
             "Koma keeps its runtime and models in its own folder. Nothing is installed system-wide.",
-            meta(format!("{} · {state}", self.bytes(snap.runtime_bytes)), t).into_any_element(),
+            meta(format!("{} · {state}", self.bytes(snap.runtime_bytes)), t).when(!failed, |d| d.w(px(220.)))
+                .min_w_0()
+                .text_right()
+                .when(!failed, |d| d.truncate().whitespace_nowrap())
+                .into_any_element(),
             t,
         ));
         for (idx, (feature, label)) in [
@@ -147,6 +160,7 @@ impl Desk {
                     .accessibility_id(format!("enhance-feature-{idx}"))
                     .role(Role::Label)
                     .aria_value(state_text)
+                    .whitespace_nowrap()
                     .into_any_element(),
                 t,
             ));
@@ -208,7 +222,7 @@ impl Desk {
             "Add a downloaded model file…",
             |s, _, cx| s.pick_model_file(cx),
         ));
-        page = page.child(setup);
+        let mut feedback = column().w_full().min_h(px(27.));
         if let Some(repair) = &snap.repair
             && (!installed.is_empty() || matches!(repair, Repair::Failed(_)))
         {
@@ -245,7 +259,7 @@ impl Desk {
                 }
                 Repair::Failed(issue) => (self.fault_text(&issue.fault), t.amber),
             };
-            page = page.child(meta(line, t).text_color(rgb(color)).py(px(4.)));
+            feedback = feedback.child(meta(line, t).text_color(rgb(color)).py(px(4.)));
         }
         if let Some(import) = &snap.import {
             let (line, color) = match import {
@@ -260,8 +274,9 @@ impl Desk {
                 ),
                 ImportState::Failed(fault) => (self.fault_text(fault), t.amber),
             };
-            page = page.child(meta(line, t).text_color(rgb(color)).py(px(4.)));
+            feedback = feedback.child(meta(line, t).text_color(rgb(color)).py(px(4.)));
         }
+        page = page.child(setup).child(feedback);
         let disk = snap.disk;
         let limit = disk.limit.map(|b| b >> 30);
         page = page
@@ -269,15 +284,15 @@ impl Desk {
             .child(setting_row(
                 "Accepted pages",
                 "Kept until you revert a book",
-                div().child(self.bytes(disk.accepted)).into_any_element(),
+                div().w(px(104.)).text_right().truncate().child(self.bytes(disk.accepted)).into_any_element(),
                 t,
             ))
             .child(setting_row(
                 "Previews",
                 "Versions you did not accept. Removed first when space runs short",
                 row()
-                    .gap(px(16.))
-                    .child(div().child(self.bytes(disk.previews)))
+                    .w(px(180.)).min_h(px(40.)).justify_end().gap(px(16.))
+                    .child(div().flex_1().min_w_0().text_right().truncate().child(self.bytes(disk.previews)))
                     .when(disk.previews > 0, |d| {
                         d.child(self.button(cx, "enhance-clear-previews", ButtonKind::Quiet, "Clear", |s, _, _| {
                             s.restore.engine.send(Request::ClearPreviews)
@@ -289,7 +304,7 @@ impl Desk {
             .child(setting_row(
                 "Limit",
                 "Previews over the limit are removed, oldest first. Accepted pages are never removed",
-                self.stepper(cx, "enhance-limit", self.limit_text(disk.limit), move |s, delta, _, _| {
+                self.sized_stepper(cx, "enhance-limit", self.limit_text(disk.limit), 110., move |s, delta, _, _| {
                     let at = LIMITS.iter().position(|l| *l == limit).unwrap_or(0) as i32;
                     let next = (at + delta).clamp(0, LIMITS.len() as i32 - 1) as usize;
                     let chosen = LIMITS[next].map(|gib| gib << 30);
@@ -298,15 +313,20 @@ impl Desk {
                 }),
                 t,
             ));
-        if let Some(free) = disk.free {
-            page = page.child(setting_row(
-                "Free on this disk",
-                "",
-                div().child(self.bytes(free)).into_any_element(),
-                t,
-            ));
-        }
-        page
+        page.child(setting_row(
+            "Free on this disk",
+            "",
+            div()
+                .w(px(104.))
+                .text_right()
+                .truncate()
+                .child(
+                    disk.free
+                        .map_or_else(|| "—".to_owned(), |free| self.bytes(free)),
+                )
+                .into_any_element(),
+            t,
+        ))
     }
 
     fn pick_model_file(&mut self, cx: &mut Context<Self>) {

@@ -10,6 +10,8 @@ pub(super) fn arrows(rtl: bool) -> (&'static str, &'static str) {
 pub(super) fn chip(t: Theme) -> Div {
     div()
         .flex()
+        .flex_none()
+        .whitespace_nowrap()
         .items_center()
         .justify_center()
         .h(px(34.))
@@ -73,7 +75,11 @@ impl Desk {
                     .child(self.popover(Some(220.), menu)),
             )
         });
-        column().child(trigger).children(list).into_any_element()
+        column()
+            .flex_shrink_0()
+            .child(trigger)
+            .children(list)
+            .into_any_element()
     }
     fn set_flow(&mut self, flow: PageFlow) {
         let fit = self.mode().fit(self.lib.fit);
@@ -150,17 +156,23 @@ impl Desk {
                     ),
                 );
             }
-            words = words.child(self.button(
-                cx,
-                "reader-auto",
-                ButtonKind::Quiet,
-                if self.reader.automatic {
-                    "Stop turning"
-                } else {
-                    "Turn by itself"
-                },
-                |s, _, _| s.reader.play(!s.reader.automatic),
-            ));
+            words = words.child(
+                row()
+                    .w(px(114.))
+                    .flex_none()
+                    .justify_center()
+                    .child(self.button(
+                        cx,
+                        "reader-auto",
+                        ButtonKind::Quiet,
+                        if self.reader.automatic {
+                            "Stop turning"
+                        } else {
+                            "Turn by itself"
+                        },
+                        |s, _, _| s.reader.play(!s.reader.automatic),
+                    )),
+            );
         }
         words = words.child(self.drop_word(
             cx,
@@ -349,7 +361,11 @@ impl Desk {
         let rtl = self.mode().rtl();
         let p = self.reader.seek.unwrap_or(self.page);
         let visible = self.screen(g, p);
-        let number = if self.narrow() { 90. } else { 150. };
+        let number = if self.narrow() && !self.mode().spread() {
+            90.
+        } else {
+            150.
+        };
         let room = self.viewport.0 - 2. * self.pad() - number - 72. - 20.;
         let count = (((room + 2.) / 52.).floor() as usize).clamp(1, 21);
         let mut strip = div()
@@ -388,9 +404,15 @@ impl Desk {
             })
             .w(px(number))
             .flex_shrink_0()
-            .child(heading(self.folio(g, p), 22.).text_color(rgb(t.accent)))
             .child(
-                folio_num(format!("{} {}", self.tr("of"), g.pages), 14.).text_color(rgb(t.third)),
+                heading(self.folio(g, p), 22.)
+                    .truncate()
+                    .text_color(rgb(t.accent)),
+            )
+            .child(
+                folio_num(format!("{} {}", self.tr("of"), g.pages), 14.)
+                    .truncate()
+                    .text_color(rgb(t.third)),
             );
         let turns = row()
             .flex_shrink_0()
@@ -460,12 +482,13 @@ impl Desk {
             .text_color(rgb(t.ink))
             .child(
                 row()
+                    .w_full()
                     .flex_none()
                     .justify_between()
                     .pt(px(20.))
                     .px(px(28.))
                     .pb(px(8.))
-                    .child(heading(title, 24.))
+                    .child(heading(title, 24.).flex_1().min_w_0().truncate())
                     .child(self.icon_button(
                         cx,
                         "reader-close",

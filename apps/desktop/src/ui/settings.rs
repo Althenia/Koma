@@ -397,7 +397,12 @@ impl Desk {
             .clone()
             .unwrap_or_else(|| self.tr("10 lists with your own names").to_owned());
         let control = if state.asking[NAMES] {
-            meta("Working…", t).into_any_element()
+            row()
+                .w(px(160.))
+                .min_h(px(40.))
+                .justify_end()
+                .child(meta("Working…", t).truncate())
+                .into_any_element()
         } else if state.names.is_some() {
             actions()
                 .child(
@@ -598,17 +603,28 @@ impl Desk {
                 .to_owned(),
             _ => self.tr("Needed only for favorites and comments").to_owned(),
         };
-        let mut control = actions().children(self.usage_avatar(site));
+        let mut control = row()
+            .w(px(300.))
+            .min_h(px(40.))
+            .justify_end()
+            .gap(px(18.))
+            .children(self.usage_avatar(site));
         match state.pending {
             Some((source, action)) if family(source) == slot => {
-                control = control.child(meta(
-                    match action {
-                        Action::SignIn => "Finish in the sign-in window.",
-                        Action::SignOut => "Signing out…",
-                        _ => "Checking…",
-                    },
-                    t,
-                ));
+                control = control.child(
+                    meta(
+                        match action {
+                            Action::SignIn => "Finish in the sign-in window.",
+                            Action::SignOut => "Signing out…",
+                            _ => "Checking…",
+                        },
+                        t,
+                    )
+                    .flex_1()
+                    .min_w_0()
+                    .text_right()
+                    .truncate(),
+                );
                 if action == Action::SignIn && !state.cancel.load(Ordering::Acquire) {
                     control = control.child(self.button(
                         cx,

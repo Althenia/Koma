@@ -350,7 +350,7 @@ impl Desk {
         };
         let pages = lines.len().div_ceil(REVIEW_PAGE);
         let current = self.transfers.review_page.min(pages.saturating_sub(1));
-        let mut review = column().gap(px(4.)).children(
+        let mut review = column().w_full().gap(px(4.)).children(
             lines
                 .into_iter()
                 .skip(current * REVIEW_PAGE)
@@ -358,12 +358,17 @@ impl Desk {
                 .map(|line| meta(line, t).truncate()),
         );
         if pages > 1 {
-            let mut turns = row().gap(px(18.)).child(meta(
-                self.tr("{n} of {total}")
-                    .replace("{n}", &(current + 1).to_string())
-                    .replace("{total}", &pages.to_string()),
-                t,
-            ));
+            let mut turns = row().w_full().gap(px(18.)).child(
+                meta(
+                    self.tr("{n} of {total}")
+                        .replace("{n}", &(current + 1).to_string())
+                        .replace("{total}", &pages.to_string()),
+                    t,
+                )
+                .flex_1()
+                .min_w_0()
+                .truncate(),
+            );
             for (step, label) in [(-1, "Previous"), (1, "Next")] {
                 if let Some(next) = current.checked_add_signed(step).filter(|p| *p < pages) {
                     turns = turns.child(self.button(
@@ -375,7 +380,10 @@ impl Desk {
                     ));
                 }
             }
-            review = review.child(turns);
+            // Keep the confirmation and its action buttons still on the short last page.
+            review = review
+                .min_h(px(REVIEW_PAGE as f32 * 23. + 40.))
+                .child(turns.mt_auto());
         }
         column()
             .gap(px(12.))

@@ -223,11 +223,26 @@ impl Desk {
         let runnable = self.runnable(&sheet.recipe);
         let line = |label: &'static str, value: String| {
             row()
+                .w_full()
                 .justify_between()
                 .gap(px(16.))
                 .py(px(3.))
-                .child(div().text_color(rgb(t.second)).child(self.tr(label)))
-                .child(div().min_w_0().text_right().child(value))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .whitespace_nowrap()
+                        .text_color(rgb(t.second))
+                        .child(self.tr(label)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_right()
+                        .truncate()
+                        .whitespace_nowrap()
+                        .child(value),
+                )
         };
         let storage = if bytes == 0 {
             self.tr("Masks only").to_owned()
@@ -243,18 +258,28 @@ impl Desk {
         };
         let a11y_line = |id: &'static str, label: &'static str, value: String| {
             row()
+                .w_full()
                 .justify_between()
                 .gap(px(16.))
                 .py(px(3.))
-                .child(div().text_color(rgb(t.second)).child(self.tr(label)))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .whitespace_nowrap()
+                        .text_color(rgb(t.second))
+                        .child(self.tr(label)),
+                )
                 .child(
                     div()
                         .id(id)
                         .accessibility_id(id)
                         .role(Role::Label)
                         .aria_value(value.clone())
+                        .flex_1()
                         .min_w_0()
                         .text_right()
+                        .truncate()
+                        .whitespace_nowrap()
                         .child(value),
                 )
         };
@@ -288,9 +313,9 @@ impl Desk {
         }
         .replace("{n}", &pages.to_string());
         let ready = pages > 0 && !sheet.recipe.is_noop();
-        let mut actions = row().flex_wrap().gap_x(px(20.)).gap_y(px(6.));
+        let mut primary = row().w_full().min_h(px(40.));
         if ready {
-            actions = actions.child(self.action(
+            primary = primary.child(self.action(
                 cx,
                 "restore-run",
                 ButtonKind::Primary,
@@ -299,8 +324,9 @@ impl Desk {
                 |s, w, cx| s.run_sheet(w, cx),
             ));
         } else {
-            actions = actions.child(meta("Choose at least one step", self.theme()));
+            primary = primary.child(meta("Choose at least one step", self.theme()));
         }
+        let mut actions = row().w_full().gap(px(20.));
         if sheet.books.len() == 1 {
             actions = actions.child(self.button(
                 cx,
@@ -310,13 +336,14 @@ impl Desk {
                 |s, _, cx| s.remember_for_book(cx),
             ));
         }
-        actions.child(self.button(
+        actions = actions.child(self.button(
             cx,
             "restore-default",
             ButtonKind::Quiet,
             "Use for all books",
             |s, _, cx| s.make_default(cx),
-        ))
+        ));
+        column().w_full().child(primary).child(actions)
     }
 
     fn sheet_body(&self, sheet: &Sheet, cx: &Context<Self>) -> Div {
@@ -328,9 +355,13 @@ impl Desk {
         body = body
             .child(self.step_rows(sheet, cx))
             .child(self.summary(sheet));
-        if !self.restore.notice.is_empty() {
-            body = body.child(told(self.restore.notice.clone(), t).mt(px(10.)));
-        }
+        body = body.child(
+            told(self.restore.notice.clone(), t)
+                .w_full()
+                .min_h(px(19.))
+                .truncate()
+                .mt(px(10.)),
+        );
         body.child(meta("Stays on this device. Pages are never uploaded.", t).mt(px(14.)))
     }
 
@@ -360,16 +391,19 @@ impl Desk {
         let max_card = (self.viewport.1 - 48.).max(200.);
         let max_body = (max_card - 200.).max(80.);
         column()
+            .w_full()
             .min_h_0()
             .max_h(px(max_card))
             .overflow_hidden()
             .child(
                 row()
+                    .w_full()
                     .flex_none()
                     .justify_between()
+                    .gap(px(12.))
                     .pt(px(20.))
                     .px(px(28.))
-                    .child(heading("Enhance", 24.))
+                    .child(heading("Enhance", 24.).flex_1().min_w_0().truncate())
                     .child(self.icon_button(
                         cx,
                         "restore-close",

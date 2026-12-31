@@ -346,10 +346,13 @@ impl Desk {
             self.text_trigger(cx, "work", long, |s, w, c| {
                 s.go(Place::Downloads.tab(), w, c)
             })
+            .flex_shrink_0()
+            .w(px(if width >= SNUG { 224. } else { 124. }))
+            .justify_end()
             .gap(px(8.))
             .hover(move |d| d.text_color(rgb(t.ink)))
             .child(Icon::Download.draw(16., t.second))
-            .child(shown)
+            .child(div().min_w_0().truncate().child(shown))
         });
         let end = div()
             .flex()
@@ -362,19 +365,21 @@ impl Desk {
                 self.text_trigger(cx, "nav-7", "Settings", |s, w, c| {
                     s.go(Place::Settings.tab(), w, c)
                 })
+                .flex_shrink_0()
                 .when(settings, |d| d.aria_description(self.tr("Chosen")))
                 .aria_keyshortcuts(aria_chord("9"))
                 .when(settings, |d| d.text_color(rgb(t.accent)))
                 .hover(move |d| d.text_color(rgb(if settings { t.accent } else { t.ink })))
-                .child(self.tr("Settings")),
+                .child(div().whitespace_nowrap().child(self.tr("Settings"))),
             )
             .when(!self.narrow(), |d| {
                 d.child(
                     self.text_trigger(cx, "commands", "Commands", Self::open_palette)
+                        .flex_shrink_0()
                         .aria_keyshortcuts(aria_chord("K"))
                         .gap(px(4.))
                         .hover(move |d| d.text_color(rgb(t.ink)))
-                        .child(self.tr("Commands"))
+                        .child(div().whitespace_nowrap().child(self.tr("Commands")))
                         .child(key_hint("Ctrl+K", t)),
                 )
             });
@@ -384,19 +389,20 @@ impl Desk {
         let t = self.theme();
         div()
             .flex()
-            .flex_wrap()
             .items_center()
             .min_h(px(46.))
+            .py(px(6.))
             .mx(px(self.pad()))
             .flex_shrink_0()
             .gap_x(px(22.))
+            .gap_y(px(6.))
             .border_t_1()
             .border_b_1()
             .border_color(rgb(t.rule))
             .child(
                 div()
                     .flex_1()
-                    .min_w(px(200.))
+                    .min_w_0()
                     .text_color(rgb(color))
                     .child(text.caption().into_owned()),
             )

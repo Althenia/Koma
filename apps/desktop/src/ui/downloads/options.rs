@@ -65,7 +65,7 @@ impl Desk {
         value: String,
         change: fn(&mut TransferOptions, i32),
     ) -> AnyElement {
-        let control = self.stepper(cx, id, value, move |s, delta, _, _| {
+        let control = self.sized_stepper(cx, id, value, 96., move |s, delta, _, _| {
             s.change_option(|options| change(options, delta));
         });
         setting_row(label, hint, control, self.theme())
@@ -292,7 +292,13 @@ impl Desk {
             .h(px(42.))
             .gap(px(12.))
             .child(title(label).flex_1().min_w_0().truncate())
-            .child(div().text_color(rgb(t.third)).child(grouped(count)));
+            .child(
+                div()
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .text_color(rgb(t.third))
+                    .child(grouped(count)),
+            );
         let line = div()
             .flex()
             .items_center()
@@ -303,7 +309,7 @@ impl Desk {
             .hover(move |d| d.bg(rgb(t.hover)))
             .child(pick);
         let Some(name) = name else {
-            return line.child(div().w(px(32.)));
+            return line.child(div().w(px(32.)).flex_none());
         };
         let managed = name.to_owned();
         line.child(self.icon_button(
@@ -537,7 +543,7 @@ impl Desk {
                     .pt(px(12.)),
             );
         }
-        let height = (self.viewport.1 - frame::BAR - 126.).max(240.);
+        let height = (self.viewport.1 - frame::BAR - 126.).max(120.);
         let body = div()
             .id("download-options-panel")
             .flex()

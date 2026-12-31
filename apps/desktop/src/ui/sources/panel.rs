@@ -192,7 +192,7 @@ impl Desk {
     pub(super) fn archive_rows(&self, filter: Option<&str>, cx: &Context<Self>) -> AnyElement {
         use JobState::*;
         let t = self.theme();
-        let mut panel = column().gap(px(8.)).flex_none();
+        let mut panel = column().w_full().gap(px(8.)).flex_none();
         let queue = self.sources.queue.entries();
         if let Some(url) = filter
             && !queue.iter().any(|e| e.book.url == url)
@@ -200,6 +200,8 @@ impl Desk {
             return panel.into_any_element();
         }
         let mut header = row()
+            .w_full()
+            .min_h(px(40.))
             .flex_wrap()
             .px(px(12.))
             .child(heading("Site archives", 15.));
@@ -244,7 +246,12 @@ impl Desk {
                 Review => "Review required",
                 Complete => "Complete",
             };
-            let mut actions = row().flex_wrap();
+            let mut actions = row()
+                .flex_wrap()
+                .min_h(px(40.))
+                .max_w_full()
+                .min_w(px(184.))
+                .justify_end();
             if matches!(entry.state, Queued | Running) {
                 actions = actions.child(self.button(
                     cx,
@@ -351,7 +358,13 @@ impl Desk {
                                 .truncate(),
                             ),
                     )
-                    .child(meta(state, t).w(px(96.)).text_color(rgb(tone)))
+                    .child(
+                        meta(state, t)
+                            .w(px(120.))
+                            .flex_none()
+                            .truncate()
+                            .text_color(rgb(tone)),
+                    )
                     .child(actions),
             );
         }

@@ -631,6 +631,9 @@ impl Desk {
                                 ))
                             }),
                     );
+            } else {
+                // The password field and submit actions are absent while checking.
+                panel = panel.child(div().h(px(26. + 42. + 24. + 40.)));
             }
         }
         let side = column()

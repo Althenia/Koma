@@ -354,7 +354,10 @@ impl Desk {
         let mut page = column().child(setting_row(
             "Connection",
             "",
-            actions().child(route).child(test).into_any_element(),
+            actions()
+                .child(route)
+                .child(row().w(px(96.)).justify_end().child(test))
+                .into_any_element(),
             t,
         ));
         if !panel.notice.is_empty() {
@@ -502,10 +505,11 @@ impl Desk {
         }
         for (field, (name, unit, values)) in BUDGETS.into_iter().enumerate() {
             let current = panel.budgets[field];
-            let stepper = self.stepper(
+            let stepper = self.sized_stepper(
                 cx,
                 format!("budget-{field}"),
                 format!("{current} {unit}"),
+                86.,
                 move |s, delta, _, _| {
                     s.connection.budgets[field] = neighbor(values, current, delta);
                 },

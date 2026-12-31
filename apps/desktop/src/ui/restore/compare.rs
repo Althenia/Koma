@@ -9,7 +9,7 @@ use std::{cell::Cell, rc::Rc};
 
 const HEADER: f32 = 56.;
 const STRIP: f32 = 56.;
-const SIDE: f32 = 264.;
+const SIDE: f32 = 280.;
 const FOOTER: f32 = 64.;
 /// Overlays are drawn at most this many pixels on their long side.
 const OVERLAY: u32 = 1024;
@@ -708,7 +708,7 @@ impl Desk {
                         .items_center()
                         .justify_center()
                         .text_color(rgb(t.second))
-                        .child(self.tr("Loading page…")),
+                        .child(div().min_w_0().truncate().child(self.tr("Loading page…"))),
                 )
                 .into_any_element();
         };
@@ -800,9 +800,15 @@ impl Desk {
             };
             let approx = self.tr("Enhanced · generated detail is an approximation");
             stage = stage
-                .child(chip(self.tr("Original").into()).left(px(12.)))
+                .child(
+                    chip(self.tr("Original").into())
+                        .max_w(relative(0.35))
+                        .truncate()
+                        .left(px(12.)),
+                )
                 .child(
                     chip(approx.into())
+                        .max_w(relative(0.59))
                         .id("compare-approx")
                         .accessibility_id("compare-approx")
                         .role(Role::Status)
@@ -830,7 +836,7 @@ impl Desk {
         stage.into_any_element()
     }
 
-    fn tool_strip(&self, c: &Compare, cx: &Context<Self>) -> Div {
+    fn tool_strip(&self, c: &Compare, cx: &Context<Self>) -> Stateful<Div> {
         let t = self.theme();
         let tool = |id: &'static str, glyph: &'static str, label: &'static str, which: Tool| {
             let on = c.tool == which;
@@ -842,6 +848,7 @@ impl Desk {
             .role(Role::RadioButton)
             .aria_toggled(if on { Toggled::True } else { Toggled::False })
             .size(px(40.))
+            .flex_none()
             .flex()
             .items_center()
             .justify_center()
@@ -853,8 +860,11 @@ impl Desk {
         };
         let can_undo = c.masks.as_ref().is_some_and(PageMasks::can_undo);
         column()
+            .flex_none()
             .w(px(STRIP))
             .h_full()
+            .id("compare-tools")
+            .overflow_y_scroll()
             .items_center()
             .gap(px(6.))
             .pt(px(10.))
@@ -886,6 +896,7 @@ impl Desk {
                     s.edit_mask(MaskEdit::Expand(px), cx);
                 })
                 .size(px(40.))
+                .flex_none()
                 .flex()
                 .items_center()
                 .justify_center()
@@ -905,6 +916,7 @@ impl Desk {
                     |s, _, cx| s.undo_mask(false, cx),
                 )
                 .size(px(40.))
+                .flex_none()
                 .flex()
                 .items_center()
                 .justify_center()
@@ -925,11 +937,15 @@ impl Desk {
                             .border_1()
                             .border_color(rgb(t.accent)),
                     )
-                    .child(meta(format!("{} px", c.brush.round()), t).mt(px(4.))),
+                    .child(
+                        meta(format!("{} px", c.brush.round()), t)
+                            .whitespace_nowrap()
+                            .mt(px(4.)),
+                    ),
             )
     }
 
-    fn versions(&self, c: &Compare, cx: &Context<Self>) -> Div {
+    fn versions(&self, c: &Compare, narrow: bool, cx: &Context<Self>) -> Div {
         let t = self.theme();
         let mut list = column().gap(px(4.));
         for (i, v) in c.variants.iter().enumerate() {
@@ -964,6 +980,7 @@ impl Desk {
                 .hover(move |h| h.bg(rgb(t.hover)))
                 .child(
                     div()
+                        .truncate()
                         .font_weight(if on {
                             FontWeight::SEMIBOLD
                         } else {
@@ -985,11 +1002,11 @@ impl Desk {
         for r in &pending {
             let id = r.id;
             uncertain = uncertain.child(
-                row()
-                    .justify_between()
+                column()
+                    .w_full()
                     .py(px(4.))
                     .child(
-                        div().text_color(rgb(t.second)).child(
+                        div().truncate().text_color(rgb(t.second)).child(
                             self.tr("Uncertain area, {score}%")
                                 .replace("{score}", &((r.score * 100.).round() as u32).to_string()),
                         ),
@@ -1016,14 +1033,17 @@ impl Desk {
         }
         let seed = c.seed;
         column()
-            .w(px(SIDE.min(self.viewport.0 * 0.3)))
+            .flex_none()
+            .w(px(SIDE))
             .h_full()
+            .when(narrow, |d| d.flex_row())
             .border_l_1()
             .border_color(rgb(t.rule))
             .bg(rgb(t.ground))
             .child(
                 div()
                     .id("compare-versions")
+                    .min_w_0()
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
@@ -1037,16 +1057,27 @@ impl Desk {
             )
             .child(
                 column()
+                    .flex_none()
+                    .when(narrow, |d| d.w(px(SIDE)))
                     .p(px(14.))
                     .gap(px(8.))
                     .border_t_1()
                     .border_color(rgb(t.rule))
                     .child(
                         row()
+                            .w_full()
                             .justify_between()
-                            .child(div().text_color(rgb(t.second)).child(self.tr("Seed")))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_color(rgb(t.second))
+                                    .child(self.tr("Seed")),
+                            )
                             .child(
                                 row()
+                                    .flex_none()
                                     .gap(px(6.))
                                     .child(self.stepper(
                                         cx,
@@ -1112,10 +1143,11 @@ impl Desk {
             )
         };
         row()
+            .w_full()
             .h(px(HEADER))
             .flex_none()
             .px(px(16.))
-            .gap(px(18.))
+            .gap(px(if self.narrow() { 8. } else { 18. }))
             .border_b_1()
             .border_color(rgb(t.rule))
             .bg(rgb(t.ground))
@@ -1145,7 +1177,13 @@ impl Desk {
                         "Zoom out",
                         |s, _, cx| s.compare_zoom(0.8, cx),
                     ))
-                    .child(meta(format!("{percent}%"), t).min_w(px(44.)).text_center())
+                    .child(
+                        meta(format!("{percent}%"), t)
+                            .w(px(60.))
+                            .flex_none()
+                            .text_center()
+                            .truncate(),
+                    )
                     .child(self.icon_button(
                         cx,
                         "compare-zoom-in",
@@ -1246,6 +1284,7 @@ impl Desk {
             self.translated(&c.message)
         };
         row()
+            .w_full()
             .h(px(FOOTER))
             .flex_none()
             .px(px(16.))
@@ -1255,14 +1294,14 @@ impl Desk {
             .border_color(rgb(t.rule))
             .bg(rgb(t.ground))
             .child(meta(note, t).flex_1().min_w_0().truncate())
-            .child(export)
+            .child(row().w(px(116.)).flex_none().justify_end().child(export))
             .child(actions)
     }
 
     /// The whole comparison view, in place of the reader's pages.
     pub(in crate::ui) fn compare_view(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let c = self.restore.compare.as_ref()?;
-        let narrow = self.viewport.0 < 900.;
+        let narrow = self.viewport.0 < 900. && self.viewport.1 >= 560.;
         Some(
             column()
                 .id("compare-view")
@@ -1277,11 +1316,11 @@ impl Desk {
                         .items_start()
                         .child(self.tool_strip(c, cx))
                         .child(self.compare_stage(c, cx))
-                        .when(!narrow, |d| d.child(self.versions(c, cx))),
+                        .when(!narrow, |d| d.child(self.versions(c, narrow, cx))),
                 )
                 .when(narrow, |d| {
                     d.child(
-                        self.versions(c, cx)
+                        self.versions(c, narrow, cx)
                             .w_full()
                             .h(px(150.))
                             .border_l_0()

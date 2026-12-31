@@ -80,7 +80,12 @@ impl Desk {
             b.state,
             BatchState::Done | BatchState::Cancelled | BatchState::Failed(_)
         );
-        let mut actions = row().gap(px(14.)).flex_shrink_0();
+        let mut actions = row()
+            .gap(px(14.))
+            .w(px(248.))
+            .h(px(40.))
+            .flex_none()
+            .justify_end();
         match b.state {
             BatchState::Running | BatchState::Queued => {
                 actions = actions.child(self.action(
@@ -113,15 +118,19 @@ impl Desk {
                 move |s, _, _| s.restore.engine.send(Request::RetryFailed(id)),
             ));
         }
+        let mut compare = row().w(px(88.)).justify_end();
         if b.done > 0 {
             let book = b.book.clone();
-            actions = actions.child(self.button(
+            compare = compare.child(self.button(
                 cx,
                 format!("enhance-compare-{id}"),
                 ButtonKind::Quiet,
                 "Compare",
                 move |s, w, cx| s.compare_book(&book, w, cx),
             ));
+        }
+        if b.done > 0 || !settled {
+            actions = actions.child(compare);
         }
         if !settled {
             actions = actions.child(self.icon_button(
@@ -136,41 +145,49 @@ impl Desk {
         let done = (b.finished as f32 + progress) / b.total.max(1) as f32;
         let status = self.batch_line(b);
         column()
+            .w_full()
             .py(px(10.))
             .border_b_1()
             .border_color(rgb(t.rule))
             .child(
                 row()
+                    .w_full()
                     .justify_between()
                     .gap(px(16.))
                     .child(
                         column()
+                            .flex_1()
                             .min_w_0()
-                            .child(title(self.batch_title(b)).truncate())
+                            .child(title(self.batch_title(b)).truncate().whitespace_nowrap())
                             .child(
                                 div()
                                     .id(format!("enhance-status-{id}"))
                                     .accessibility_id(format!("enhance-status-{id}"))
                                     .role(Role::Status)
                                     .aria_label(status.clone())
+                                    .w_full()
+                                    .min_w_0()
                                     .text_color(rgb(color))
                                     .truncate()
+                                    .whitespace_nowrap()
                                     .child(status.clone()),
                             ),
                     )
                     .child(actions),
             )
-            .when(!settled, |d| {
-                d.child(
-                    div()
-                        .id(format!("enhance-progress-{id}"))
-                        .accessibility_id(format!("enhance-progress-{id}"))
-                        .role(Role::ProgressIndicator)
-                        .aria_label(status)
-                        .aria_numeric_value((f64::from(done) * 100.).round())
-                        .mt(px(6.))
-                        .child(meter((done * 1000.) as usize, 1000, t)),
-                )
+            .child(if !settled {
+                div()
+                    .id(format!("enhance-progress-{id}"))
+                    .accessibility_id(format!("enhance-progress-{id}"))
+                    .role(Role::ProgressIndicator)
+                    .aria_label(status)
+                    .aria_numeric_value((f64::from(done) * 100.).round())
+                    .w_full()
+                    .mt(px(6.))
+                    .child(meter((done * 1000.) as usize, 1000, t))
+                    .into_any_element()
+            } else {
+                div().w_full().mt(px(6.)).h(px(3.)).into_any_element()
             })
             .into_any_element()
     }
@@ -193,40 +210,51 @@ impl Desk {
                 &self.bytes(snap.disk.accepted + snap.disk.previews),
             ),
         ];
-        let mut section = column().flex_none().pb(px(12.)).child(
-            row()
-                .justify_between()
-                .gap(px(16.))
-                .pt(px(8.))
-                .child(heading("Enhancing", 18.))
-                .child(meta(head.join(" · "), t).truncate()),
-        );
-        if setting_up {
-            section = section.child(
-                row()
-                    .py(px(8.))
-                    .gap(px(16.))
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_color(rgb(t.second))
-                            .child(self.tr("Setting up enhancement")),
-                    )
-                    .child(self.button(
-                        cx,
-                        "enhance-setup",
-                        ButtonKind::Quiet,
-                        "Show",
-                        |s, _, cx| {
-                            s.restore.setup_open = true;
-                            cx.notify();
-                        },
-                    )),
+        let mut header = row()
+            .min_h(px(40.))
+            .w_full()
+            .justify_between()
+            .gap(px(16.))
+            .pt(px(8.))
+            .child(
+                heading("Enhancing", 18.)
+                    .flex_shrink_0()
+                    .whitespace_nowrap(),
+            )
+            .child(
+                meta(head.join(" · "), t)
+                    .flex_1()
+                    .min_w_0()
+                    .text_right()
+                    .truncate()
+                    .whitespace_nowrap(),
             );
+        if setting_up {
+            header = header
+                .child(
+                    meta("Setting up enhancement", t)
+                        .max_w(relative(0.35))
+                        .min_w_0()
+                        .truncate(),
+                )
+                .child(self.button(
+                    cx,
+                    "enhance-setup",
+                    ButtonKind::Quiet,
+                    "Show",
+                    |s, _, cx| {
+                        s.restore.setup_open = true;
+                        cx.notify();
+                    },
+                ));
         }
-        for b in snap.batches.iter().take(6) {
-            section = section.child(self.batch_row(b, cx));
-        }
-        Some(section.into_any_element())
+        Some(
+            column()
+                .w_full()
+                .flex_none()
+                .child(header)
+                .children(snap.batches.iter().take(6).map(|b| self.batch_row(b, cx)))
+                .into_any_element(),
+        )
     }
 }

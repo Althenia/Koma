@@ -546,7 +546,8 @@ impl Desk {
                 if narrow {
                     d.flex_1()
                 } else {
-                    d.w(px(412.)).flex_none()
+                    d.w(px(if self.available < 1080. { 300. } else { 412. }))
+                        .flex_none()
                 }
             })
             .child(self.cover_mark(g, 56., 84.))
@@ -554,8 +555,8 @@ impl Desk {
                 column()
                     .flex_1()
                     .min_w_0()
-                    .child(title(g.title.clone()).truncate())
-                    .child(meta(sub, t).truncate()),
+                    .child(title(g.title.clone()).truncate().whitespace_nowrap())
+                    .child(meta(sub, t).truncate().whitespace_nowrap()),
             );
         let item = row()
             .w_full()
@@ -569,24 +570,25 @@ impl Desk {
                 d.child(
                     div()
                         .flex_1()
-                        .min_w_0()
+                        .min_w(px(64.))
                         .child(page_strip(done, g.pages, cells, t)),
                 )
             })
             .child(
                 column()
-                    .w(px(if narrow { 170. } else { 250. }))
+                    .w(px(if narrow { 160. } else { 220. }))
                     .flex_none()
                     .child(
                         div()
                             .truncate()
+                            .whitespace_nowrap()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(ink))
                             .child(state),
                     )
-                    .child(meta(line, t).truncate()),
+                    .child(meta(line, t).truncate().whitespace_nowrap()),
             )
-            .child(row().w(px(110.)).flex_none().justify_end().children(action));
+            .child(row().w(px(124.)).flex_none().justify_end().children(action));
         self.download_context(item, &g.url, false, cx)
     }
     fn download_card(&self, shown: Shown, width: f32, cx: &Context<Self>) -> Div {
@@ -619,7 +621,7 @@ impl Desk {
                     .child(title(g.title.clone()).truncate()),
             )
             .child(meta(state, t).text_color(rgb(ink)).truncate())
-            .children(action);
+            .child(row().w_full().h(px(40.)).flex_none().children(action));
         self.download_context(card, &g.url, false, cx)
     }
     fn group_heading(&self, name: &str, count: usize, collapsed: bool, cx: &Context<Self>) -> Div {
@@ -648,8 +650,14 @@ impl Desk {
             .h(px(44.))
             .gap(px(8.))
             .child(if collapsed { Icon::Right } else { Icon::Down }.draw(14., t.second))
-            .child(title(label).truncate())
-            .child(div().text_color(rgb(t.third)).child(grouped(count)));
+            .child(title(label).min_w_0().truncate())
+            .child(
+                div()
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .text_color(rgb(t.third))
+                    .child(grouped(count)),
+            );
         let header = row()
             .w_full()
             .border_b_1()
@@ -702,10 +710,11 @@ impl Desk {
                 move |s, _, _| s.transfers.phase = Some(phase),
             ));
         }
-        let workers = self.stepper(
+        let workers = self.sized_stepper(
             cx,
             "download-workers",
             self.lib.transfer_options.workers.clamp(1, 2).to_string(),
+            40.,
             |s, delta, _, _| {
                 s.change_option(|p| {
                     p.workers = p.workers.saturating_add_signed(delta as isize).clamp(1, 2)
@@ -733,6 +742,7 @@ impl Desk {
         let muted = |text: &'static str| {
             div()
                 .flex_shrink_0()
+                .whitespace_nowrap()
                 .text_color(rgb(t.third))
                 .child(self.tr(text))
         };
@@ -743,19 +753,34 @@ impl Desk {
             self.layer_open(OPTIONS),
             |s, w, cx| s.toggle_layer(OPTIONS, w, cx),
         );
-        row()
-            .flex_wrap()
-            .w_full()
-            .py(px(10.))
+        let stacked = self.available < 1320.;
+        let states = row()
+            .id("download-states")
+            .min_w_0()
             .gap(px(14.))
+            .px(px(6.))
+            .mx(px(-6.))
+            .overflow_x_scroll()
             .child(muted("State"))
-            .children(words)
-            .child(div().flex_1())
+            .children(words.into_iter().map(|word| row().flex_none().child(word)));
+        let controls = row()
+            .gap(px(14.))
+            .flex_none()
             .child(muted("At the same time"))
             .child(workers)
             .child(muted("Save as"))
             .child(format)
-            .child(options)
+            .child(options);
+        div()
+            .flex()
+            .flex_none()
+            .when(stacked, |d| d.flex_col())
+            .when(!stacked, |d| d.items_center().justify_between())
+            .w_full()
+            .py(px(6.))
+            .gap(px(6.))
+            .child(states)
+            .child(controls)
     }
     fn chosen_ids(&self) -> Vec<String> {
         self.transfers.selection().iter().cloned().collect()
@@ -774,8 +799,9 @@ impl Desk {
             .flex_wrap()
             .min_h(px(64.))
             .px(px(24.))
-            .gap(px(30.))
-            .child(heading(label, 18.))
+            .gap_x(px(20.))
+            .gap_y(px(4.))
+            .child(heading(label, 18.).w(px(220.)).truncate())
             .child(
                 row()
                     .gap(px(8.))
@@ -898,7 +924,16 @@ impl Desk {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(self.popover(Some(560.), body.p(px(24.)))),
+                .child(
+                    self.popover(
+                        Some(560.),
+                        div()
+                            .id("download-review")
+                            .max_h(px((self.viewport.1 - frame::BAR - 40.).max(160.)))
+                            .overflow_y_scroll()
+                            .child(body.p(px(24.))),
+                    ),
+                ),
         )
     }
     pub(in crate::ui) fn render_downloads(
@@ -966,7 +1001,6 @@ impl Desk {
             screen = screen.child(self.book_band(w, cx));
         }
         if !local {
-            screen = screen.children(self.enhancing_section(cx));
             screen = screen.child(self.state_facets(cx));
         }
         let status = self
@@ -974,10 +1008,29 @@ impl Desk {
             .operation
             .map(|o| self.tr(o.label()).to_owned())
             .unwrap_or_else(|| self.translated(&self.transfers.notice));
-        if !status.is_empty() {
-            screen = screen.child(meta(status, t).py(px(4.)).truncate());
+        screen = screen.child(
+            meta(status, t)
+                .w_full()
+                .min_h(px(27.))
+                .flex_none()
+                .py(px(4.))
+                .truncate(),
+        );
+        let enhancing = (!local).then(|| self.enhancing_section(cx)).flatten();
+        let importing = self.import_row(cx);
+        if enhancing.is_some() || importing.is_some() {
+            // Transfers must remain reachable even with both queues at minimum height.
+            screen = screen.child(
+                div()
+                    .id("processing-queues")
+                    .w_full()
+                    .flex_none()
+                    .max_h(px((self.viewport.1 - 320.).clamp(80., 360.)))
+                    .overflow_y_scroll()
+                    .children(enhancing)
+                    .children(importing),
+            );
         }
-        screen = screen.children(self.import_row(cx));
         screen = if self.transfers.listing.items.is_empty() {
             let narrowed = self.transfers.phase.is_some()
                 || self.transfers.group.is_some()
@@ -1008,9 +1061,16 @@ impl Desk {
         };
         if !self.transfers.selection().is_empty() {
             screen = screen.child(
-                self.popover(None, self.selection_bar(cx))
-                    .w_full()
-                    .mb(px(24.)),
+                self.popover(
+                    None,
+                    div()
+                        .id("download-selection")
+                        .max_h(px((self.viewport.1 * 0.28).max(80.)))
+                        .overflow_y_scroll()
+                        .child(self.selection_bar(cx)),
+                )
+                .w_full()
+                .mb(px(24.)),
             );
         }
         if self.layer_open(OPTIONS) {
@@ -1057,10 +1117,18 @@ impl Desk {
         panel = panel
             .child(
                 row()
+                    .w_full()
+                    .min_h(px(19.))
                     .justify_between()
                     .gap(px(12.))
-                    .child(meta(state, t).text_color(rgb(ink)))
-                    .child(meta(note, t).min_w_0().truncate()),
+                    .child(
+                        meta(state, t)
+                            .max_w(relative(0.5))
+                            .flex_none()
+                            .truncate()
+                            .text_color(rgb(ink)),
+                    )
+                    .child(meta(note, t).flex_1().min_w_0().text_right().truncate()),
             )
             .child(meter(job.done, g.pages, t))
             .child(meta(
@@ -1073,7 +1141,7 @@ impl Desk {
                 ),
                 t,
             ));
-        let mut controls = row().flex_wrap().gap(px(18.));
+        let mut controls = row().w_full().min_h(px(40.)).gap(px(18.));
         for (show, action, label) in [
             (matches!(job.state, Active | Queued), Pause, "Pause"),
             (job.state == Paused, Resume, "Go on"),
@@ -1250,10 +1318,11 @@ impl Desk {
                 let total = g.pages.max(1);
                 let current = self.transfers.repair_page.clamp(1, total);
                 let url = id.clone();
-                let page = self.stepper(
+                let page = self.sized_stepper(
                     cx,
                     format!("repair-page-{url}"),
                     format!("{current} / {total}"),
+                    128.,
                     move |s, delta, w, _| {
                         let step = if w.modifiers().shift { 10 } else { 1 };
                         s.transfers.repair_page = s

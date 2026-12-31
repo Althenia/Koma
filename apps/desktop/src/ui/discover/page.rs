@@ -1748,7 +1748,13 @@ impl Desk {
                     self.filters_open(),
                     |s, w, c| s.toggle_layer(FILTERS, w, c),
                 ),
-                div().child(self.count_label(site)).into_any_element(),
+                div()
+                    .w(px(150.))
+                    .min_w_0()
+                    .text_right()
+                    .truncate()
+                    .child(self.count_label(site))
+                    .into_any_element(),
             ]
         } else {
             self.save_row(site, cx)

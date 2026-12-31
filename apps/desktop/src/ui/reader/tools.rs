@@ -502,6 +502,8 @@ impl Desk {
             .bg(rgb(t.reader))
             .child(
                 row()
+                    .w_full()
+                    .flex_none()
                     .h(px(64.))
                     .px(px(self.pad()))
                     .gap(px(24.))
@@ -515,7 +517,12 @@ impl Desk {
                             s.close_reader_panel(w, cx);
                         },
                     ))
-                    .child(heading(format!("{} {page}", self.tr("Page")), 18.)),
+                    .child(
+                        heading(format!("{} {page}", self.tr("Page")), 18.)
+                            .flex_1()
+                            .min_w_0()
+                            .truncate(),
+                    ),
             );
         if let Some(image) = self.displayed_image(g, page) {
             stage = stage.child(
@@ -539,7 +546,13 @@ impl Desk {
                 },
             ));
         } else {
-            stage = stage.child(meta("Loading image…", t).px(px(self.pad())));
+            stage = stage.child(
+                row()
+                    .w_full()
+                    .min_h(px(40.))
+                    .px(px(self.pad()))
+                    .child(meta("Loading image…", t).truncate()),
+            );
         }
         stage.into_any_element()
     }

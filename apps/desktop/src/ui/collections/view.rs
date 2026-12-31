@@ -182,7 +182,7 @@ impl Desk {
             .when(mode == Layout::Waterfall, |d| {
                 d.child(self.view_row(
                     "Columns",
-                    self.stepper(
+                    self.sized_stepper(
                         cx,
                         "waterfall-columns",
                         if columns == 0 {
@@ -190,6 +190,7 @@ impl Desk {
                         } else {
                             columns.to_string()
                         },
+                        108.,
                         |s, delta, _, _| {
                             let columns = &mut s.lib.shelf_options.waterfall_columns;
                             *columns = columns.saturating_add_signed(delta as isize).min(12);

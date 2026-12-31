@@ -1216,14 +1216,13 @@ impl Desk {
         if self.protected {
             return meta("Recover the library before changing records.", t).into_any_element();
         }
-        let mut panel = column().gap_2().w_full();
-        if !r.notice.is_empty() {
-            panel = panel.child(told(r.notice.clone(), t).text_color(rgb(if r.error {
-                t.coral
-            } else {
-                t.accent
-            })));
-        }
+        let mut panel = column().gap_2().w_full().child(
+            told(r.notice.clone(), t)
+                .w_full()
+                .min_h(px(19.))
+                .when(r.busy, |d| d.truncate())
+                .text_color(rgb(if r.error { t.coral } else { t.accent })),
+        );
         if r.busy {
             return panel.into_any_element();
         }

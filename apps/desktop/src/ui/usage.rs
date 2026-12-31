@@ -263,8 +263,11 @@ impl Desk {
     }
 
     fn look(&self, section: Section, cx: &Context<Self>) -> AnyElement {
+        let slot = row().w(px(92.)).h(px(40.)).flex_none().justify_end();
         if self.usage.pending.contains_key(&section) || self.usage.submitting() {
-            return meta("Loading…", self.theme()).into_any_element();
+            return slot
+                .child(meta("Loading…", self.theme()).truncate())
+                .into_any_element();
         }
         let label = if self.usage.errors.contains_key(&section) {
             "Retry"
@@ -273,13 +276,14 @@ impl Desk {
         } else {
             "Check"
         };
-        self.button(
+        slot.child(self.button(
             cx,
             format!("usage-{section:?}"),
             ButtonKind::Secondary,
             label,
             move |s, _, c| s.request_usage(section, Operation::Read, c),
-        )
+        ))
+        .into_any_element()
     }
 
     fn report(&self, section: Section) -> Option<&Report> {
@@ -320,19 +324,24 @@ impl Desk {
                 );
             }
             control = control
-                .child(
-                    div()
-                        .w(px(220.))
-                        .child(meter(quota.used as usize, quota.limit as usize, t)),
-                )
-                .child(meta(
-                    format!(
-                        "{} / {}",
-                        frame::grouped(quota.used as usize),
-                        frame::grouped(quota.limit as usize)
-                    ),
+                .child(div().w(px(126.)).min_w_0().child(meter(
+                    quota.used as usize,
+                    quota.limit as usize,
                     t,
-                ));
+                )))
+                .child(
+                    meta(
+                        format!(
+                            "{} / {}",
+                            frame::grouped(quota.used as usize),
+                            frame::grouped(quota.limit as usize)
+                        ),
+                        t,
+                    )
+                    .w(px(132.))
+                    .text_right()
+                    .truncate(),
+                );
         }
         column()
             .child(setting_row(
@@ -486,14 +495,15 @@ impl Desk {
             } else {
                 format!("{current} min")
             };
-            let every = self.stepper(cx, "usage-interval", value, move |s, delta, _, cx| {
-                let values: Vec<u16> = std::iter::once(0).chain(INTERVALS).collect();
-                let next = neighbor(&values, current, delta);
-                s.usage.pending.remove(&Section::Events);
-                s.lib.reminder_minutes = (next > 0).then_some(next);
-                s.schedule_usage(cx);
-                s.save();
-            });
+            let every =
+                self.sized_stepper(cx, "usage-interval", value, 104., move |s, delta, _, cx| {
+                    let values: Vec<u16> = std::iter::once(0).chain(INTERVALS).collect();
+                    let next = neighbor(&values, current, delta);
+                    s.usage.pending.remove(&Section::Events);
+                    s.lib.reminder_minutes = (next > 0).then_some(next);
+                    s.schedule_usage(cx);
+                    s.save();
+                });
             group = group.child(setting_row(
                 "Look every",
                 "Missed checks run once when Koma starts or unlocks",
