@@ -468,23 +468,65 @@ pub enum Review {
     Rejected,
 }
 
-/// One candidate mosaic on a page.
+/// One censored area on a page.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Region {
     pub id: u32,
+    /// The detector's own class name, such as `mosaic` or `bar`. Results saved before this
+    /// field existed hold mosaics only, so a missing name reads as [`Censor::Mosaic`].
+    #[serde(default = "default_class")]
+    pub class: String,
     /// Tight box in source pixels.
     pub bounds: Rect,
     /// Confidence in `0.0..=1.0`.
     pub score: f32,
-    /// Estimated mosaic cell size in source pixels.
+    /// Estimated mosaic cell size in source pixels; `0.0` for a censor that has no cells.
     pub cell: f32,
     pub mask: Mask,
     pub review: Review,
 }
 
+fn default_class() -> String {
+    Censor::Mosaic.class().to_owned()
+}
+
 impl Region {
     pub fn accepted(&self) -> bool {
         matches!(self.review, Review::Auto | Review::Accepted)
+    }
+
+    /// What kind of censor hid this area, when Koma knows the name.
+    pub fn censor(&self) -> Option<Censor> {
+        Censor::from_class(&self.class)
+    }
+}
+
+/// The kinds of censor the pinned detectors name. A detector that reports another name
+/// leaves [`Region::censor`] as `None`; Koma neither guesses nor invents a kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Censor {
+    /// Pixelation: the area is replaced by a grid of averaged blocks.
+    Mosaic,
+    /// A solid or translucent bar laid over the area.
+    Bar,
+}
+
+impl Censor {
+    /// The class name the detectors use.
+    pub fn class(self) -> &'static str {
+        match self {
+            Censor::Mosaic => "mosaic",
+            Censor::Bar => "bar",
+        }
+    }
+
+    /// Reads a detector class name.
+    pub fn from_class(name: &str) -> Option<Self> {
+        match name {
+            "mosaic" => Some(Censor::Mosaic),
+            "bar" => Some(Censor::Bar),
+            _ => None,
+        }
     }
 }
 

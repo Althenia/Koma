@@ -1,8 +1,9 @@
 //! Mosaic detection results from Koma's runtime detector, in source coordinates.
 //!
 //! Detection runs a pinned segmentation model in the desktop runtime. This module reads the
-//! runtime's JSON and per-region mask PNGs, keeps only the `mosaic` class, and classifies each
-//! region as Auto (processed without asking), Pending (queued for review) or dropped by score.
+//! runtime's JSON and per-region mask PNGs, keeps every class the detector names as a censor,
+//! and classifies each region as Auto (processed without asking), Pending (queued for review)
+//! or dropped by score.
 
 use crate::{DetectSettings, Error, Mask, PageMasks, Raster, Rect, Region, Result, Review};
 use serde::Deserialize;
@@ -14,8 +15,11 @@ pub const AUTO_SCORE: f32 = 0.95;
 /// Default score at or above which a region is offered for review.
 pub const REVIEW_SCORE: f32 = 0.85;
 
-/// The class reconstruction acts on. Bars and blurs are not mosaics.
+/// The class of a pixelated censor.
 pub const MOSAIC_CLASS: &str = "mosaic";
+/// The detector's null class: plain paper or a solid fill, not a censor of anything.
+/// A solid or translucent bar is named `bar`, which [`crate::Censor::from_class`] reads.
+pub const BACKGROUND_CLASS: &str = "background";
 
 /// Candidate mosaics found on one page.
 #[derive(Clone, Debug, PartialEq)]
@@ -49,14 +53,15 @@ impl Detection {
         PageMasks::new(self.width, self.height, self.regions)
     }
 
-    /// Mosaic regions from a `detect` result: at or above `settings.auto` they go to Auto, at
-    /// or above `settings.review` they wait for review, lower ones and other classes are
-    /// dropped. Highest score first.
+    /// Censored regions from a `detect` result: at or above `settings.auto` they go to Auto,
+    /// at or above `settings.review` they wait for review, lower ones are dropped. Every
+    /// class the detector names as a censor is kept, so a bar is rebuilt like a mosaic; only
+    /// the detector's null `background` class is dropped. Highest score first.
     pub fn from_model(output: &ModelOutput, settings: &DetectSettings) -> Result<Self> {
         let mut found: Vec<&ModelRegion> = output
             .regions
             .iter()
-            .filter(|r| r.class == MOSAIC_CLASS && r.score >= settings.review)
+            .filter(|r| r.class != BACKGROUND_CLASS && r.score >= settings.review)
             .filter(|r| !r.mask.is_empty())
             .collect();
         found.sort_by(|a, b| b.score.total_cmp(&a.score));
@@ -65,6 +70,7 @@ impl Detection {
             .enumerate()
             .map(|(id, r)| Region {
                 id: id as u32,
+                class: r.class.clone(),
                 bounds: r.mask.bounds().unwrap_or(r.bounds),
                 score: r.score,
                 cell: 0.0,

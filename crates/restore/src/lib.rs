@@ -34,7 +34,7 @@ pub use export::{ExportItem, ExportReport, ExportTarget};
 pub use geometry::Rect;
 pub use job::{Job, JobId, JobState, Priority, Queue};
 pub use key::{PageId, Revisions, VariantKey, digest};
-pub use mask::{Mask, MaskEdit, PageMasks, Region, Review, Shape};
+pub use mask::{Censor, Mask, MaskEdit, PageMasks, Region, Review, Shape};
 pub use raster::{Layout, Plane, Raster};
 pub use recipe::{
     Context, DeblurSettings, Defaults, DetectSettings, Op, Preset, Recipe, ReconstructSettings,

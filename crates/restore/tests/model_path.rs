@@ -68,21 +68,45 @@ fn model_regions_become_auto_review_or_dropped_by_score() {
     assert_eq!(out.regions.len(), 4, "every class and score is read");
     let d = Detection::from_model(&out, &settings()).unwrap();
     assert_eq!((d.width, d.height), (W, H));
-    // Only mosaics count, highest score first; the 0.1 one is dropped.
+    // Every censor class counts, highest score first; the 0.1 one is dropped.
     let got: Vec<(f32, Review)> = d.regions.iter().map(|r| (r.score, r.review)).collect();
-    assert_eq!(got, vec![(0.9, Review::Auto), (0.5, Review::Pending)]);
+    assert_eq!(
+        got,
+        vec![
+            (0.95, Review::Auto),
+            (0.9, Review::Auto),
+            (0.5, Review::Pending)
+        ]
+    );
     let ids: Vec<u32> = d.regions.iter().map(|r| r.id).collect();
-    assert_eq!(ids, vec![0, 1]);
+    assert_eq!(ids, vec![0, 1, 2]);
+    // The detector's own class name travels with each region.
+    let kinds: Vec<(&str, Option<Censor>)> = d
+        .regions
+        .iter()
+        .map(|r| (r.class.as_str(), r.censor()))
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![
+            ("bar", Some(Censor::Bar)),
+            ("mosaic", Some(Censor::Mosaic)),
+            ("mosaic", Some(Censor::Mosaic)),
+        ]
+    );
     // Masks sit at their bounds in page pixels and keep their shape.
-    let auto = &d.regions[0];
+    let auto = &d.regions[1];
     assert_eq!(auto.bounds, Rect::new(4, 8, 24, 32));
     assert_eq!(auto.mask.bounds(), Some(Rect::new(4, 8, 24, 32)));
     assert!(auto.mask.get(4 + 12, 8 + 16), "centre is inside");
     assert!(!auto.mask.get(4, 8), "corner of the box is outside");
     assert!(!auto.mask.get(3, 20), "nothing outside the box");
-    // Auto reconstructs only the Auto region.
+    // Auto reconstructs both Auto regions, the bar and the mosaic.
     let accepted = d.accepted();
-    assert_eq!(accepted.area(), auto.mask.area());
+    let mut want = Mask::empty(W, H);
+    want.union_with(&d.regions[0].mask);
+    want.union_with(&auto.mask);
+    assert_eq!(accepted.area(), want.area());
     let masks = d.into_masks();
     assert_eq!(masks.pending().len(), 1);
 }
@@ -97,7 +121,7 @@ fn a_page_with_no_regions_is_clean_and_reconstructs_nothing() {
 }
 
 #[test]
-fn only_bars_or_low_scores_leave_the_page_clean() {
+fn a_page_censored_only_with_bars_is_no_longer_clean() {
     let dir = tempfile::tempdir().unwrap();
     let path = write_result(
         dir.path(),
@@ -107,7 +131,28 @@ fn only_bars_or_low_scores_leave_the_page_clean() {
         ],
     );
     let d = Detection::from_model(&ModelOutput::read(&path).unwrap(), &settings()).unwrap();
+    assert!(!d.is_clean(), "a bar hides the page like a mosaic does");
+    assert_eq!(d.regions.len(), 1, "the 0.29 mosaic is below review");
+    assert_eq!(d.regions[0].class, "bar");
+    assert_eq!(d.regions[0].censor(), Some(Censor::Bar));
+    assert_eq!(d.regions[0].review, Review::Auto);
+    assert!(!d.accepted().is_empty(), "Auto rebuilds the bar");
+}
+
+#[test]
+fn low_scores_and_the_null_class_leave_the_page_clean() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write_result(
+        dir.path(),
+        &[
+            ("mosaic", 0.29, Rect::new(10, 10, 30, 8)),
+            ("bar", 0.29, Rect::new(50, 20, 20, 20)),
+            ("background", 0.99, Rect::new(60, 40, 20, 20)),
+        ],
+    );
+    let d = Detection::from_model(&ModelOutput::read(&path).unwrap(), &settings()).unwrap();
     assert!(d.is_clean());
+    assert!(d.into_masks().nothing_accepted());
 }
 
 #[test]

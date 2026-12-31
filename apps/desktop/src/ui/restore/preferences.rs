@@ -134,8 +134,8 @@ impl Desk {
             t,
         ));
         for (idx, (feature, label)) in [
-            (Feature::Detect, "Finding mosaics"),
-            (Feature::Decensor, "Rebuilding mosaics"),
+            (Feature::Detect, "Finding censored areas"),
+            (Feature::Decensor, "Rebuilding censored areas"),
             (Feature::Deblur, "Removing blur"),
             (Feature::Upscale, "Enlarging 2× and 4×"),
         ]

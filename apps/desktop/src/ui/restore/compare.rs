@@ -4,7 +4,7 @@
 use super::*;
 use koma_desktop::restore::pipeline::Variant;
 use koma_desktop::restore_lens::{Lens, Ticket, Zoom};
-use koma_restore::{ExportTarget, MaskEdit, PageMasks, Region, Review, Shape};
+use koma_restore::{Censor, ExportTarget, MaskEdit, PageMasks, Region, Review, Shape};
 use std::{cell::Cell, rc::Rc};
 
 const HEADER: f32 = 56.;
@@ -238,7 +238,7 @@ impl Desk {
             return;
         };
         let Some(masks) = c.masks.as_mut() else {
-            c.message = "Find mosaics on this page first, then correct the mask.".into();
+            c.message = "Find censored areas on this page first, then correct the mask.".into();
             return;
         };
         if masks.edit(edit) {
@@ -297,7 +297,7 @@ impl Desk {
             return;
         };
         let Some(masks) = c.masks.clone() else {
-            c.message = "Find mosaics on this page first, then correct the mask.".into();
+            c.message = "Find censored areas on this page first, then correct the mask.".into();
             return;
         };
         if let Some(text) = blocked {
@@ -1001,16 +1001,19 @@ impl Desk {
         let mut uncertain = column();
         for r in &pending {
             let id = r.id;
+            // Name the censor the detector saw, so a person can judge it without opening the page.
+            let template = match r.censor() {
+                Some(Censor::Mosaic) => self.tr("Uncertain mosaic area, {score}%"),
+                Some(Censor::Bar) => self.tr("Uncertain bar area, {score}%"),
+                None => self.tr("Uncertain area, {score}%"),
+            };
             uncertain = uncertain.child(
                 column()
                     .w_full()
                     .py(px(4.))
-                    .child(
-                        div().truncate().text_color(rgb(t.second)).child(
-                            self.tr("Uncertain area, {score}%")
-                                .replace("{score}", &((r.score * 100.).round() as u32).to_string()),
-                        ),
-                    )
+                    .child(div().truncate().text_color(rgb(t.second)).child(
+                        template.replace("{score}", &((r.score * 100.).round() as u32).to_string()),
+                    ))
                     .child(
                         row()
                             .gap(px(12.))

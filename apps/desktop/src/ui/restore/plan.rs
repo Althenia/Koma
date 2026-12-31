@@ -76,8 +76,8 @@ impl Step {
     /// The name shown on the switch.
     pub fn label(self) -> &'static str {
         match self {
-            Step::Detect => "Find mosaics",
-            Step::Reconstruct => "Rebuild mosaic areas",
+            Step::Detect => "Find censored areas",
+            Step::Reconstruct => "Rebuild censored areas",
             Step::Deblur => "Remove blur",
             Step::Upscale => "Enlarge",
         }
@@ -86,7 +86,7 @@ impl Step {
     /// One line under the switch.
     pub fn hint(self) -> &'static str {
         match self {
-            Step::Detect => "Marks mosaic areas without changing the page",
+            Step::Detect => "Marks mosaic and bar areas without changing the page",
             Step::Reconstruct => "Generated detail is an approximation, not the original",
             Step::Deblur => "Sharpens motion and focus blur",
             Step::Upscale => "Redraws the page at a larger size",
@@ -94,8 +94,8 @@ impl Step {
     }
 }
 
-/// Turns one step on or off and keeps the recipe consistent: rebuilding needs mosaics to be
-/// found first, so switching it on finds them too and switching finding off stops rebuilding.
+/// Turns one step on or off and keeps the recipe consistent: rebuilding needs censored areas
+/// to be found first, so switching it on finds them too and switching finding off stops rebuilding.
 pub fn toggle(recipe: &Recipe, step: Step, on: bool) -> Recipe {
     let mut r = recipe.clone();
     match step {
@@ -263,8 +263,8 @@ pub fn features(recipe: &Recipe) -> Vec<Feature> {
     f
 }
 
-/// The recipe as it runs on a computer that can or can't rebuild mosaics. Without rebuilding,
-/// mosaics are still found, so the person can review them.
+/// The recipe as it runs on a computer that can or can't rebuild censored areas. Without
+/// rebuilding, they are still found, so the person can review them.
 pub fn runnable(recipe: &Recipe, can_rebuild: bool) -> Recipe {
     if can_rebuild {
         recipe.clone()
@@ -273,7 +273,7 @@ pub fn runnable(recipe: &Recipe, can_rebuild: bool) -> Recipe {
     }
 }
 
-/// The runtime parts worth installing on a computer that can or can't rebuild mosaics.
+/// The runtime parts worth installing on a computer that can or can't rebuild censored areas.
 pub fn installable(features: &[Feature], can_rebuild: bool) -> Vec<Feature> {
     features
         .iter()

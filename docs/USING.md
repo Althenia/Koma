@@ -55,17 +55,17 @@ Pages turn with a page flip. Click or tap either side, use the arrow keys, Page 
 
 ## Enhance pages
 
-Koma can find mosaics, rebuild them, remove blur and enlarge pages, all on this computer. Only books whose pages are on the device can be enhanced: local books and downloaded ones. Pages are never uploaded.
+Koma can find censored areas, rebuild them, remove blur and enlarge pages, all on this computer. Only books whose pages are on the device can be enhanced: local books and downloaded ones. Pages are never uploaded.
 
 - **From the reader**, open **This page** (O) and choose **Enhance…**. Pick this page, the pages on screen or the whole book.
 - **From a book**, open its menu and choose **Enhance…** for the whole book.
 - **From the Library**, Cmd-click (Ctrl-click on Windows) books, Shift-click a run, or press X on the selected cover, then choose **Enhance…** in the bar at the bottom. Esc clears the choice.
 
-**Auto** finds mosaics and rebuilds the ones it is confident about. Turn steps on or off yourself, including **Remove blur**, or choose **Only find mosaics, change no pixels**. Before you start, the sheet shows the steps in order, the page count, the space the results take and the graphics device. **Remember for this book** keeps the recipe for that book; **Use for all books** makes it the default.
+**Auto** finds censored areas and rebuilds the ones it is confident about. Turn steps on or off yourself, including **Remove blur**, or choose **Only find censored areas, change no pixels**. Before you start, the sheet shows the steps in order, the page count, the space the results take and the graphics device. **Remember for this book** keeps the recipe for that book; **Use for all books** makes it the default.
 
 The first time, Koma downloads its own runtime and models into its own folder and shows the size, progress, **Pause**, **Resume** and **Stop setup**. You can keep reading. The pages you asked for continue by themselves when setup is done. Downloads lists enhancing work with Pause, Resume, Retry failed, Compare and Stop.
 
-Rebuilt areas are generated. They approximate what the mosaic hid and are labeled that way.
+Rebuilt areas are generated. They approximate what the censor hid and are labeled that way.
 
 ### Compare and correct
 

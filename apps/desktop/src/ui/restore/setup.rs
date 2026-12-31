@@ -61,8 +61,8 @@ impl Desk {
                 .wanted
                 .iter()
                 .map(|f| match f {
-                    Feature::Detect => self.tr("Finding mosaics"),
-                    Feature::Decensor => self.tr("Rebuilding mosaics"),
+                    Feature::Detect => self.tr("Finding censored areas"),
+                    Feature::Decensor => self.tr("Rebuilding censored areas"),
                     Feature::Deblur => self.tr("Removing blur"),
                     Feature::Upscale => self.tr("Enlarging 2× and 4×"),
                 })

@@ -3,12 +3,37 @@ use koma_restore::*;
 fn region(id: u32, rect: Rect, review: Review) -> Region {
     Region {
         id,
+        class: "mosaic".into(),
         bounds: rect,
         score: 0.9,
         cell: 12.0,
         mask: Mask::from_rect(200, 100, rect),
         review,
     }
+}
+
+#[test]
+fn a_region_saved_without_a_class_reads_back_as_a_mosaic() {
+    // Results saved before regions carried a class hold mosaics only.
+    let saved = region(0, Rect::new(10, 10, 30, 20), Review::Auto);
+    let mut value: serde_json::Value =
+        serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
+    assert!(value.get("class").is_some(), "the class is saved");
+    value.as_object_mut().unwrap().remove("class");
+    let back: Region = serde_json::from_value(value).unwrap();
+    assert_eq!(back.class, "mosaic");
+    assert_eq!(back.censor(), Some(Censor::Mosaic));
+    assert_eq!(back, saved);
+}
+
+#[test]
+fn an_unrecognised_class_is_kept_and_not_guessed() {
+    let mut r = region(0, Rect::new(10, 10, 30, 20), Review::Auto);
+    r.class = "whiteout".into();
+    assert_eq!(r.censor(), None);
+    let back: Region = serde_json::from_str(&serde_json::to_string(&r).unwrap()).unwrap();
+    assert_eq!(back.class, "whiteout");
+    assert_eq!(back.censor(), None);
 }
 
 #[test]

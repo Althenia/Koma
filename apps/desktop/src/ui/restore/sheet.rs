@@ -108,7 +108,7 @@ impl Desk {
         let auto = r.preset == Preset::Auto;
         let mut area = column().child(setting_row(
             "Auto",
-            "Finds mosaics and rebuilds the confident ones",
+            "Finds censored areas and rebuilds the confident ones",
             self.button(
                 cx,
                 "restore-auto",
@@ -202,7 +202,7 @@ impl Desk {
         area.child(div().pt(px(10.)).child(self.check(
             cx,
             "restore-detect-only",
-            "Only find mosaics, change no pixels",
+            "Only find censored areas, change no pixels",
             only,
             move |s, _, _| {
                 s.edit_sheet(|sheet| {
@@ -298,7 +298,7 @@ impl Desk {
                     div()
                         .pt(px(6.))
                         .text_color(rgb(t.amber))
-                        .child(self.tr("Rebuilt areas are generated. They approximate what the mosaic hid and are labeled in the comparison view.")),
+                        .child(self.tr("Rebuilt areas are generated. They approximate what the censor hid and are labeled in the comparison view.")),
                 )
             })
     }
@@ -306,8 +306,8 @@ impl Desk {
     fn sheet_actions(&self, sheet: &Sheet, cx: &Context<Self>) -> Div {
         let pages = self.sheet_pages(sheet);
         let go = match (plan::detect_only(&self.runnable(&sheet.recipe)), pages == 1) {
-            (true, true) => self.tr("Find mosaics on 1 page"),
-            (true, false) => self.tr("Find mosaics on {n} pages"),
+            (true, true) => self.tr("Find censored areas on 1 page"),
+            (true, false) => self.tr("Find censored areas on {n} pages"),
             (false, true) => self.tr("Enhance 1 page"),
             (false, false) => self.tr("Enhance {n} pages"),
         }

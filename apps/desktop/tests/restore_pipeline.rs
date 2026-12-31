@@ -222,6 +222,7 @@ fn square_masks(rect: Rect, review: Review) -> PageMasks {
         H,
         vec![Region {
             id: 1,
+            class: "mosaic".into(),
             bounds: rect,
             score: 0.9,
             cell: 8.,
@@ -576,7 +577,7 @@ fn work_that_needs_a_missing_model_waits_while_ready_steps_run() {
 }
 
 #[test]
-fn detect_then_reconstruct_rebuilds_only_auto_mosaic_regions() {
+fn detect_then_reconstruct_rebuilds_only_auto_regions_of_every_class() {
     let w = world(&[("book", 1)]);
     let auto_rect = Rect::new(24, 32, 20, 20);
     let pending_rect = Rect::new(60, 12, 16, 16);
@@ -596,18 +597,31 @@ fn detect_then_reconstruct_rebuilds_only_auto_mosaic_regions() {
     assert!(matches!(recorded[1].0, Work::Reconstruct { .. }));
     drop(recorded);
     let masks = w.pipeline.masks("book", 1).expect("saved masks");
-    assert_eq!(masks.regions().len(), 2, "bar class is dropped");
+    assert_eq!(masks.regions().len(), 3, "a bar is kept like a mosaic");
     assert_eq!(masks.pending().len(), 1);
+    let regions = masks.regions();
+    let kept: Vec<(&str, Review)> = regions
+        .iter()
+        .map(|r| (r.class.as_str(), r.review))
+        .collect();
+    assert!(
+        kept.contains(&("bar", Review::Auto)),
+        "a confident bar is rebuilt without asking: {kept:?}"
+    );
     let v = w.pipeline.variants("book", 1);
     assert_eq!(v.len(), 1);
     let original = image::load_from_memory(&page_png(1)).unwrap().to_rgb8();
     let result = image::open(&v[0].path).unwrap().to_rgb8();
     let feather = Recipe::auto().reconstruct.unwrap().feather;
-    let grown = koma_restore::composite::grown(&Mask::from_rect(W, H, auto_rect), feather);
+    let mut grown = koma_restore::composite::grown(&Mask::from_rect(W, H, auto_rect), feather);
+    grown.union_with(&koma_restore::composite::grown(
+        &Mask::from_rect(W, H, bar_rect),
+        feather,
+    ));
     for (x, y, px) in result.enumerate_pixels() {
         if !grown.get(x, y) {
             assert_eq!(px, original.get_pixel(x, y), "outside auto mask at {x},{y}");
-        } else if auto_rect.contains(x, y) {
+        } else if auto_rect.contains(x, y) || bar_rect.contains(x, y) {
             assert_eq!(px.0, [128, 128, 128], "inside auto mask at {x},{y}");
         }
     }

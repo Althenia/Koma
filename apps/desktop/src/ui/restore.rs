@@ -459,10 +459,10 @@ impl Desk {
                 .replace("{found}", found)
                 .replace("{needed}", needed),
             Fault::GpuTooOld { name } => self
-                .tr("{name} is too old for rebuilding mosaics. Enlarging and deblurring still run.")
+                .tr("{name} is too old for rebuilding censored areas. Enlarging and deblurring still run.")
                 .replace("{name}", name),
             Fault::DeviceTest => self.tr("The graphics device failed Koma's test, so it is not used.").into(),
-            Fault::ProcessorOnly => self.tr("Rebuilding mosaics would take hours on the processor, so it is off here.").into(),
+            Fault::ProcessorOnly => self.tr("Rebuilding censored areas would take hours on the processor, so it is off here.").into(),
             Fault::GraphicsMemory { available, needed } => self
                 .tr("Rebuilding needs {needed} of graphics memory; {available} is available.")
                 .replace("{needed}", &size(needed))
