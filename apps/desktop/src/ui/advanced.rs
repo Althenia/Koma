@@ -264,15 +264,26 @@ impl Desk {
             .when(open, |d| {
                 let panel = self
                     .popover(Some(width), self.menu(cx, format!("{id}-menu"), items))
-                    .absolute()
-                    .top(px(38.));
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(rgb(self.theme().rule))
+                    .overflow_hidden();
+                let anchor = if right {
+                    anchored().anchor(Anchor::TopRight)
+                } else {
+                    anchored().anchor(Anchor::TopLeft)
+                };
                 d.child(
-                    deferred(if right {
-                        panel.right_0()
-                    } else {
-                        panel.left_0()
-                    })
-                    .with_priority(2),
+                    div()
+                        .absolute()
+                        .top(px(38.))
+                        .w(px(0.))
+                        .when(right, |d| d.right_0())
+                        .when(!right, |d| d.left_0())
+                        .child(
+                            deferred(anchor.snap_to_window_with_margin(px(8.)).child(panel))
+                                .with_priority(3),
+                        ),
                 )
             })
             .into_any_element()

@@ -1302,18 +1302,18 @@ impl Desk {
             .flex_shrink_0()
             .gap(px(14.))
             .border_b_1()
-            .border_color(rgb(t.edge))
+            .border_color(rgb(t.rule))
             .child(Icon::Download.draw(22., t.ink))
             .child(
-                div()
-                    .id("import-title")
-                    .role(Role::Heading)
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(22.))
-                    .line_height(px(30.))
-                    .child(self.this_computer("Import from this Mac", "Import from this PC")),
+                heading(
+                    self.this_computer("Import from this Mac", "Import from this PC"),
+                    24.,
+                )
+                .id("import-title")
+                .role(Role::Heading)
+                .flex_1()
+                .min_w_0()
+                .truncate(),
             )
             .child(div().flex_shrink_0().text_color(rgb(t.second)).child(end))
     }

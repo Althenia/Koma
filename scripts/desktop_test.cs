@@ -246,7 +246,10 @@ sealed class DesktopTest : IDisposable {
         for (int i = 0; i < names.Length; ++i) {
             Key("1234567890"[i], true);
             switch (i) {
-                case 0: Control("home-section-0", ""); break;
+                case 0:
+                    Control("hero-details", "Book details");
+                    Control("home-sec-link-0", "");
+                    break;
                 case 1: Control("site-sign-in", ""); break;
                 case 2: Control("site-retry", ""); break;
                 case 3: Card(book, "Far Shore"); break;
@@ -255,6 +258,7 @@ sealed class DesktopTest : IDisposable {
                 case 6: ShelfTitle("Amber Ridge"); break;
                 case 7: ShelfTitle("Windward"); break;
                 case 8:
+                    if (logicalWidth < 1000) Invoke("settings-menu-toggle", "Choose section");
                     Invoke("settings-Appearance", "");
                     Control("theme-" + (dark ? 0 : 1), dark ? "Dark" : "Light");
                     break;
@@ -590,7 +594,7 @@ sealed class DesktopTest : IDisposable {
         var clock = new Stopwatch();
         for (int i = 0; i < 10; ++i) {
             Key('1', true);
-            Control("home-section-0", "");
+            Control("home-sec-link-0", "");
             Key('4', true);
             Card(book, "Far Shore");
             Key(0x24);
@@ -661,11 +665,14 @@ sealed class DesktopTest : IDisposable {
     void WholePage() {
         int expected = 0, shown = 0;
         Until(delegate {
-            expected = (int)Math.Round((height - 192 * GetDpiForWindow(window) / 96.0) * 600 / 900);
+            expected = (int)Math.Round((height - (64 + 104) * GetDpiForWindow(window) / 96.0) * 600 / 900);
             using (var image = Capture(Client())) {
                 if (image == null) return false;
-                shown = 0;
-                for (int x = 0; x < image.Width; ++x) if (!Near(image.GetPixel(x, image.Height / 2), 0x0a0b0f)) ++shown;
+                // Measure the contiguous page, not the turn arrows in the side margins.
+                int left = image.Width / 2, right = left, y = image.Height / 2;
+                while (left > 0 && !Near(image.GetPixel(left - 1, y), 0x090e0e)) --left;
+                while (right < image.Width && !Near(image.GetPixel(right, y), 0x090e0e)) ++right;
+                shown = right - left;
             }
             return Math.Abs(shown - expected) <= 4;
         }, "The reader's bars cover the page: ", () => shown + " px wide instead of " + expected);
@@ -1022,8 +1029,8 @@ sealed class DesktopTest : IDisposable {
             using (var image = Capture(client)) {
                 if (image == null || image.Size != bounds.Size || Client() != client) return false;
                 if (tab >= 0) {
-                    bool night = theme == "first" ? Count(image, bounds, 0x0d0e13) > Count(image, bounds, 0xf3f3f9) : dark;
-                    if (Count(image, bounds, night ? 0x0d0e13 : 0xf3f3f9) < 100) return false;
+                    bool night = theme == "first" ? Count(image, bounds, 0x101717) > Count(image, bounds, 0xf9f5eb) : dark;
+                    if (Count(image, bounds, night ? 0x101717 : 0xf9f5eb) < 100) return false;
                     double scale = GetDpiForWindow(window) / 96.0;
                     foreach (int place in Places) {
                         if (place != tab && !checkPlaces) continue;
@@ -1032,15 +1039,14 @@ sealed class DesktopTest : IDisposable {
                         var area = ClientBounds(item, client);
                         if (area.IsEmpty || !bounds.Contains(area) || area.Height < 24 || area.Bottom > 68 * scale) return false;
                         if (place != tab) continue;
-                        // Settings stands apart from the places and is marked in the accent color.
-                        int mark = place == 7 ? (night ? 0x73e3bd : 0x06614a) : night ? 0xf2f2fa : 0x191927;
+                        int mark = night ? 0x8ae6c6 : 0x095b49;
                         if (Ink(image, area, mark) < 18 * scale * scale) return false;
                     }
-                } else if (name == "palette" && Count(image, bounds, dark ? 0x181922 : 0xffffff) < 500) return false;
+                } else if (name == "palette" && Count(image, bounds, dark ? 0x1b2525 : 0xfffcf4) < 500) return false;
                 if (name == "loading" || name == "error") {
                     // A blank page in place of the picture, with its text at the lower left.
                     var panel = new Rectangle(width / 2 - 140, height / 2 - 10, 280, 200);
-                    if (Count(image, panel, 0x181922) < 1750 || Ink(image, panel, 0xf2f2fa) < 200) return false;
+                    if (Count(image, panel, 0x1b2525) < 1750 || Ink(image, panel, 0xfff9ee) < 200) return false;
                 }
                 if (illustration >= 0 && Count(image, bounds, illustration) < (tab == -1 ? 600 : 60)) return false;
                 CheckWindow();

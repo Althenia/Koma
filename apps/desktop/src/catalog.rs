@@ -14,6 +14,18 @@ pub use tabs::{CLOSED_TABS, KEPT_TABS, Tab, TabTitle};
 use window::Slice;
 pub use window::WindowPage;
 
+/// Whether a saved tab holds no query, feed, filters, or pagination state.
+/// Matches `Strip::remember`'s rule so the UI shows the reopen button only when
+/// closing a tab actually records it on the closed stack.
+pub fn is_blank_saved_tab(site: Site, saved: &koma_domain::SavedTab) -> bool {
+    let blank = koma_domain::SavedTab {
+        query: Search::new(site).query,
+        size: saved.size,
+        ..koma_domain::SavedTab::default()
+    };
+    saved == &blank
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum SourceState {
     #[default]
@@ -1132,5 +1144,35 @@ pub fn age_days(age: &str) -> Option<i64> {
         "d" => Some(count),
         "m" => Some(count * 30),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use koma_domain::{SavedTab, TabFeed};
+
+    #[test]
+    fn blank_saved_tab_matches_strip_remember_rule() {
+        for site in [Site::Ex, Site::Nh] {
+            let blank = SavedTab {
+                query: Search::new(site).query,
+                size: 50,
+                ..SavedTab::default()
+            };
+            assert!(is_blank_saved_tab(site, &blank));
+
+            let mut with_text = blank.clone();
+            with_text.query.text = "pepper".into();
+            assert!(!is_blank_saved_tab(site, &with_text));
+
+            let mut with_feed = blank.clone();
+            with_feed.feed = TabFeed::Favorites;
+            assert!(!is_blank_saved_tab(site, &with_feed));
+
+            let mut with_cursor = blank.clone();
+            with_cursor.cursor = Some("next".into());
+            assert!(!is_blank_saved_tab(site, &with_cursor));
+        }
     }
 }

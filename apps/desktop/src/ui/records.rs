@@ -1079,8 +1079,10 @@ impl Desk {
             );
             panel = panel.child(
                 row()
+                    .flex_wrap()
                     .justify_between()
-                    .h(px(56.))
+                    .min_h(px(56.))
+                    .py(px(6.))
                     .child(chosen)
                     .child(meta(status, t)),
             );

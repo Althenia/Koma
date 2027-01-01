@@ -1103,7 +1103,7 @@ impl Desk {
         if c.variants.is_empty() && pending.is_empty() {
             list = list.child(meta(
                 if c.masks.is_some() {
-                    "Decensor generates a preview for the marked areas. The original stays unchanged."
+                    "Decen generates a preview for the marked areas. The original stays unchanged."
                 } else {
                     "No result for this page yet. Enhance it from the reader."
                 },
@@ -1228,9 +1228,9 @@ impl Desk {
                         ButtonKind::Primary,
                         Icon::Refresh,
                         if c.decensor.is_some() {
-                            "Decensoring…"
+                            "Running Decen…"
                         } else {
-                            "Decensor (R)"
+                            "Decen (R)"
                         },
                         |s, _, cx| s.rerun(cx),
                     )),

@@ -1,6 +1,6 @@
 use koma_desktop::book::{
     BookTab, DownloadStep, Facts, TAG_SEARCHES, disk_size, download_step, height, link_label,
-    links, opens_menu, page_span,
+    links, opens_menu, page_span, read_label,
 };
 use koma_domain::Site;
 use std::fs;
@@ -25,9 +25,18 @@ fn design() -> Facts<'static> {
 #[test]
 fn each_site_offers_the_links_its_books_can_serve() {
     use BookTab::*;
-    assert_eq!(links(Site::Ex), [Pages, Download, Comments, Versions, Rate]);
-    assert_eq!(links(Site::Nh), [Pages, Download, Comments, Versions]);
-    assert_eq!(links(Site::Local), [Pages, Rate]);
+    assert_eq!(
+        links(Site::Ex),
+        [Pages, Overview, Download, Comments, Versions, Rate]
+    );
+    assert_eq!(
+        links(Site::Nh),
+        [Pages, Overview, Download, Comments, Versions]
+    );
+    assert_eq!(links(Site::Local), [Pages, Overview, Rate]);
+    assert_eq!(read_label(false, None, english), "Read online");
+    assert_eq!(read_label(true, None, english), "Read");
+    assert_eq!(read_label(false, Some(4), english), "Read on from 4");
 }
 
 #[test]

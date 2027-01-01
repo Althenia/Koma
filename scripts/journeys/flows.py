@@ -4,6 +4,7 @@ import json
 import pathlib
 import plistlib
 import shutil
+import struct
 import subprocess
 import time
 
@@ -11,8 +12,8 @@ from app import KEYS, SIZES, DeadRoute, Releases, Sites, World, bundle, end, pic
 
 ALL = []
 DEBUG = None
-VERSION = "0.4.0-beta.1"
-NEWER = "0.4.0-beta.2"
+VERSION = "0.4.0-beta.2"
+NEWER = "0.4.0-beta.3"
 TITLE = 32
 BAR = 68
 NARROW = 1000
@@ -76,6 +77,7 @@ def ai_starts_from_books_and_keeps_setup_separate_from_downloads(work, binary, v
         world.press("setup-cancel")
         world.press("enhance-cancel-1")
         world.until(lambda: not world.find("enhance-cancel-1"), "batch not cancelled")
+        world.press("ai-shelf")
         world.press("ai-library")
         world.until(lambda: card(world), "AI does not open the library")
         world.key("alt+left")
@@ -199,6 +201,8 @@ def labels_are_whole_where_there_is_room_in_every_language(work, binary, views):
 def saved_books_are_counted_and_shown_as_finished(work, binary, views):
     with opened(work, binary) as (world, _):
         world.key("cmd+5")
+        world.press("state-all")
+        world.resize(1366, 960)
         rows = {n["id"] for n in world.until(lambda: world.find("inspect-*"), "no saved book is listed")}
 
         def count(name):
@@ -212,6 +216,7 @@ def saved_books_are_counted_and_shown_as_finished(work, binary, views):
         world.press("state-Finished")
         world.settle()
         assert {n["id"] for n in world.find("inspect-*")} == rows, "Finished hides the saved books"
+        assert world.find("offline-*") and world.find("download-decen-*"), "completed books lack direct actions"
         world.press("state-Paused")
         world.until(lambda: not world.find("inspect-*"), "Paused shows finished books")
         assert count("state-Finished") == len(rows), "a chosen state changes the other counts"
@@ -391,6 +396,11 @@ def an_update_is_found_stopped_put_off_and_installed(work, binary, views):
         world.capture(views / "update-found.png")
         world.press("updates-install")
         world.until(lambda: "/stored" in releases.seen and world.find("updates-stop"), "no download to stop", 60)
+        world.press("updates-pause")
+        assert world.find("updates-resume") and version() == VERSION
+        world.press("updates-resume")
+        assert world.find("updates-pause") and releases.seen.count("/stored") == 1
+        world.press("updates-pause")
         world.press("updates-stop")
         world.until(lambda: world.find("updates-install"), "Stop does not give the offer back", 30)
         assert version() == VERSION, "a stopped download changed the app"
@@ -505,8 +515,31 @@ def the_top_bar_hides_and_comes_back_as_chosen(work, binary, views):
 
 
 @flow
+def bookmarks_reopen_an_exact_page_independently_of_progress(work, binary, views):
+    with opened(work, binary, reduced_motion=False, reader=dict(immersive=False)) as (world, _):
+        url = world.url(2)
+        world.key("cmd+4")
+        world.press(f"book-*-{url}")
+        world.press("detail-read")
+        world.press("reader-bookmark")
+        world.until(lambda: world.profile().get("bookmarks", {}).get(url) == [2], "bookmark not persisted")
+        world.press("reader-right")
+        world.until(lambda: world.profile()["progress"][url] != 2, "page did not advance")
+        world.stop()
+        world.start()
+        world.key("cmd+4")
+        world.press("shelf-bookmarks")
+        world.capture(views / "bookmarks.png")
+        world.press("bm-open-*-2")
+        world.until(lambda: world.profile()["progress"][url] == 2, "bookmark opened the last read page")
+        world.press("reader-bookmark")
+        world.until(lambda: url not in world.profile()["bookmarks"], "bookmark was not removed")
+
+
+@flow
 def the_reader_turns_pages_by_its_buttons(work, binary, views):
-    with opened(work, binary) as (world, _):
+    # Saves wait for five quiet seconds, longer than the immersive hide timer.
+    with opened(work, binary, reader=dict(immersive=False)) as (world, _):
         world.key("cmd+4")
         world.press(f"book-*-{world.url(0)}")
         world.press("detail-read")
@@ -617,7 +650,7 @@ def detections_open_for_decensor_before_a_preview_exists(work, binary, views):
             world.press("reader-decensor")
             assert world.find("compare-include-1") and not world.find("compare-accept")
             button = world.reveal("compare-rerun")
-            assert "Decensor (R)" in (button.get("title") or button.get("label") or "")
+            assert "Decen (R)" in (button.get("title") or button.get("label") or "")
             world.key("r")
             assert not world.find("setup-*") and not world.find("compare-version-*")
             world.until(lambda: world.coloured(views / f"decensor-review-{size[0]}.png"),
@@ -644,6 +677,7 @@ def check_book_start(world, book):
                 "not all 12 pages were queued", 15)
     jobs = json.loads(queue.read_text())["jobs"]
     assert len({j["batch"] for j in jobs}) == 1
+    assert jobs[0]["batch"] in json.loads((queue.parent / "batches.json").read_text())["automatic"]
     assert {j["page"]["book"] for j in jobs} == {book}
     assert sorted(j["page"]["index"] for j in jobs) == list(range(12))
     for job in jobs:
@@ -680,6 +714,66 @@ def seed_book_previews(queue):
 
 
 @flow
+def accepted_spreads_stay_visible_through_interrupted_turns(work, binary, views):
+    """Use known-colour local fixtures at the model boundary, never real pages."""
+    with opened(work, binary, reduced_motion=False,
+                reader=dict(immersive=False, flow="Spread", first_alone=False)) as (world, _):
+        url = world.url(2)
+        world.press(f"book-*-{url}")
+        world.press("detail-decensor")
+        queue = check_book_start(world, url)
+        world.stop()
+        saved = json.loads(queue.read_text())
+        sources = json.loads((queue.parent / "batches.json").read_text())["sources"]
+        entries = {}
+        for i, job in enumerate(saved["jobs"]):
+            image = png(600, 900, (34, 49)[i % 2])
+            variant = hashlib.sha256(image + bytes([i])).hexdigest()
+            key = dict(page=job["page"], source=sources[str(job["id"])], mask="fixture", seed=i,
+                       runtime="fixture", models=[], settings=[["Detect", "{}"], ["Reconstruct", "{}"]])
+            (queue.parent / "results" / "variants" / f"{variant}.png").write_bytes(image)
+            entries[variant] = dict(id=variant, key=key, kind="Accepted", bytes=len(image), width=600,
+                                    height=900, layout="Rgb", sha256=hashlib.sha256(image).hexdigest(), used=i + 1)
+            job["state"] = {"Done": {"variant": variant}}
+        (queue.parent / "results" / "index.json").write_text(json.dumps(dict(entries=entries, clock=len(entries), limit=None)))
+        queue.write_text(json.dumps(saved))
+        world.start()
+        world.resize(1366, 768)
+        world.press(f"book-*-{url}")
+        world.press("detail-read")
+        world.until(lambda: "Compare versions" in world.texts(), "accepted spread did not load")
+        assert world.find("reader-seek")[0]["value"] == 2
+        world.capture(views / "spread-start.png")
+        paths = []
+        for button in ("reader-right", "reader-left", "reader-right", "reader-left"):
+            node = world.reveal(button)
+            assert world.call(op="press", node=node["i"])["ok"]
+            expected = 4 if button == "reader-right" else 2
+            world.until(lambda: world.find("reader-seek")[0]["value"] == expected, "spread did not turn")
+            path = views / f"spread-turn-{len(paths)}.png"
+            world.capture(path)
+            paths.append(path)
+        world.settle()
+        assert world.find("reader-seek")[0]["value"] == 2
+        paths.append(views / "spread-settled.png")
+        world.capture(paths[-1])
+        for path in [views / "spread-start.png", *paths]:
+            bmp = world.root / "turn.bmp"
+            subprocess.run(["sips", "-Z", "360", "-s", "format", "bmp", str(path), "--out", str(bmp)],
+                           check=True, capture_output=True)
+            data = bmp.read_bytes()
+            start = struct.unpack_from("<I", data, 10)[0]
+            width, height = struct.unpack_from("<ii", data, 18)
+            height = abs(height)  # top-down BMPs have a negative row count
+            step = struct.unpack_from("<H", data, 28)[0] // 8
+            stride = (width * step + 3) // 4 * 4
+            for x in (width * 35 // 100, width * 65 // 100):
+                at = start + height // 2 * stride + x * step
+                blue, green, red = data[at:at + 3]
+                assert min(red, blue) > green + 40, (path.name, x, red, green, blue)
+
+
+@flow
 def decensor_book_keeps_the_whole_book_in_one_request(work, binary, views):
     for dark in (False, True):
         with opened(work, binary, dark=dark) as (world, _):
@@ -692,7 +786,7 @@ def decensor_book_keeps_the_whole_book_in_one_request(work, binary, views):
             assert world.find("menu-decensor-book")
             world.press("menu-enhance")
             world.press("restore-decensor")
-            assert "Decensor 12 pages" in world.texts()
+            assert "Decen 12 pages" in world.texts()
             assert not world.find("restore-step-*") and not world.find("restore-default")
             world.key("escape")
             world.press("detail-read")
@@ -701,10 +795,10 @@ def decensor_book_keeps_the_whole_book_in_one_request(work, binary, views):
             world.press("reader-enhance")
             world.press("restore-scope-2")
             world.press("restore-decensor")
-            assert "Decensor 12 pages" in world.texts() and not world.find("restore-step-*")
+            assert "Decen 12 pages" in world.texts() and not world.find("restore-step-*")
             world.capture(views / f"whole-book-{dark}.png")
             world.press("restore-scope-0")
-            assert "Decensor 1 page" in world.texts()
+            assert "Decen 1 page" in world.texts()
             world.press("restore-scope-2")
             world.press("restore-customize")
             assert world.find("restore-remember") and world.find("restore-default")
@@ -712,7 +806,7 @@ def decensor_book_keeps_the_whole_book_in_one_request(work, binary, views):
             world.press("restore-step-Upscale")
             assert world.find("restore-strength-*") and world.find("restore-scale-*")
             world.press("restore-customize")
-            assert not world.find("restore-step-*") and "Decensor 12 pages" in world.texts()
+            assert not world.find("restore-step-*") and "Decen 12 pages" in world.texts()
             world.press("restore-decensor")
             world.key("escape")
             assert not world.find("restore-run") and not world.find("setup-cancel")
@@ -728,6 +822,7 @@ def decensor_book_keeps_the_whole_book_in_one_request(work, binary, views):
             world.start()
             world.resize(*((1366, 768) if dark else (800, 600)))
             world.key("cmd+0")
+            world.press("ai-completed")
             world.until(lambda: world.find("enhance-use-1"), "finished previews cannot be used together")
             assert world.find("enhance-compare-1") and world.find("enhance-review-1") and world.find("enhance-retry-1")
             assert "Use 2 previews" in world.texts() and "1 page failed" in world.texts()
@@ -739,6 +834,7 @@ def decensor_book_keeps_the_whole_book_in_one_request(work, binary, views):
             world.stop()
             world.start()
             world.key("cmd+0")
+            world.press("ai-completed")
             world.until(lambda: world.find("enhance-review-1"), "review missing on restart")
             assert not world.find("enhance-use-1")
             world.press("enhance-compare-1")
@@ -749,18 +845,32 @@ def decensor_book_keeps_the_whole_book_in_one_request(work, binary, views):
 def pages_are_enhanced_from_the_reader_details_and_a_library_selection(work, binary, views):
     """Every way into enhancing, at the sizes the brief names, in both themes, mostly by keyboard.
     Setup starts for real and is stopped at once; no model runs here."""
+    def submitted(world, expected, stage):
+        queue = world.data / "Restoration" / "queue.json"
+        world.until(lambda: queue.is_file() and len(json.loads(queue.read_text())["jobs"]) >= len(expected),
+                    f"{stage}: missing jobs", 15)
+        jobs = json.loads(queue.read_text())["jobs"]
+        actual = [(job["page"]["book"], job["page"]["index"]) for job in jobs]
+        assert sorted(actual) == sorted(expected), f"{stage}: wrong books, missing or duplicate pages"
+        return jobs
+
     local = 2
     for dark in (True, False):
         theme = "dark" if dark else "light"
-        with opened(work, binary, dark=dark) as (world, _):
-            for width, height in ((1366, 768), (800, 600)):
-                size = "x".join(map(str, world.resize(width, height)))
+        for width, height in ((1366, 768), (800, 600)):
+            with opened(work, binary, dark=dark) as (world, _):
+                assert world.resize(width, height) == (width, height)
+                size = f"{width}x{height}"
+                book = world.url(local)
+                original = hashlib.sha256(pathlib.Path(book).read_bytes()).digest()
                 world.key("cmd+4")
                 world.press(f"book-*-{world.url(local)}")
                 world.press("detail-read")
                 open_local_page_menu(world)
                 world.press("reader-enhance")
                 world.until(lambda: world.find("restore-run"), "Enhance… opens no sheet")
+                world.press("restore-scope-0")
+                assert "Enhance 1 page" in world.texts()
                 assert not world.find("restore-step-*")
                 world.press("restore-customize")
                 for step in ("Detect", "Reconstruct", "Deblur", "Upscale"):
@@ -774,9 +884,21 @@ def pages_are_enhanced_from_the_reader_details_and_a_library_selection(work, bin
                 world.until(lambda: world.find("setup-cancel") or world.find("setup-done"),
                             "running with nothing installed does not offer setup", 15)
                 world.capture(views / f"enhance-setup-{size}-{theme}.png")
+                expected = [(book, 1)]  # reader resumes on page two, queue indices start at zero
+                assert submitted(world, expected, "Reader")[0]["recipe"]["upscale"]
                 if world.find("setup-cancel"):
                     world.press("setup-cancel")
                 world.press("reader-back")
+                world.press("detail-menu")
+                world.press("menu-enhance")
+                assert "Enhance 12 pages" in world.texts() and not world.find("restore-scope-*")
+                world.capture(views / f"enhance-details-{size}-{theme}.png")
+                world.press("restore-run")
+                world.until(lambda: world.find("setup-cancel"), "Details did not start setup")
+                expected.extend((book, i) for i in range(12))
+                jobs = submitted(world, expected, "Details")
+                assert len({job["batch"] for job in jobs}) == 2
+                world.press("setup-cancel")
                 world.key("escape")
                 world.key("cmd+5")
                 world.until(lambda: world.find("download-options"), "Downloads did not open")
@@ -789,20 +911,34 @@ def pages_are_enhanced_from_the_reader_details_and_a_library_selection(work, bin
                 for cancel in world.find("enhance-cancel-*"):
                     world.press(cancel["id"])
                 world.key("cmd+9")
+                if world.find("settings-menu-toggle"):
+                    world.press("settings-menu-toggle")
                 world.press("settings-Enhancement")
                 world.until(lambda: world.find("enhance-limit-*"), "Settings has no enhancement page")
                 world.capture(views / f"enhance-settings-{size}-{theme}.png")
                 world.key("cmd+4")
                 world.tab_to(f"book-*-{world.url(local)}")
                 world.key("x")
-                world.until(lambda: world.find("pick-enhance"), "X picks no book")
+                world.until(lambda: world.find("multi-enhance-btn"), "X picks no book")
                 world.capture(views / f"enhance-picked-{size}-{theme}.png")
-                world.press("pick-enhance")
+                world.press("multi-enhance-btn")
                 world.until(lambda: world.find("restore-close"), "the picked books open no sheet")
                 world.capture(views / f"enhance-books-{size}-{theme}.png")
+                assert "Enhance 12 pages" in world.texts() and not world.find("restore-scope-*")
                 world.key("escape")
                 world.key("escape")
-                assert not world.find("pick-enhance"), "Esc does not clear the picked books"
+                assert not world.find("multi-enhance-btn"), "Esc does not clear the picked books"
+                world.tab_to(f"book-*-{book}")
+                world.key("x")
+                world.press("multi-enhance-btn")
+                world.press("restore-run")
+                world.until(lambda: world.find("setup-cancel"), "Library selection did not start setup")
+                expected.extend((book, i) for i in range(12))
+                jobs = submitted(world, expected, "Library")
+                assert len({job["batch"] for job in jobs}) == 3
+                assert all(job["state"] == "Cancelled" for job in jobs[:13])
+                world.press("setup-cancel")
+                assert hashlib.sha256(pathlib.Path(book).read_bytes()).digest() == original
     return "pass", "no model ran: compare, accept and export need an installed runtime"
 
 
@@ -849,6 +985,42 @@ def command(world, typed, label):
     world.key("cmd+k")
     world.type(typed)
     world.press(f"command-{label}")
+
+
+@site_flow
+def closing_a_search_restores_the_previous_book_and_reopens_the_draft(work, views):
+    with stand_in(work, "cmd+3") as (world, _):
+        world.press("book-*-https://nhentai.net/g/1001/")
+        world.press("book-tab-Overview")
+        world.press("nh-new-tab")
+        world.key("cmd+f")
+        world.type("night")
+        world.key("enter")
+        world.until(lambda: world.find("nh-tab-close-1"), "second tab is missing")
+        world.press("nh-tab-close-1")
+        world.until(lambda: world.find("detail-read"), "the previous book was not restored")
+        assert world.find("book-tab-Overview")[0].get("value") is True, "the book subtab was lost"
+        world.press("nh-reopen-tab")
+        world.until(lambda: "night" in world.texts().lower(), "closed query was lost")
+        world.key("cmd+2")
+        assert "night" not in world.texts().lower(), "nhentai draft leaked across sources"
+        world.key("cmd+3")
+        world.until(lambda: "night" in world.texts().lower(), "site switch lost the draft")
+        world.capture(views / "restored-search.png")
+
+
+@site_flow
+def online_reading_leaves_the_download_queue_alone(work, views):
+    for chord in ("cmd+2", "cmd+3"):
+        with stand_in(work, chord) as (world, _):
+            before = world.profile().get("transfers", [])
+            world.press("result-read-*")
+            world.until(lambda: world.find("reader-bookmark"), "result did not enter the reader")
+            world.press("reader-back")
+            world.press("detail-read")
+            world.until(lambda: world.find("reader-bookmark"), "detail did not enter the reader")
+            assert world.profile().get("transfers", []) == before == []
+            world.capture(views / f"online-{chord}.png")
 
 
 @site_flow

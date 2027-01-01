@@ -114,6 +114,9 @@ impl Desk {
         if let Some(restored) = self.restored_image(g, p) {
             return Some(restored);
         }
+        if self.restored_pending(g, p) {
+            return None;
+        }
         let original = self.image(g, p)?;
         let sr = &self.reader.sr;
         if sr.preview

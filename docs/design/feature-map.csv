@@ -4,11 +4,20 @@ nav-3,,Sidebar,"Top bar, or Library, Shelf",library,,change,
 nav-11,,Enhancing in Downloads,"Top bar, AI",library,,see:ai-settings,
 ai-library,,Enhancing in Downloads,AI,library,cmd+0,change,
 ai-import,,Enhancing in Downloads,AI,library,cmd+0,change,
+ai-processing,,New,AI sections,library,cmd+0,see:ai-choose-book,
+ai-completed,,New,AI sections,library,cmd+0,see:ai-choose-book,
+ai-shelf,,New,AI sections,library,cmd+0;press:ai-processing,see:ai-library,
+downloads-queue,,New,Downloads sections,library,cmd+5;press:state-Finished,change,
+state-Finished,,New,Downloads sections,library,cmd+5,see:offline-*,
+state-Failed,,New,Downloads sections,library,cmd+5,change,
+download-decen-*,,New,Completed downloads,library,cmd+5;press:state-Finished,see:setup-cancel,
+reader-bookmark,,New,Reader header,library,press:*-{url0};press:detail-read;i,change,
+shelf-bookmarks,,New,Library sections,library,cmd+4,change,
 ai-settings,,Enhancement settings,AI,library,cmd+0,see:enhance-default-recipe,
 nav-7,,Sidebar,"Top bar, or Library, Shelf",library,,change,
 nav-0,,"Sidebar, Home","Top bar, Home",library,cmd+2,change,
 nav-2,,Sidebar,"Top bar, or Library, Shelf",library,,change,
-nav-4,shelf-history,Sidebar,"Top bar, or Library, Shelf",library,cmd+4,change,
+nav-4,shelf-recent,Sidebar,"Top bar, or Library, Shelf",library,cmd+4,change,
 nav-5,shelf-favorites,Sidebar,"Top bar, or Library, Shelf",library,cmd+4,change,
 nav-6,shelf-later,Sidebar,"Top bar, or Library, Shelf",library,cmd+4,change,
 nav-0,,Sidebar,"Top bar, or Library, Shelf",library,,change,
@@ -28,10 +37,10 @@ begin-discover,start-exhentai,First visit,"Home, first start",empty,cmd+1,change
 begin-sources,start-nhentai,First visit,"Home, first start",empty,cmd+1,change,
 explore-books,empty-exhentai,Empty shelf,"Library, empty",empty,cmd+4,change,
 import-books,empty-import,Empty shelf,"Library, Import folders",empty,cmd+4,change,
-read-feature-*,read-on,Home,Home rows,library,cmd+1,change,
-featured-details*,home-section-*,Home,Home rows,library,cmd+1,change,
+read-feature-*,hero-read,Home,Home rows,library,cmd+1,change,
+featured-details*,hero-details,Home,Home rows,library,cmd+1,change,
 home-refresh-*,command-Refresh Home,Home,Refresh Home in Commands; Ctrl+R or F5,library,cmd+1;cmd+k,change,
-see-*,home-section-*,Home,Home rows,library,cmd+1,change,
+see-*,home-sec-link-*,Home,Home rows,library,cmd+1,change,
 {scope}-*,book-*,Book card,Wall and book column,library,,see:detail-read,
 read-{scope}-*,read-*,Book card,Wall,library,,change,
 {scope}-tag-*,*-tag-*,Card tags,Wall,library,,change,
@@ -249,7 +258,7 @@ accept-confirm,,Confirm dialog,Confirm dialog,downloads,cmd+5;press:pick-shown;p
 inspect-*,,Task card,Downloads row,downloads,cmd+5,change,
 pick-*,,Task card,Downloads row,downloads,cmd+5,change,
 menu-*,-,Task card,Right click or the row menu,downloads,cmd+5,none,
-offline-*,,Task card,Downloads row,downloads,cmd+5,change,
+offline-*,,Task card,Downloads row,downloads,cmd+5;press:state-Finished,change,
 read-saved-*,offline-*,Task card,Downloads row,downloads,cmd+5,change,
 task-*,,Task actions,Downloads row and its menu,downloads,cmd+5;press:inspect-{url0},change,
 order-*,,Task actions,Downloads row and its menu,downloads,cmd+5;press:inspect-{url0},change,
@@ -316,8 +325,8 @@ preview-next,,Detail page,Opened book and its menu,library,press:*-{url0},change
 preview-stop-*,,Detail page,Opened book and its menu,library,press:*-{url0},change,
 preview-columns-*,menu-previews-*,Detail page,Book menu,library,press:*-{url0};press:detail-menu,change,
 preview-retry-*,,Detail page,Opened book and its menu,library,press:*-{url0},change,needs a page that fails to load
-detail-tag-*,,Detail page,Opened book and its menu,library,press:*-{url0},change,
-detail-tag-exclude-*,,Detail page,Being put back,library,press:*-{url0},change,
+detail-tag-*,,Detail page,Opened book and its menu,library,press:*-{url0};press:book-tab-Overview,change,
+detail-tag-exclude-*,,Detail page,Being put back,library,press:*-{url0};press:book-tab-Overview,change,
 detail-menu,,Detail page,"Opened book, More",library,press:*-{url1},change,
 detail-link,menu-copy-link,Detail page,Book menu,library,press:*-{url1};press:detail-menu,change,
 gallery-copy-*,menu-browser,Detail page,Book menu,library,press:*-{url1};press:detail-menu,change,
@@ -680,8 +689,8 @@ menu-decensor-book,,New,Book menu,library,cmd+4;press:book-*-{url2};press:detail
 reader-decensor-book,,New,Reader header,library,cmd+4;press:book-*-{url2};press:detail-read,see:setup-cancel,
 restore-customize,,New,Enhance sheet: Adjust steps,library,cmd+4;press:book-*-{url2};press:detail-read;key:o;press:reader-enhance,see:restore-step-Detect,
 restore-decensor,,New,Enhance sheet: Decensor,library,cmd+4;press:book-*-{url2};press:detail-read;key:o;press:reader-enhance,change,
-enhance-review-*,,New,AI jobs: Review pending areas,library,cmd+0,change,needs a mixed batch
-enhance-use-*,,New,AI jobs: Use previews,library,cmd+0,change,needs a completed decensor batch
+enhance-review-*,,New,AI jobs: Review pending areas,library,cmd+0;press:ai-completed,change,needs a mixed batch
+enhance-use-*,,New,AI jobs: Use previews,library,cmd+0;press:ai-completed,change,needs a completed decensor batch
 reader-enhance,,New,"Reader, This page, Enhance…",library,press:*-{url0};press:detail-read;key:o,change,
 reader-compare,,New,"Reader, This page, Compare with the original",library,press:*-{url0};press:detail-read;key:o,change,needs an enhanced page
 restore-scope,restore-scope-*,New,"Reader, Enhance sheet: This page, range or whole book",library,cmd+4;press:book-*-{url2};press:detail-read;key:o;press:reader-enhance,change,
@@ -699,19 +708,19 @@ restore-close,,New,"Enhance sheet over details or Library, Close",library,cmd+4;
 menu-enhance,,New,"Book menu, Enhance…",library,cmd+4;press:book-*-{url2};press:detail-menu,change,
 menu-enhanced,,New,"Book menu, Show enhanced pages",library,key:shift+f10,change,needs an enhanced page
 menu-revert,,New,"Book menu, Revert to originals",library,key:shift+f10,change,needs an enhanced page
-pick-enhance,,New,"Library, picked books bar, Enhance…",library,key:x,change,
+pick-enhance,multi-enhance-btn,New,"Library, picked books bar, Enhance…",library,key:x,change,
 pick-clear,,New,"Library, picked books bar, Clear",library,key:x,change,
 setup-close,,New,"Setting up enhancement, Close",library,,change,needs a first run that downloads the runtime
 setup-pause,,New,"Setting up enhancement, Pause",library,,change,needs a first run that downloads the runtime
 setup-resume,,New,"Setting up enhancement, Resume",library,,change,needs a paused or failed setup
 setup-cancel,,New,"Setting up enhancement, Stop setup",library,,change,needs a first run that downloads the runtime
 setup-done,,New,"Setting up enhancement, Done",library,,change,needs a finished setup
-enhance-setup,,New,"AI jobs, Show setup",library,cmd+0,change,needs a running setup
-enhance-pause-*,,New,"AI jobs, Pause",library,cmd+0,change,needs enhancing work
-enhance-resume-*,,New,"AI jobs, Resume",library,cmd+0,change,needs paused enhancing work
-enhance-retry-*,,New,"AI jobs, Retry failed",library,cmd+0,change,needs a failed page
-enhance-compare-*,,New,"AI jobs, Compare",library,cmd+0,change,needs an enhanced page
-enhance-cancel-*,,New,"AI jobs, Stop",library,cmd+0,change,needs enhancing work
+enhance-setup,,New,"AI jobs, Show setup",library,cmd+0;press:ai-processing,change,needs a running setup
+enhance-pause-*,,New,"AI jobs, Pause",library,cmd+0;press:ai-completed,change,needs enhancing work
+enhance-resume-*,,New,"AI jobs, Resume",library,cmd+0;press:ai-processing,change,needs paused enhancing work
+enhance-retry-*,,New,"AI jobs, Retry failed",library,cmd+0;press:ai-processing,change,needs a failed page
+enhance-compare-*,,New,"AI jobs, Compare",library,cmd+0;press:ai-completed,change,needs an enhanced page
+enhance-cancel-*,,New,"AI jobs, Stop",library,cmd+0;press:ai-processing,change,needs enhancing work
 settings-Enhancement,,New,"Settings, Enhancement",library,cmd+9,change,
 enhance-default-auto,,New,"Settings, Enhancement: Back to Auto",library,cmd+9;press:settings-Enhancement,change,needs a changed default recipe
 enhance-forget-books,,New,"Settings, Enhancement: Forget book recipes",library,cmd+9;press:settings-Enhancement,change,needs a book with its own recipe

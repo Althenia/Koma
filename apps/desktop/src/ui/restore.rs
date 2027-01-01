@@ -46,7 +46,18 @@ pub(super) struct Sheet {
     customize: bool,
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum AiSection {
+    #[default]
+    Books,
+    Processing,
+    Completed,
+}
+
+type PageImage = (String, Option<Arc<Image>>);
+
 pub(super) struct Restoration {
+    section: AiSection,
     saved: Saved,
     pub(super) engine: engine::Engine,
     sheet: Option<Sheet>,
@@ -54,8 +65,8 @@ pub(super) struct Restoration {
     setup_open: bool,
     setup_notices: bool,
     /// Accepted results loaded for the reader, by book and page.
-    shown: HashMap<(String, usize), Arc<Image>>,
-    loading: HashSet<(String, usize)>,
+    shown: HashMap<(String, usize), PageImage>,
+    loading: HashMap<(String, usize), String>,
     tickets: Tickets,
     notice: String,
     /// Books picked on a library shelf for enhancing together, with the shelf they belong to.
@@ -83,12 +94,13 @@ impl Restoration {
         Self {
             saved,
             engine: engine::Engine::default(),
+            section: AiSection::default(),
             sheet: None,
             compare: None,
             setup_open: false,
             setup_notices: false,
             shown: HashMap::new(),
-            loading: HashSet::new(),
+            loading: HashMap::new(),
             tickets: Tickets::default(),
             notice: String::new(),
             picked: vec![],
@@ -179,10 +191,43 @@ impl Desk {
         self.queue_pages(
             vec![(book.clone(), Target::Book.pages(book.pages))],
             Recipe::decensor_book(),
+            true,
             seat,
             w,
             cx,
         );
+    }
+
+    pub(super) fn show_processing(&mut self) {
+        self.restore.section = AiSection::Processing;
+    }
+
+    pub(super) fn decen_books(
+        &mut self,
+        books: Vec<Gallery>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if books.is_empty() || books.iter().any(|book| !on_device(self, book)) {
+            self.status =
+                "Download these books first. Only pages on this device are enhanced.".into();
+            return false;
+        }
+        let snap = &self.restore.engine.snapshot;
+        if let Some(fault) = snap.unsupported.as_ref().or(snap.blocker.as_ref()) {
+            self.status = self.fault_text(fault);
+            return false;
+        }
+        let books = books
+            .into_iter()
+            .map(|book| {
+                let pages = Target::Book.pages(book.pages);
+                (book, pages)
+            })
+            .collect();
+        self.restore.engine.wake();
+        self.queue_pages(books, Recipe::decensor_book(), true, Seat::Layer, w, cx);
+        true
     }
 
     fn use_previews(&mut self, id: u64, cx: &mut Context<Self>) {
@@ -325,13 +370,22 @@ impl Desk {
             self.restore.sheet = Some(sheet);
             return;
         }
-        self.queue_pages(books, self.runnable(&sheet.recipe), sheet.seat, w, cx);
+        self.queue_pages(
+            books,
+            self.runnable(&sheet.recipe),
+            matches!(sheet.target, Target::Book | Target::Books(_))
+                && sheet.recipe == Recipe::decensor_book(),
+            sheet.seat,
+            w,
+            cx,
+        );
     }
 
     fn queue_pages(
         &mut self,
         books: Vec<(Gallery, Vec<usize>)>,
         recipe: Recipe,
+        automatic: bool,
         seat: Seat,
         w: &mut Window,
         cx: &mut Context<Self>,
@@ -345,7 +399,15 @@ impl Desk {
             self.restore.engine.send(Request::Provision(features));
             self.restore.setup_open = true;
         }
+        self.show_processing();
+        if automatic {
+            for (g, _) in &books {
+                self.restore.saved.originals.retain(|url| url != &g.url);
+            }
+            self.save_restoration(cx);
+        }
         self.restore.engine.send(Request::Enqueue {
+            automatic,
             books,
             recipe,
             visible,
@@ -393,17 +455,31 @@ impl Desk {
         cx.notify();
     }
 
-    /// The picture the reader draws for a page: the accepted result when the book shows its
-    /// enhanced pages and the result is loaded, otherwise the original at once.
+    // A spread has two independent requests. Comparison and prefetch must not invalidate either.
     pub(super) fn restored_image(&self, g: &Gallery, page: usize) -> Option<Arc<Image>> {
         if !self.restore.enhanced(&g.url) {
             return None;
         }
-        self.restore.shown.get(&(g.url.clone(), page)).cloned()
+        let key = (g.url.clone(), page);
+        let (id, image) = self.restore.shown.get(&key)?;
+        self.restore
+            .engine
+            .accepted(&g.url, page)
+            .filter(|v| v.id == *id)
+            .and(image.clone())
     }
 
-    /// Loads accepted results for the pages on screen. A result that arrives after the person
-    /// turned the page or switched books is dropped, so a stale picture never appears.
+    pub(super) fn restored_pending(&self, g: &Gallery, page: usize) -> bool {
+        self.restore.enhanced(&g.url)
+            && self.restore.engine.accepted(&g.url, page).is_some_and(|v| {
+                !self
+                    .restore
+                    .shown
+                    .get(&(g.url.clone(), page))
+                    .is_some_and(|(id, _)| *id == v.id)
+            })
+    }
+
     pub(super) fn load_restored(&mut self, g: &Gallery, pages: &[usize], cx: &mut Context<Self>) {
         let here = pages.first().map(|p| (g.url.clone(), *p));
         if here != self.restore.visible && !self.restore.engine.snapshot.batches.is_empty() {
@@ -413,34 +489,60 @@ impl Desk {
         if !self.restore.enhanced(&g.url) || !self.restore.engine.has_results(&g.url) {
             return;
         }
-        self.restore
-            .shown
-            .retain(|(book, page), _| *book == g.url && pages.contains(page));
+        // The canvas includes both sides of the flip and neighboring spreads.
+        // Never fill the entire interval between distant pages after a jump.
+        let wanted = |key: &(String, usize)| key.0 == g.url && pages.contains(&key.1);
+        self.restore.shown.retain(|key, (_, image)| {
+            if wanted(key) {
+                return true;
+            }
+            if let Some(image) = image.take() {
+                ImageSource::Image(image).remove_asset(cx);
+            }
+            false
+        });
+        self.restore.loading.retain(|key, _| wanted(key));
         for &page in pages {
             let key = (g.url.clone(), page);
-            if self.restore.shown.contains_key(&key) || self.restore.loading.contains(&key) {
-                continue;
-            }
             let Some(variant) = self.restore.engine.accepted(&g.url, page) else {
                 continue;
             };
-            let ticket = self.restore.tickets.begin(&g.url, page, &variant.id);
-            self.restore.loading.insert(key.clone());
-            let path = variant.path.clone();
-            let task = cx.background_spawn(async move { std::fs::read(path) });
+            if self
+                .restore
+                .shown
+                .get(&key)
+                .is_some_and(|(id, _)| *id == variant.id)
+                || self.restore.loading.get(&key) == Some(&variant.id)
+            {
+                continue;
+            }
+            self.restore.loading.insert(key.clone(), variant.id.clone());
+            let task = cx.background_spawn(async move { std::fs::read(variant.path) });
             cx.spawn(async move |view, cx| {
                 let bytes = task.await;
                 let _ = view.update(cx, |s, cx| {
-                    s.restore.loading.remove(&key);
-                    if !s.restore.tickets.current(&ticket) {
+                    if s.restore.loading.get(&key) != Some(&variant.id) {
                         return;
                     }
-                    if let Ok(bytes) = bytes {
-                        s.restore
-                            .shown
-                            .insert(key, Arc::new(Image::from_bytes(ImageFormat::Png, bytes)));
-                        cx.notify();
+                    s.restore.loading.remove(&key);
+                    if !s
+                        .restore
+                        .engine
+                        .accepted(&key.0, key.1)
+                        .is_some_and(|v| v.id == variant.id)
+                    {
+                        return;
                     }
+                    let image = bytes
+                        .ok()
+                        .map(|data| Arc::new(Image::from_bytes(ImageFormat::Png, data)));
+                    if image.is_none() {
+                        s.reader.notice = "The result file is missing. Run the page again.".into();
+                    }
+                    if let Some((_, Some(old))) = s.restore.shown.insert(key, (variant.id, image)) {
+                        ImageSource::Image(old).remove_asset(cx);
+                    }
+                    cx.notify();
                 });
             })
             .detach();
@@ -451,8 +553,10 @@ impl Desk {
     pub(super) fn forget_restored(&mut self, cx: &mut App) {
         self.restore.tickets.forget();
         self.restore.loading.clear();
-        for (_, image) in self.restore.shown.drain() {
-            ImageSource::Image(image).remove_asset(cx);
+        for (_, (_, image)) in self.restore.shown.drain() {
+            if let Some(image) = image {
+                ImageSource::Image(image).remove_asset(cx);
+            }
         }
     }
 
@@ -465,7 +569,7 @@ impl Desk {
         let book = g.clone();
         items.push(MenuItem::new(
             "menu-decensor-book",
-            "Decensor book",
+            "Decen book",
             move |s, w, c| s.decensor_book(&book, w, c),
         ));
         let book = g.clone();
@@ -515,8 +619,8 @@ impl Desk {
                 .absolute()
                 .inset_0()
                 .flex()
-                .items_center()
-                .justify_center()
+                .items_stretch()
+                .justify_end()
                 .bg(rgba(if t.is_dark() {
                     0x0a0b0fb8
                 } else {
@@ -534,8 +638,8 @@ impl Desk {
                         .flex()
                         .flex_col()
                         .overflow_hidden()
-                        .max_h(px((self.viewport.1 - 48.).max(200.)))
-                        .rounded(px(4.)),
+                        .h_full()
+                        .max_w_full(),
                 )
                 .into_any_element(),
         )

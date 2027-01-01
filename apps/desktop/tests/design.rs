@@ -20,12 +20,12 @@ fn contrast(a: u32, b: u32) -> f64 {
 #[test]
 fn both_themes_carry_the_approved_colors() {
     let dark = [
-        0x0d0e13, 0x181922, 0x22232e, 0x2d2e3b, 0x0a0b0f, 0x34364a, 0x8e91a6, 0xf2f2fa, 0xb4b6c7,
-        0x9a9db2, 0x73e3bd, 0x0d0e13, 0xcdb5f4, 0x8adad0, 0x9cc5e8, 0xf6c36b, 0xffb4a1, 0x0a0b0f,
+        0x101717, 0x1b2525, 0x243232, 0x2e4240, 0x0a1010, 0x384745, 0x93a59f, 0xfff9ee, 0xc5ceca,
+        0xa2b3ae, 0x8ae6c6, 0x0c251d, 0xcdb5f4, 0x8adad0, 0x9cc5e8, 0xffd397, 0xffaf9d, 0x090e0e,
     ];
     let light = [
-        0xf3f3f9, 0xffffff, 0xededf8, 0xe1e1f0, 0xebebf5, 0xc9c9dc, 0x5f6177, 0x191927, 0x4d5065,
-        0x5a5d72, 0x06614a, 0xffffff, 0x5d4384, 0x1f6059, 0x2b5a84, 0x92400e, 0x943700, 0x0a0b0f,
+        0xf9f5eb, 0xfffcf4, 0xeeeadf, 0xdfece2, 0xf2ede2, 0xd4cebf, 0x65746e, 0x202b28, 0x455652,
+        0x586862, 0x095b49, 0xffffff, 0x5d4384, 0x1f6059, 0x2b5a84, 0x88551c, 0x943700, 0x090e0e,
     ];
     for (mode, expected) in [(true, dark), (false, light)] {
         let shown: Vec<_> = Theme::for_mode(mode)
@@ -185,7 +185,7 @@ fn embedded_reading_faces_shape_headings_digits_and_body_without_system_installs
     use koma_desktop::theme::{BODY, PIXEL, reading_font};
     let text = text_system()?;
     let names = text.all_font_names();
-    for family in [BODY, PIXEL] {
+    for family in [BODY, PIXEL, koma_desktop::theme::DISPLAY] {
         assert!(
             names.iter().any(|x| x == family),
             "{family} missing from collection"

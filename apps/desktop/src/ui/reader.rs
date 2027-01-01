@@ -65,6 +65,9 @@ pub(super) struct Reader {
     scrolled: Option<Instant>,
     turned: Option<Instant>,
     flip: Option<Turn>,
+    // A bookmark can open at either side of a spread. Reversing the next turn
+    // returns to that exact page, even after the animation has settled.
+    previous_turn: Option<(usize, usize, ReadingMode)>,
     bounce: Bounce,
     clock: Option<Instant>,
     footer: bool,
@@ -110,6 +113,7 @@ impl Reader {
             scrolled: None,
             turned: None,
             flip: None,
+            previous_turn: None,
             bounce: Bounce::default(),
             clock: None,
             footer: true,
@@ -192,6 +196,7 @@ impl Desk {
         self.reset_reader();
     }
     fn reset_reader(&mut self) {
+        self.reader.previous_turn = None;
         self.reader.sr.pages.cancel();
         self.suspend_reader();
         self.reader.scrolled = None;
@@ -226,7 +231,12 @@ impl Desk {
                 self.reader.play(self.lib.reader.turn_by_itself);
             }
         } else {
+            let adjacent = [1, -1]
+                .into_iter()
+                .any(|d| self.screen_after(&g, self.page, d) == p);
             self.begin_turn(&g, p.clamp(1, g.pages));
+            self.reader.previous_turn = (adjacent && self.page != p && self.mode().spread())
+                .then_some((self.page, p, self.mode()));
         }
         self.reader.sr.pages.cancel();
         self.reader.notice.clear();
@@ -269,6 +279,14 @@ impl Desk {
     }
     /// The first page after turning `d` screens to the right, or left when negative.
     fn screen_toward(&self, g: &Gallery, p: usize, d: isize) -> usize {
+        if let Some((from, to, mode)) = self.reader.previous_turn
+            && mode == self.mode()
+            && p == to
+            && from <= g.pages
+            && (if mode.rtl() { -d } else { d }) == if from < to { -1 } else { 1 }
+        {
+            return from;
+        }
         let wide = |n| self.wide_page(g, n);
         self.mode()
             .turn(p, g.pages, d, self.lib.reader.first_alone, wide)
@@ -387,6 +405,7 @@ impl Desk {
         }
     }
     fn set_mode(&mut self, m: ReadingMode) {
+        self.reader.previous_turn = None;
         self.reader.webtoon = false;
         self.reader.flip = None;
         self.lib.select_mode(m, self.portrait());
@@ -404,6 +423,8 @@ impl Desk {
         self.set_mode(ReadingMode::paged(m.spread(), m.rtl(), self.lib.fit));
     }
     pub(super) fn turn(&mut self, d: isize) {
+        self.reader.hide = None;
+        self.reader.moved = Some(Instant::now());
         let Some(g) = self.active.clone() else {
             return;
         };
@@ -608,12 +629,14 @@ impl Desk {
                 return;
             };
             for p in self.screen(g, self.page) {
-                if self.image_failed(g, p) || self.page_too_large(g, p) {
+                if (!self.restored_pending(g, p) && self.image_failed(g, p))
+                    || self.page_too_large(g, p)
+                {
                     self.reader.play(false);
                     self.reader.toggle_controls(true);
                     return;
                 }
-                if self.image(g, p).is_none() {
+                if self.displayed_image(g, p).is_none() {
                     return;
                 }
             }

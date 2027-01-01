@@ -102,6 +102,21 @@ impl Desk {
             .gap_y(px(4.))
             .max_w_full()
             .justify_end();
+        if b.state == BatchState::Done
+            && let Some(book) = self.lib.entries.iter().find(|g| g.url == b.book).cloned()
+        {
+            actions = actions.child(self.action(
+                cx,
+                format!("ai-read-{id}"),
+                ButtonKind::Secondary,
+                Icon::Read,
+                "Read",
+                move |s, w, c| {
+                    let page = s.lib.progress.get(&book.url).copied().unwrap_or(1);
+                    s.open_reader(book.clone(), page, w, c);
+                },
+            ));
+        }
         match b.state {
             BatchState::Running | BatchState::Queued => {
                 actions = actions.child(self.action(
@@ -193,7 +208,10 @@ impl Desk {
         }
         let progress = b.current.map_or(0., |(_, p)| p);
         let done = (b.finished as f32 + progress) / b.total.max(1) as f32;
-        let status = self.batch_line(b);
+        let mut status = self.batch_line(b);
+        if !settled {
+            status.push_str(&format!(" · {:.0}%", done * 100.));
+        }
         column()
             .w_full()
             .flex_none()
@@ -207,6 +225,13 @@ impl Desk {
                     .justify_between()
                     .gap_x(px(20.))
                     .gap_y(px(4.))
+                    .children(
+                        self.lib
+                            .entries
+                            .iter()
+                            .find(|g| g.url == b.book)
+                            .map(|book| self.cover(book, 44., 66.)),
+                    )
                     .child(
                         column()
                             .flex_1()
@@ -328,11 +353,12 @@ impl Desk {
                     .child(title(name).truncate().whitespace_nowrap())
                     .child(meta(pages, t)),
             )
-            .child(self.button(
+            .child(self.action(
                 cx,
                 format!("ai-decensor-{index}"),
                 ButtonKind::Secondary,
-                "Decensor book",
+                Icon::Spark,
+                "Decen book",
                 move |s, w, cx| s.decensor_book(&book, w, cx),
             ))
             .into_any_element()
@@ -352,7 +378,7 @@ impl Desk {
             .px(px(self.pad()))
             .pb(px(24.));
         if self.active.is_some() {
-            screen = screen.child(self.book_band(w, cx));
+            return screen.child(self.book_band(w, cx)).into_any_element();
         }
         let snap = &self.restore.engine.snapshot;
         let books = self.lib.shelf(
@@ -399,29 +425,94 @@ impl Desk {
             "{used}",
             &self.bytes(snap.disk.accepted + snap.disk.previews),
         );
+        let selected = self.restore.section;
+        let count = snap
+            .batches
+            .iter()
+            .filter(|b| b.state == BatchState::Done)
+            .count();
+        let tabs = [
+            (AiSection::Books, "ai-shelf", "Books", books.len()),
+            (
+                AiSection::Processing,
+                "ai-processing",
+                "Processing",
+                snap.batches.len() - count,
+            ),
+            (AiSection::Completed, "ai-completed", "Completed", count),
+        ];
         let header = row()
             .flex_none()
             .w_full()
-            .py(px(16.))
-            .gap(px(24.))
-            .border_b_1()
-            .border_color(rgb(t.rule))
+            .py(px(18.))
+            .gap(px(16.))
             .child(
                 column()
+                    .min_w_0()
                     .flex_1()
-                    .gap(px(4.))
-                    .child(heading(if snap.batches.is_empty() { "Enhance pages on this device" } else { "AI jobs" }, 28.))
-                    .child(meta(if snap.batches.is_empty() {
-                        self.tr("Make previews of the whole book. Choose what to use when they’re ready.").to_owned()
-                    } else {
-                        format!("{} · {storage}", self.device_line())
-                    }, t))
-                    .when(!books.is_empty() && !snap.features.contains(&Feature::DiffusionCream), |d| {
-                        d.child(meta("First use downloads 9.45 GB of models plus any missing tools.", t))
-                    }),
+                    .gap(px(6.))
+                    .child(heading("AI", 40.))
+                    .child(meta(format!("{} · {storage}", self.device_line()), t))
+                    .when(
+                        !books.is_empty() && !snap.features.contains(&Feature::DiffusionCream),
+                        |d| {
+                            d.child(meta(
+                                "First use downloads 9.45 GB of models plus any missing tools.",
+                                t,
+                            ))
+                        },
+                    ),
             )
             .child(settings);
-        screen = screen.child(header).children(self.ai_setup(cx));
+        screen = screen
+            .child(header)
+            .child(
+                row()
+                    .flex_none()
+                    .gap(px(20.))
+                    .border_b_1()
+                    .border_color(rgb(t.rule))
+                    .children(tabs.into_iter().map(|(section, id, label, count)| {
+                        self.section_link(cx, id, label, count, selected == section, move |s| {
+                            s.restore.section = section
+                        })
+                    })),
+            )
+            .children(self.ai_setup(cx));
+        if selected != AiSection::Books {
+            let showing_done = selected == AiSection::Completed;
+            let mut batches = snap
+                .batches
+                .iter()
+                .filter(|b| (b.state == BatchState::Done) == showing_done)
+                .peekable();
+            if batches.peek().is_none() {
+                screen = screen.child(
+                    column()
+                        .py(px(32.))
+                        .gap(px(16.))
+                        .items_center()
+                        .child(heading(
+                            if showing_done {
+                                "No completed jobs"
+                            } else {
+                                "Nothing processing"
+                            },
+                            24.,
+                        ))
+                        .child(self.button(
+                            cx,
+                            "ai-choose-book",
+                            ButtonKind::Secondary,
+                            "Books",
+                            |s, _, _| s.restore.section = AiSection::Books,
+                        )),
+                );
+            } else {
+                screen = screen.children(batches.map(|b| self.batch_row(b, cx)));
+            }
+            return screen.into_any_element();
+        }
         if empty {
             screen = screen.child(self.message(
                 cx,
@@ -431,23 +522,21 @@ impl Desk {
                 vec![library, import],
             ));
         } else {
-            screen = screen
-                .children(snap.batches.iter().map(|b| self.batch_row(b, cx)))
-                .child(
-                    row()
-                        .flex_none()
-                        .w_full()
-                        .flex_wrap()
-                        .gap_x(px(20.))
-                        .py(px(12.))
-                        .child(
-                            heading("Books on this computer", 18.)
-                                .flex_1()
-                                .min_w(px(180.)),
-                        )
-                        .child(library)
-                        .child(import),
-                );
+            screen = screen.child(
+                row()
+                    .flex_none()
+                    .w_full()
+                    .flex_wrap()
+                    .gap_x(px(20.))
+                    .py(px(12.))
+                    .child(
+                        heading("Books on this computer", 18.)
+                            .flex_1()
+                            .min_w(px(180.)),
+                    )
+                    .child(library)
+                    .child(import),
+            );
             if !books.is_empty() {
                 let count = books.len();
                 let height = (self.viewport.1 - 280.).max(BOOK_ROW * 2.);

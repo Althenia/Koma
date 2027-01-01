@@ -113,6 +113,7 @@ impl Library {
             return;
         };
         entry.pages = pages;
+        self.move_marks(url, url, pages);
         self.covers.entry(url.to_owned()).or_insert(cover);
         if self.covers[url].page > pages {
             self.covers.insert(url.to_owned(), cover);

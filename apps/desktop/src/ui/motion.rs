@@ -40,6 +40,7 @@ pub(super) fn enabled() -> bool {
 pub(super) struct Covers {
     shown: Rc<RefCell<HashMap<String, Frame>>>,
     flying: Option<(Gallery, Flight)>,
+    book_entered: Option<(String, Instant)>,
 }
 
 impl Covers {
@@ -49,6 +50,7 @@ impl Covers {
 
     pub(super) fn land(&mut self) {
         self.flying = None;
+        self.book_entered = None;
     }
 
     /// Remembers where the first child of this box, a cover, stands in the window.
@@ -70,6 +72,25 @@ impl Covers {
     }
 }
 
+/// Computes `(opacity, offset_y)` for a staggered Book-hero entrance animation.
+/// Returns `(1.0, 0.0)` when `elapsed` is `None` (reduced motion or settled).
+pub(super) fn book_rise(
+    elapsed: Option<f32>,
+    delay_ms: f32,
+    duration_ms: f32,
+    pixels: f32,
+) -> (f32, f32) {
+    let Some(elapsed) = elapsed else {
+        return (1.0, 0.0);
+    };
+    if elapsed <= delay_ms {
+        return (0.0, pixels);
+    }
+    let t = ((elapsed - delay_ms) / duration_ms.max(1.0)).min(1.0);
+    let eased = 1.0 - (1.0 - t).powi(3);
+    (eased, pixels * (1.0 - eased))
+}
+
 impl Desk {
     fn gallery_motion(&self) -> bool {
         let count = match self.tab {
@@ -80,6 +101,35 @@ impl Desk {
         self.lib.maintenance.animate_gallery(self.motion, count)
     }
 
+    /// Elapsed milliseconds since `url` became the active book view while its
+    /// entrance animation is still running, or `None` when motion is off/settled.
+    pub(super) fn book_enter(
+        &mut self,
+        url: &str,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<f32> {
+        if !self.gallery_motion() {
+            self.covers.book_entered = None;
+            return None;
+        }
+        let now = Instant::now();
+        let started = match &self.covers.book_entered {
+            Some((seen, started)) if seen == url => *started,
+            _ => {
+                self.covers.book_entered = Some((url.to_owned(), now));
+                now
+            }
+        };
+        let ms = now.saturating_duration_since(started).as_secs_f32() * 1000.0;
+        if ms < 410.0 {
+            self.animation_frame(w, cx);
+            Some(ms)
+        } else {
+            None
+        }
+    }
+
     pub(super) fn lift(&mut self, g: &Gallery) {
         let now = Instant::now();
         let from = match self.covers.flying.take() {
@@ -87,6 +137,7 @@ impl Desk {
             _ => self.covers.shown.borrow().get(&g.url).copied(),
         };
         self.covers.drawn_again();
+        self.covers.book_entered = None;
         if self.gallery_motion() {
             self.covers.flying = from.map(|from| (g.clone(), Flight::new(from)));
         }
@@ -106,6 +157,11 @@ impl Desk {
         let image = self.picture_at(&book, 0, at.width.max(at.height / 1.5))?;
         self.covers.flying = Some((book, flight));
         self.animation_frame(w, cx);
+        let shadow = if self.theme().is_dark() {
+            0x04060bb0
+        } else {
+            0x181c1766
+        };
         Some(
             div()
                 .absolute()
@@ -113,8 +169,12 @@ impl Desk {
                 .top(px(at.top))
                 .w(px(at.width))
                 .h(px(at.height))
+                .rounded(px(6.))
                 .overflow_hidden()
-                .opacity(opacity)
+                .shadow(vec![
+                    BoxShadow::new(px(0.), px(14.), rgba(shadow).into()).blur_radius(px(28.)),
+                ])
+                .opacity(opacity.clamp(0., 1.))
                 .child(img(image).size_full().object_fit(if self.lib.whole_covers {
                     ObjectFit::Contain
                 } else {

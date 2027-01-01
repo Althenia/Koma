@@ -20,8 +20,11 @@ const OVERSCAN: f32 = 120.;
 
 #[derive(Default)]
 pub(super) struct Collections {
+    return_card: Option<(usize, usize, FocusHandle)>,
     narrow: Narrow,
     reading: bool,
+    bookmarks: bool,
+    selecting: bool,
     held: bool,
     hold: Option<Task<()>>,
     dragged: Option<f32>,
@@ -31,6 +34,7 @@ impl Collections {
     pub(super) fn show_all(&mut self) {
         self.narrow = Narrow::default();
         self.reading = false;
+        self.bookmarks = false;
     }
 }
 
@@ -697,6 +701,9 @@ impl Desk {
                 } else {
                     self.wall_tile(g, tile, layout, cx)
                 });
+                if !rows {
+                    body = body.children(self.result_read(g, tile, layout, cx));
+                }
             }
         }
         if self.lib.shelf_options.prefetch {
@@ -939,6 +946,10 @@ impl Desk {
                 index: Some(index),
             });
             self.details(g, w, cx);
+            // With track_focus, the handle owns tab order instead of the card's trigger.
+            let focus = cx.focus_handle().tab_stop(true);
+            self.collections.return_card = Some((self.tab, index, focus.clone()));
+            self.source_focus = Some(focus);
         }
     }
 

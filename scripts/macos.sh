@@ -98,6 +98,7 @@ cp "$REPO_ROOT/LICENSE" \
    "$REPO_ROOT/docs/INSTALL-GUIDE.md" \
    "$REPO_ROOT/docs/LICENSES.md" \
    "$REPO_ROOT/apps/desktop/assets/fonts/OFL.txt" \
+   "$REPO_ROOT/apps/desktop/assets/fonts/OFL-Fraunces.txt" \
    "$REPO_ROOT/apps/desktop/assets/fonts/OFL-NotoSansCJK.txt" \
    "$DOCS_DIR/"
 
@@ -224,6 +225,7 @@ if cur_name and cur_ver:
     })
 
 for font in (
+    "Fraunces.ttf",
     "Geist-Regular.ttf",
     "Geist-SemiBold.ttf",
     "GeistPixelSquare.ttf",

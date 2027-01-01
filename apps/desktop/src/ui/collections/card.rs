@@ -1,4 +1,5 @@
 use super::*;
+use koma_desktop::theme::mix;
 
 pub(super) fn ordered_tags(g: &Gallery) -> impl Iterator<Item = &Tag> {
     let shown = |tag: &&Tag| {
@@ -185,17 +186,44 @@ impl Desk {
         }
     }
 
+    pub(super) fn is_favorite(&self, g: &Gallery) -> bool {
+        self.lib.favorites.iter().any(|url| url == &g.url)
+    }
+
+    pub(super) fn picked_urls(&self) -> Vec<String> {
+        self.lib
+            .entries
+            .iter()
+            .filter(|g| self.picked(&g.url))
+            .map(|g| g.url.clone())
+            .collect()
+    }
+
     pub(super) fn card(&self, g: &Gallery, tile: &Tile, cx: &Context<Self>) -> Stateful<Div> {
-        self.book_drag(g, self.held_card(g, tile, cx), cx)
+        let mut card = self.held_card(g, tile, cx);
+        if let Some((tab, index, focus)) = &self.collections.return_card
+            && *tab == self.tab
+            && *index == tile.index
+        {
+            card = card.track_focus(focus);
+        }
+        self.book_drag(g, card, cx)
     }
 
     fn held_card(&self, g: &Gallery, tile: &Tile, cx: &Context<Self>) -> Stateful<Div> {
         let index = tile.index;
+        let selecting = self.place() == Place::Library && self.collections.selecting;
         self.trigger(
             format!("book-{index}-{}", g.url),
             self.card_title(g),
             cx,
-            move |s, w, c| s.open_card(index, w, c),
+            move |s, w, c| {
+                if selecting {
+                    s.pick_cards(index, false);
+                } else {
+                    s.open_card(index, w, c);
+                }
+            },
         )
         .when(self.chosen(g, index), |d| {
             d.aria_description(self.tr("Chosen"))
@@ -253,9 +281,13 @@ impl Desk {
         )
     }
 
-    fn cover_box(&self, g: &Gallery, width: f32, height: f32) -> Div {
+    /// Refined book jacket with subtle spine sheen, warm page edge, and elevation shadow.
+    pub(super) fn book_binding(&self, g: &Gallery, width: f32, height: f32) -> Div {
         let t = self.theme();
         let page = self.page_of(g);
+        let dark = t.is_dark();
+        let edge = if dark { 0xb7aa88 } else { 0xcbbda0 };
+        let shadow = if dark { 0x04070799 } else { 0x1a1e1c38 };
         self.covers
             .watch(div(), &g.url)
             .relative()
@@ -263,19 +295,156 @@ impl Desk {
             .w(px(width))
             .h(px(height))
             .overflow_hidden()
+            .rounded(px(5.))
             .bg(rgb(t.raised))
+            .shadow(vec![
+                BoxShadow::new(px(0.), px(10.), rgba(shadow).into()).blur_radius(px(20.)),
+            ])
             .child(self.cover(g, width, height))
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .w(px((width * 0.09).clamp(6., 18.)))
+                    .h_full()
+                    .bg(linear_gradient(
+                        90.,
+                        linear_color_stop(rgba(0x02040475), 0.),
+                        linear_color_stop(rgba(0x02040400), 1.),
+                    )),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(2.))
+                    .bottom(px(2.))
+                    .right_0()
+                    .w(px(2.))
+                    .bg(rgb(edge)),
+            )
             .when(page > 0 && g.pages > 0, |d| {
                 d.child(
                     div()
                         .absolute()
                         .left_0()
                         .bottom_0()
-                        .h(px(4.))
-                        .w(relative(page as f32 / g.pages as f32))
-                        .bg(rgb(t.accent)),
+                        .w_full()
+                        .h(px(3.))
+                        .bg(rgba(0x090e0e66))
+                        .child(
+                            div()
+                                .h_full()
+                                .w(relative((page as f32 / g.pages as f32).min(1.)))
+                                .bg(rgb(t.accent)),
+                        ),
                 )
             })
+    }
+
+    /// Larger display jacket for the Home hero exhibit with deeper layered shadow.
+    pub(super) fn hero_binding(&self, g: &Gallery, width: f32) -> Div {
+        let t = self.theme();
+        let height = (width * 1.416).round();
+        let dark = t.is_dark();
+        let spine_edge = if dark { 0xd5c8af } else { 0xb5a486 };
+        let rim = rgba(if dark { 0xffffff38 } else { 0x0000001e });
+        let deep = if dark { 0x050908b8 } else { 0x1a1e1c4a };
+        let soft = if dark { 0x080b0978 } else { 0x1a1e1c28 };
+        self.covers
+            .watch(div(), &g.url)
+            .relative()
+            .flex_shrink_0()
+            .w(px(width))
+            .h(px(height))
+            .overflow_hidden()
+            .rounded(px(6.))
+            .bg(rgb(t.raised))
+            .border_1()
+            .border_color(rim)
+            .shadow(vec![
+                BoxShadow::new(px(6.), px(14.), rgba(deep).into()).blur_radius(px(20.)),
+                BoxShadow::new(px(12.), px(26.), rgba(soft).into()).blur_radius(px(34.)),
+            ])
+            .child(self.cover(g, width, height))
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .w(px((width * 0.1).clamp(10., 24.)))
+                    .h_full()
+                    .bg(linear_gradient(
+                        90.,
+                        linear_color_stop(rgba(0x02040485), 0.),
+                        linear_color_stop(rgba(0x02040400), 1.),
+                    )),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(2.))
+                    .bottom(px(2.))
+                    .right_0()
+                    .w(px(3.))
+                    .bg(rgb(spine_edge)),
+            )
+    }
+
+    /// Circular translucent heart badge overlaid on Library covers.
+    pub(super) fn favorite_badge(
+        &self,
+        g: &Gallery,
+        id: impl Into<SharedString>,
+        size: f32,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let fav = self.is_favorite(g);
+        let book = g.clone();
+        let tint = if fav { 0xffd191 } else { 0xffffff };
+        let bg = if fav { 0x0d1717eb } else { 0x0d1717c8 };
+        let label = format!("{} {}", self.tr("Favorite"), self.card_title(g));
+        self.labeled_trigger(id, label, false, cx, move |s, _, _| {
+            s.keep_card(&book, true);
+        })
+        .role(Role::CheckBox)
+        .aria_toggled(if fav { Toggled::True } else { Toggled::False })
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(size))
+        .rounded_full()
+        .bg(rgba(bg))
+        .hover(move |d| d.bg(rgba(0x0d1717f2)))
+        .on_mouse_down(MouseButton::Left, |_, _, c| c.stop_propagation())
+        .child(Icon::Heart.draw((size * 0.45).clamp(15., 18.), tint))
+        .into_any_element()
+    }
+
+    fn pick_badge(&self, picked: bool) -> Div {
+        let t = self.theme();
+        let fill = if picked {
+            t.accent
+        } else {
+            mix(t.ground, 0x000000, 0.45)
+        };
+        div()
+            .absolute()
+            .top(px(8.))
+            .left(px(8.))
+            .size(px(26.))
+            .rounded_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(rgba((fill << 8) | if picked { 0xff } else { 0xc8 }))
+            .border_2()
+            .border_color(rgb(if picked { t.accent } else { 0xffffff }))
+            .when(picked, |d| d.child(Icon::Check.draw(14., t.on_accent)))
+    }
+
+    fn cover_box(&self, g: &Gallery, width: f32, height: f32) -> Div {
+        self.book_binding(g, width, height)
     }
 
     fn cover_ring(&self, width: f32, height: f32) -> Div {
@@ -285,13 +454,27 @@ impl Desk {
             .top(px(-3.))
             .w(px(width + 6.))
             .h(px(height + 6.))
+            .rounded(px(7.))
             .border(px(3.))
             .border_color(rgb(self.theme().accent))
     }
 
     pub(super) fn bare_tile(&self, g: &Gallery, tile: &Tile, cx: &Context<Self>) -> AnyElement {
+        let in_library = self.place() == Place::Library;
+        let selecting = in_library && self.collections.selecting;
+        let picked = self.picked(&g.url);
         self.card(g, tile, cx)
             .child(self.cover_box(g, tile.width, tile.cover))
+            .when(in_library && !selecting && tile.width >= 96., |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .left(px(8.))
+                        .top(px((tile.cover - 46.).max(8.)))
+                        .child(self.favorite_badge(g, format!("fav-bare-{}", tile.index), 38., cx)),
+                )
+            })
+            .when(selecting, |d| d.child(self.pick_badge(picked)))
             .when(self.chosen(g, tile.index), |d| {
                 d.child(self.cover_ring(tile.width, tile.cover))
             })
@@ -314,6 +497,9 @@ impl Desk {
     }
 
     fn captioned_tile(&self, g: &Gallery, tile: &Tile, cx: &Context<Self>) -> AnyElement {
+        let in_library = self.place() == Place::Library;
+        let selecting = in_library && self.collections.selecting;
+        let picked = self.picked(&g.url);
         let tags = match self.lib.card_tags {
             CardTags::None => None,
             CardTags::OneLine => Some(
@@ -333,6 +519,16 @@ impl Desk {
         };
         self.card(g, tile, cx)
             .child(self.cover_box(g, tile.width, tile.cover))
+            .when(in_library && !selecting && tile.width >= 96., |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .left(px(8.))
+                        .top(px((tile.cover - 46.).max(8.)))
+                        .child(self.favorite_badge(g, format!("fav-tile-{}", tile.index), 38., cx)),
+                )
+            })
+            .when(selecting, |d| d.child(self.pick_badge(picked)))
             .child(
                 column()
                     .pt(px(9.))
@@ -342,6 +538,7 @@ impl Desk {
                             div()
                                 .h(px(20.))
                                 .truncate()
+                                .text_size(px(15.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(g.title.clone()),
                         )

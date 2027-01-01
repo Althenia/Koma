@@ -58,6 +58,47 @@ fn look(github: GitHub) -> Outcome<Option<Offer>> {
 struct Loading {
     stop: AtomicBool,
     done: AtomicU64,
+    paused: std::sync::Mutex<bool>,
+    resumed: std::sync::Condvar,
+}
+
+impl Loading {
+    fn paused(&self) -> bool {
+        *self.paused.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    fn pause(&self, value: bool) {
+        *self.paused.lock().unwrap_or_else(|e| e.into_inner()) =
+            value && !self.stop.load(Ordering::Relaxed);
+        self.resumed.notify_all();
+    }
+    fn cancel(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+        self.pause(false);
+    }
+    fn progress(&self, done: u64) {
+        let lock = self.paused.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = self
+            .resumed
+            .wait_while(lock, |paused| *paused)
+            .unwrap_or_else(|e| e.into_inner());
+        if !self.stop.load(Ordering::Relaxed) {
+            self.done.store(done, Ordering::Relaxed);
+        }
+    }
+}
+
+impl Drop for Maintenance {
+    fn drop(&mut self) {
+        if let Step::Loading(loading) = &self.step {
+            loading.cancel();
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum FailStage {
+    Download,
+    Restart,
 }
 
 #[derive(Default)]
@@ -68,7 +109,34 @@ enum Step {
     Ready {
         later: bool,
     },
-    Failed(&'static str),
+    Failed {
+        reason: &'static str,
+        stage: FailStage,
+    },
+}
+
+fn update_notice_label(has_offer: bool, later: bool, step: &Step) -> Option<&'static str> {
+    match step {
+        Step::Loading(loading) => Some(if loading.stop.load(Ordering::Relaxed) {
+            "Stopping…"
+        } else if loading.paused() {
+            "Paused"
+        } else {
+            "Downloading"
+        }),
+        Step::Ready { later: false } => Some("Restart now"),
+        Step::Ready { later: true } => None,
+        Step::Failed { .. } if has_offer && !later => Some("Retry"),
+        Step::Offered if has_offer && !later => Some("Update"),
+        _ => None,
+    }
+}
+
+fn download_percent(done: u64, size: u64) -> u8 {
+    if size == 0 {
+        return 0;
+    }
+    ((u128::from(done) * 100) / u128::from(size)).min(100) as u8
 }
 
 #[cfg(windows)]
@@ -140,6 +208,8 @@ pub(super) struct Maintenance {
     checking: bool,
     result: Option<(i64, Outcome<Option<Offer>>)>,
     step: Step,
+    later: bool,
+    notes_open: bool,
     sender: Option<Sender<LogAction>>,
     logs: Option<Journal>,
     error: Option<&'static str>,
@@ -302,13 +372,28 @@ impl Desk {
         self.note(Notice::SaveFailed);
     }
 
+    pub(super) fn update_notice(&self) -> Option<&'static str> {
+        let has_offer = matches!(&self.maintenance.result, Some((_, Ok(Some(_)))));
+        update_notice_label(has_offer, self.maintenance.later, &self.maintenance.step)
+    }
+
+    pub(super) fn open_updates(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.navigate(7, cx);
+        self.settings.select(settings::Section::Help, w, cx);
+        cx.notify();
+    }
+
     fn check_version(&mut self, github: GitHub, at_start: bool, cx: &mut Context<Self>) {
-        if self.maintenance.checking {
+        if self.maintenance.checking
+            || matches!(self.maintenance.step, Step::Loading(_) | Step::Ready { .. })
+        {
             return;
         }
         self.maintenance.checking = true;
         self.maintenance.result = None;
         self.maintenance.step = Step::Offered;
+        self.maintenance.later = false;
+        self.maintenance.notes_open = false;
         let task = cx.background_spawn(async move { look(github) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -351,6 +436,7 @@ impl Desk {
         }
         let release = offer.release.clone();
         let loading = Arc::new(Loading::default());
+        self.maintenance.later = false;
         self.maintenance.step = Step::Loading(loading.clone());
         let working = loading.clone();
         let github = release_source(cx);
@@ -362,7 +448,7 @@ impl Desk {
                 &release,
                 &downloads(),
                 &working.stop,
-                |done| working.done.store(done, Ordering::Relaxed),
+                |done| working.progress(done),
             )
         });
         let seen = loading.clone();
@@ -393,7 +479,13 @@ impl Desk {
                     s.maintenance.step = match result {
                         Ok(()) => Step::Ready { later: false },
                         Err(update::STOPPED) => Step::Offered,
-                        Err(reason) => Step::Failed(reason),
+                        Err(reason) => {
+                            s.maintenance.later = false;
+                            Step::Failed {
+                                reason,
+                                stage: FailStage::Download,
+                            }
+                        }
                     };
                     cx.notify();
                 }
@@ -412,7 +504,13 @@ impl Desk {
         }
         match program().and_then(|program| update::hand_over(&program)) {
             Ok(()) => w.remove_window(),
-            Err(reason) => self.maintenance.step = Step::Failed(reason),
+            Err(reason) => {
+                self.maintenance.later = false;
+                self.maintenance.step = Step::Failed {
+                    reason,
+                    stage: FailStage::Restart,
+                };
+            }
         }
     }
 
@@ -435,33 +533,58 @@ impl Desk {
             |s, _, _| {
                 s.maintenance.result = None;
                 s.maintenance.step = Step::Offered;
+                s.maintenance.later = false;
+                s.maintenance.notes_open = false;
             },
         )
     }
 
     fn update_rows(&self, cx: &Context<Self>) -> Vec<AnyElement> {
         let t = self.theme();
-        let release = match &self.maintenance.result {
+        let m = &self.maintenance;
+        let release = match &m.result {
             Some((_, Ok(Some(offer)))) => &offer.release,
             _ => return vec![],
         };
-        let place = match &self.maintenance.result {
+        let place = match &m.result {
             Some((_, Ok(Some(offer)))) => offer.place,
             _ => Ok(()),
         };
         let size = release.file.size;
         let mut progress = None;
         let mut buttons = actions();
-        let hint = match (&self.maintenance.step, place) {
+        let hint = match (&m.step, place) {
             (Step::Loading(loading), _) => {
                 let done = loading.done.load(Ordering::Relaxed);
-                progress = Some(progress_cells(
-                    (done / 1024) as usize,
-                    (size / 1024).max(1) as usize,
-                    t.accent,
-                    t,
-                ));
+                let percent = download_percent(done, size);
+                progress = Some(
+                    row()
+                        .w_full()
+                        .gap(px(12.))
+                        .child(div().flex_1().min_w_0().child(progress_cells(
+                            (done / 1024) as usize,
+                            (size / 1024).max(1) as usize,
+                            t.accent,
+                            t,
+                        )))
+                        .child(meta(format!("{percent}%"), t).flex_none()),
+                );
                 let stopping = loading.stop.load(Ordering::Relaxed);
+                let paused = loading.paused();
+                if !stopping && done < size {
+                    let loading = loading.clone();
+                    buttons = buttons.child(self.button(
+                        cx,
+                        if paused {
+                            "updates-resume"
+                        } else {
+                            "updates-pause"
+                        },
+                        ButtonKind::Secondary,
+                        if paused { "Resume" } else { "Pause" },
+                        move |_, _, _| loading.pause(!paused),
+                    ));
+                }
                 if !stopping {
                     let loading = loading.clone();
                     buttons = buttons.child(self.button(
@@ -469,11 +592,13 @@ impl Desk {
                         "updates-stop",
                         ButtonKind::Secondary,
                         "Stop",
-                        move |_, _, _| loading.stop.store(true, Ordering::Relaxed),
+                        move |_, _, _| loading.cancel(),
                     ));
                 }
                 if stopping {
                     self.tr("Stopping…").to_owned()
+                } else if paused {
+                    self.tr("Paused").to_owned()
                 } else if done >= size {
                     self.tr("Checking the download…").to_owned()
                 } else {
@@ -512,7 +637,33 @@ impl Desk {
                     .child(self.releases_button(cx));
                 self.tr(reason).to_owned()
             }
-            (step, _) => {
+            (Step::Failed { reason, stage }, _) => {
+                let stage = *stage;
+                buttons = buttons
+                    .child(self.dismiss_update(cx))
+                    .child(self.releases_button(cx))
+                    .child(self.button(
+                        cx,
+                        "updates-retry",
+                        ButtonKind::Primary,
+                        "Retry",
+                        move |s, w, cx| match stage {
+                            FailStage::Download => s.load_update(cx),
+                            FailStage::Restart => s.restart_updated(w, cx),
+                        },
+                    ));
+                self.tr(reason).to_owned()
+            }
+            (Step::Offered, Ok(())) => {
+                if !m.later {
+                    buttons = buttons.child(self.button(
+                        cx,
+                        "updates-later",
+                        ButtonKind::Quiet,
+                        "Later",
+                        |s, _, _| s.maintenance.later = true,
+                    ));
+                }
                 buttons = buttons
                     .child(self.dismiss_update(cx))
                     .child(self.releases_button(cx))
@@ -523,10 +674,7 @@ impl Desk {
                         "Update",
                         |s, _, cx| s.load_update(cx),
                     ));
-                match step {
-                    Step::Failed(reason) => self.tr(reason).to_owned(),
-                    _ => size_text(size),
-                }
+                size_text(size)
             }
         };
         let version = format!("Koma {}", release.version);
@@ -535,40 +683,51 @@ impl Desk {
                 "update-transfer",
                 version,
                 hint,
-                buttons.min_h(px(40.)).into_any_element(),
+                buttons.min_h(px(44.)).into_any_element(),
                 t,
             )
         } else {
             setting_row(version, hint, buttons.into_any_element(), t)
         }];
-        rows.push(
-            div()
-                .w_full()
-                .min_h(px(38.))
-                .py(px(12.))
-                .children(progress)
-                .into_any_element(),
-        );
+        if let Some(progress) = progress {
+            rows.push(
+                div()
+                    .w_full()
+                    .min_h(px(44.))
+                    .py(px(10.))
+                    .child(progress)
+                    .into_any_element(),
+            );
+        }
         if !release.notes.is_empty() {
-            let mut notes = column()
-                .gap(px(6.))
-                .py(px(14.))
-                .border_b_1()
-                .border_color(rgb(t.rule))
-                .child(title("What's new"));
-            for note in &release.notes {
-                notes = notes.child(match note {
-                    Note::Heading(text) => title(text).mt(px(8.)),
-                    Note::Point(text) => div()
-                        .flex()
-                        .gap(px(10.))
-                        .text_color(rgb(t.second))
-                        .child("•")
-                        .child(div().flex_1().min_w_0().child(text.clone())),
-                    Note::Text(text) => div().text_color(rgb(t.second)).child(text.clone()),
-                });
+            let notes_toggle = self.button(
+                cx,
+                "updates-notes",
+                ButtonKind::Secondary,
+                if m.notes_open { "Hide" } else { "Show" },
+                |s, _, _| s.maintenance.notes_open = !s.maintenance.notes_open,
+            );
+            rows.push(setting_row("What's new", "", notes_toggle, t));
+            if m.notes_open {
+                let mut notes = column()
+                    .gap(px(6.))
+                    .py(px(14.))
+                    .border_b_1()
+                    .border_color(rgb(t.rule));
+                for note in &release.notes {
+                    notes = notes.child(match note {
+                        Note::Heading(text) => title(text).mt(px(8.)),
+                        Note::Point(text) => div()
+                            .flex()
+                            .gap(px(10.))
+                            .text_color(rgb(t.second))
+                            .child("•")
+                            .child(div().flex_1().min_w_0().child(text.clone())),
+                        Note::Text(text) => div().text_color(rgb(t.second)).child(text.clone()),
+                    });
+                }
+                rows.push(notes.into_any_element());
             }
-            rows.push(notes.into_any_element());
         }
         rows
     }
@@ -740,24 +899,35 @@ impl Desk {
             }
         });
         let mut page = column()
-            .child(setting_row(
-                format!("Koma {VERSION}"),
-                answer,
-                look.into_any_element(),
-                t,
-            ))
-            .children(self.update_rows(cx))
-            .child(self.toggle_row(
-                cx,
-                "updates-launch",
-                "Look when Koma starts",
-                "",
-                p.automatic,
-                |s, _, _| {
-                    s.lib.maintenance.automatic = !s.lib.maintenance.automatic;
-                    s.save();
-                },
-            ))
+            .child(
+                column()
+                    .w_full()
+                    .px(px(16.))
+                    .py(px(6.))
+                    .mb(px(18.))
+                    .rounded(px(12.))
+                    .bg(rgb(t.raised))
+                    .border_1()
+                    .border_color(rgb(t.rule))
+                    .child(setting_row(
+                        format!("Koma {VERSION}"),
+                        answer,
+                        look.into_any_element(),
+                        t,
+                    ))
+                    .children(self.update_rows(cx))
+                    .child(self.toggle_row(
+                        cx,
+                        "updates-launch",
+                        "Look when Koma starts",
+                        "",
+                        p.automatic,
+                        |s, _, _| {
+                            s.lib.maintenance.automatic = !s.lib.maintenance.automatic;
+                            s.save();
+                        },
+                    )),
+            )
             .child(setting_row("Keys", "", keys, t));
         if self.layer_open("keys-everywhere") {
             for (key, label) in [
@@ -923,5 +1093,95 @@ impl Desk {
             ))
         };
         list.child(actions).into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FailStage, Loading, Step, download_percent, update_notice_label};
+    use std::sync::{Arc, atomic::Ordering};
+
+    #[test]
+    fn paused_transfer_resumes_or_stops_without_restarting() {
+        for cancel in [true, false] {
+            let state = Arc::new(Loading::default());
+            state.progress(12);
+            state.pause(true);
+            let other = state.clone();
+            let worker = std::thread::spawn(move || other.progress(32));
+            assert_eq!(
+                update_notice_label(true, false, &Step::Loading(state.clone())),
+                Some("Paused")
+            );
+            assert_eq!(state.done.load(Ordering::Relaxed), 12);
+            if cancel {
+                state.cancel()
+            } else {
+                state.pause(false)
+            }
+            worker.join().unwrap();
+            assert_eq!(
+                state.done.load(Ordering::Relaxed),
+                if cancel { 12 } else { 32 }
+            );
+        }
+    }
+
+    #[test]
+    fn update_notice_tracks_offer_snooze_and_step() {
+        assert_eq!(update_notice_label(false, false, &Step::Offered), None);
+        assert_eq!(
+            update_notice_label(true, false, &Step::Offered),
+            Some("Update")
+        );
+        assert_eq!(update_notice_label(true, true, &Step::Offered), None);
+        assert_eq!(
+            update_notice_label(true, false, &Step::Ready { later: false }),
+            Some("Restart now")
+        );
+        assert_eq!(
+            update_notice_label(true, false, &Step::Ready { later: true }),
+            None
+        );
+        assert_eq!(
+            update_notice_label(
+                true,
+                false,
+                &Step::Failed {
+                    reason: "Failed",
+                    stage: FailStage::Download
+                }
+            ),
+            Some("Retry")
+        );
+        assert_eq!(
+            update_notice_label(
+                true,
+                true,
+                &Step::Failed {
+                    reason: "Failed",
+                    stage: FailStage::Restart
+                }
+            ),
+            None
+        );
+        let loading = Arc::new(Loading::default());
+        assert_eq!(
+            update_notice_label(true, true, &Step::Loading(loading.clone())),
+            Some("Downloading")
+        );
+        loading.stop.store(true, Ordering::Relaxed);
+        assert_eq!(
+            update_notice_label(true, false, &Step::Loading(loading)),
+            Some("Stopping…")
+        );
+    }
+
+    #[test]
+    fn download_percent_handles_zero_and_large_sizes() {
+        assert_eq!(download_percent(0, 0), 0);
+        assert_eq!(download_percent(50, 100), 50);
+        assert_eq!(download_percent(u64::MAX, u64::MAX), 100);
+        assert_eq!(download_percent(u64::MAX, 1), 100);
     }
 }

@@ -6,6 +6,7 @@ use std::{fs, path::Path};
 pub enum BookTab {
     #[default]
     Pages,
+    Overview,
     Comments,
     Versions,
     Rate,
@@ -15,9 +16,9 @@ pub enum BookTab {
 pub fn links(site: Site) -> &'static [BookTab] {
     use BookTab::*;
     match site {
-        Site::Nh => &[Pages, Download, Comments, Versions],
-        Site::Local => &[Pages, Rate],
-        _ => &[Pages, Download, Comments, Versions, Rate],
+        Site::Nh => &[Pages, Overview, Download, Comments, Versions],
+        Site::Local => &[Pages, Overview, Rate],
+        _ => &[Pages, Overview, Download, Comments, Versions, Rate],
     }
 }
 
@@ -34,10 +35,23 @@ pub fn link_label(
         }
         (BookTab::Comments, None) => tr("Comments").into(),
         (BookTab::Pages, _) => tr("Pages").into(),
+        (BookTab::Overview, _) => tr("Overview").into(),
         (BookTab::Versions, _) => tr("Versions").into(),
         (BookTab::Rate, _) if site == Site::Local => tr("Your tags").into(),
         (BookTab::Rate, _) => tr("Rate and tag").into(),
         (BookTab::Download, _) => tr("Download").into(),
+    }
+}
+
+pub fn read_label(
+    on_device: bool,
+    progress: Option<usize>,
+    tr: impl Fn(&'static str) -> &'static str,
+) -> String {
+    match progress {
+        Some(page) => tr("Read on from {n}").replace("{n}", &page.to_string()),
+        None if on_device => tr("Read").into(),
+        None => tr("Read online").into(),
     }
 }
 

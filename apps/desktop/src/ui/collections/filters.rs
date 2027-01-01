@@ -4,6 +4,7 @@ mod tags;
 use super::*;
 
 const CLEAR: &str = "clear-history";
+const MULTI_MOVE: &str = "multi-move";
 const LANGUAGES_SHOWN: usize = 5;
 const FOLDER_ROW: f32 = 398.;
 const FOLDER_GAP: f32 = 32.;
@@ -23,61 +24,574 @@ impl Desk {
         self.restore_query(Query::default(), w, cx);
     }
 
-    fn shelf_words(&self, facets: &Facets, cx: &Context<Self>) -> Vec<AnyElement> {
+    fn bookmarked_count(&self) -> usize {
+        self.lib
+            .entries
+            .iter()
+            .filter(|g| {
+                self.lib
+                    .bookmarks
+                    .get(&g.url)
+                    .is_some_and(|pages| !pages.is_empty())
+            })
+            .count()
+    }
+
+    fn subnav_tab(
+        &self,
+        cx: &Context<Self>,
+        id: &'static str,
+        label: &'static str,
+        count: Option<usize>,
+        on: bool,
+        f: impl Fn(&mut Desk, &mut Window, &mut Context<Desk>) + 'static,
+    ) -> AnyElement {
+        let t = self.theme();
+        let pill_bg = if on { t.selected } else { t.hover };
+        let pill_fg = if on { t.accent } else { t.second };
+        self.text_trigger(cx, id, label, f)
+            .role(Role::Tab)
+            .aria_toggled(if on { Toggled::True } else { Toggled::False })
+            .relative()
+            .flex_shrink_0()
+            .h(px(48.))
+            .px(px(2.))
+            .gap(px(8.))
+            .text_size(px(15.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(rgb(if on { t.accent } else { t.second }))
+            .hover(move |d| d.text_color(rgb(if on { t.accent } else { t.ink })))
+            .child(div().whitespace_nowrap().child(self.tr(label)))
+            .children(count.filter(|n| *n > 0).map(|n| {
+                div()
+                    .flex_shrink_0()
+                    .px(px(7.))
+                    .py(px(1.))
+                    .rounded(px(8.))
+                    .bg(rgb(pill_bg))
+                    .text_size(px(12.))
+                    .line_height(px(18.))
+                    .text_color(rgb(pill_fg))
+                    .child(grouped(n))
+            }))
+            .when(on, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .h(px(3.))
+                        .rounded(px(2.))
+                        .bg(rgb(t.accent)),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn library_subnav(&self, facets: &Facets, cx: &Context<Self>) -> Stateful<Div> {
+        let t = self.theme();
         let counts = &facets.shelves;
-        let word = |id: &'static str, label: &'static str, count: usize, tab, reading: bool| {
-            let on = self.tab == tab && (tab != 2 || self.collections.reading == reading);
-            self.word(cx, id, label, Some(count), on, move |s, w, c| {
+        let on_bookmarks = self.tab == 2 && self.collections.bookmarks;
+        let on_all = self.tab == 2 && !self.collections.bookmarks;
+        let make = |id: &'static str,
+                    label: &'static str,
+                    count: usize,
+                    tab: usize,
+                    bookmarks: bool,
+                    on: bool| {
+            self.subnav_tab(cx, id, label, Some(count), on, move |s, w, c| {
                 s.collections.narrow.folder = None;
-                s.collections.reading = reading;
+                s.collections.reading = false;
+                s.collections.bookmarks = bookmarks;
+                s.collections.selecting = false;
+                s.clear_picked();
+                if s.layer_open(MULTI_MOVE) {
+                    s.close_layer(w, c);
+                }
+                s.active = None;
+                s.reset_detail();
                 s.visit(tab, w, c);
                 s.shelves[tab].reset();
             })
         };
-        vec![
-            word(
+        let tabs = vec![
+            make(
                 "shelf-all",
-                "All",
+                "All books",
                 counts[LibraryView::Library as usize],
                 2,
                 false,
+                on_all,
             ),
-            word(
-                "shelf-reading",
-                "Reading",
-                counts[LibraryView::Reading as usize],
-                2,
-                true,
-            ),
-            word(
+            make(
                 "shelf-favorites",
                 "Favorites",
                 counts[LibraryView::Favorites as usize],
                 5,
                 false,
+                self.tab == 5,
             ),
-            word(
-                "shelf-later",
-                "Read later",
-                counts[LibraryView::Later as usize],
-                6,
-                false,
-            ),
-            word(
-                "shelf-history",
-                "History",
+            make(
+                "shelf-recent",
+                "Recent",
                 counts[LibraryView::History as usize],
                 HISTORY,
                 false,
+                self.tab == HISTORY,
             ),
-            word(
+            make(
+                "shelf-later",
+                "Later",
+                counts[LibraryView::Later as usize],
+                6,
+                false,
+                self.tab == 6,
+            ),
+            make(
+                "shelf-bookmarks",
+                "Bookmarks",
+                self.bookmarked_count(),
+                2,
+                true,
+                on_bookmarks,
+            ),
+            make(
                 "shelf-folders",
                 "Folders",
                 facets.folders.len(),
                 FOLDERS,
                 false,
+                self.tab == FOLDERS,
             ),
-        ]
+        ];
+        div()
+            .id("library-subnav")
+            .role(Role::TabList)
+            .aria_label(self.tr("Library"))
+            .flex()
+            .items_center()
+            .w_full()
+            .gap(px(if self.viewport.0 < 680. { 16. } else { 24. }))
+            .overflow_x_scroll()
+            .border_b_1()
+            .border_color(rgb(t.rule))
+            .children(tabs)
+    }
+
+    fn multi_select_bar(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let urls = self.picked_urls();
+        let count = urls.len();
+        if !self.collections.selecting && count == 0 {
+            return None;
+        }
+        let t = self.theme();
+        let label = if count == 0 {
+            self.tr("Select").to_owned()
+        } else {
+            self.tr(if count == 1 {
+                "1 book picked"
+            } else {
+                "{n} books picked"
+            })
+            .replace("{n}", &grouped(count))
+        };
+        let move_open = self.layer_open(MULTI_MOVE);
+        let move_btn = self
+            .text_trigger(cx, "multi-move-btn", "Move to folder…", |s, w, c| {
+                if !s.picked_urls().is_empty() {
+                    s.toggle_layer(MULTI_MOVE, w, c);
+                }
+            })
+            .h(px(40.))
+            .px(px(14.))
+            .gap(px(6.))
+            .rounded(px(9.))
+            .bg(rgb(t.ground))
+            .border_1()
+            .border_color(rgb(if move_open { t.accent } else { t.rule }))
+            .font_weight(FontWeight::SEMIBOLD)
+            .when(count == 0, |d| d.opacity(0.45))
+            .when(count > 0, |d| d.hover(move |d| d.bg(rgb(t.hover))))
+            .child(Icon::Folder.draw(15., t.second))
+            .child(self.tr("Move to folder…"))
+            .child(Icon::Down.draw(14., t.second));
+        let mut items: Vec<MenuItem> = self
+            .lib
+            .own_folders
+            .iter()
+            .map(|folder| {
+                let name = folder.name.clone();
+                MenuItem::new(format!("multi-to-{name}"), name.clone(), move |s, w, c| {
+                    s.close_layer(w, c);
+                    s.file_picked_into(&name);
+                })
+            })
+            .collect();
+        if !items.is_empty() {
+            items.push(MenuItem::rule());
+        }
+        items.push(MenuItem::new("multi-to-new", "New folder…", |s, w, c| {
+            let first = s.picked_urls().into_iter().next();
+            s.close_layer(w, c);
+            s.open_folder_form(FolderForm::New, first, w, c);
+        }));
+        items.push(MenuItem::new("multi-to-none", "No folder", |s, w, c| {
+            s.close_layer(w, c);
+            s.unfile_picked();
+        }));
+        let move_anchor = div().relative().child(move_btn).when(move_open, |d| {
+            d.child(
+                deferred(
+                    self.popover(Some(240.), self.menu(cx, "multi-move-items", items))
+                        .absolute()
+                        .top(px(46.))
+                        .left_0(),
+                )
+                .with_priority(2),
+            )
+        });
+        let decen_label = if count == 1 { "Decen book" } else { "Decen" };
+        let decen_btn = self
+            .text_trigger(cx, "multi-decen-btn", decen_label, |s, w, c| {
+                let urls = s.picked_urls();
+                let books: Vec<_> = s
+                    .lib
+                    .entries
+                    .iter()
+                    .filter(|g| urls.contains(&g.url))
+                    .cloned()
+                    .collect();
+                if books.is_empty() {
+                    return;
+                }
+                if s.decen_books(books, w, c) {
+                    s.collections.selecting = false;
+                }
+            })
+            .h(px(40.))
+            .px(px(14.))
+            .gap(px(6.))
+            .rounded(px(9.))
+            .bg(rgb(t.ground))
+            .border_1()
+            .border_color(rgb(t.rule))
+            .font_weight(FontWeight::SEMIBOLD)
+            .when(count == 0, |d| d.opacity(0.45))
+            .when(count > 0, |d| d.hover(move |d| d.bg(rgb(t.hover))))
+            .child(Icon::Spark.draw(15., t.accent))
+            .child(self.tr(decen_label));
+        let enhance_btn = self
+            .text_trigger(cx, "multi-enhance-btn", "Enhance…", |s, _, c| {
+                let urls = s.picked_urls();
+                let books: Vec<_> = s
+                    .lib
+                    .entries
+                    .iter()
+                    .filter(|g| urls.contains(&g.url))
+                    .cloned()
+                    .collect();
+                if !books.is_empty() {
+                    s.clear_picked();
+                    s.collections.selecting = false;
+                    s.enhance_books(books, c);
+                }
+            })
+            .h(px(40.))
+            .px(px(14.))
+            .gap(px(6.))
+            .rounded(px(9.))
+            .bg(rgb(t.ground))
+            .border_1()
+            .border_color(rgb(t.rule))
+            .font_weight(FontWeight::SEMIBOLD)
+            .when(count == 0, |d| d.opacity(0.45))
+            .when(count > 0, |d| d.hover(move |d| d.bg(rgb(t.hover))))
+            .child(Icon::Plus.draw(15., t.second))
+            .child(self.tr("Enhance…"));
+        Some(
+            div()
+                .id("library-multi-bar")
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .w_full()
+                .min_h(px(56.))
+                .mt(px(12.))
+                .px(px(14.))
+                .py(px(8.))
+                .gap(px(10.))
+                .rounded(px(12.))
+                .bg(rgb(t.raised))
+                .border_1()
+                .border_color(rgb(t.rule))
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(t.ink))
+                        .mr(px(4.))
+                        .child(label),
+                )
+                .child(move_anchor)
+                .child(decen_btn)
+                .child(enhance_btn)
+                .when(count > 0, |d| {
+                    d.child(self.button(cx, "multi-clear", Quiet, "Clear", |s, _, _| {
+                        s.clear_picked()
+                    }))
+                })
+                .child(div().ml_auto().child(self.button(
+                    cx,
+                    "multi-done",
+                    Primary,
+                    "Done",
+                    |s, w, c| {
+                        s.clear_picked();
+                        s.collections.selecting = false;
+                        if s.layer_open(MULTI_MOVE) {
+                            s.close_layer(w, c);
+                        }
+                    },
+                )))
+                .into_any_element(),
+        )
+    }
+
+    fn file_picked_into(&mut self, folder: &str) {
+        let urls = self.picked_urls();
+        if urls.is_empty() {
+            return;
+        }
+        let mut moved = 0usize;
+        for url in &urls {
+            if matches!(self.lib.file_book(url, folder), Ok(true)) {
+                moved += 1;
+            }
+        }
+        let msg = format!(
+            "{folder}: {}",
+            self.count_text(moved, "1 book", "{n} books")
+        );
+        self.clear_picked();
+        self.collections.selecting = false;
+        self.folder_saved(msg);
+    }
+
+    fn unfile_picked(&mut self) {
+        let urls = self.picked_urls();
+        if urls.is_empty() {
+            return;
+        }
+        let mut removed = 0usize;
+        for url in &urls {
+            if self.lib.unfile_book(url).is_some() {
+                removed += 1;
+            }
+        }
+        let msg = self.count_text(removed, "1 book", "{n} books");
+        self.clear_picked();
+        self.collections.selecting = false;
+        self.folder_saved(msg);
+    }
+
+    fn render_bookmarks(&self, cx: &Context<Self>) -> AnyElement {
+        let t = self.theme();
+        let pad = self.pad();
+        let needle = self.query.text.trim().to_lowercase();
+        let mut entries: Vec<(Gallery, Vec<usize>)> = self
+            .lib
+            .entries
+            .iter()
+            .filter_map(|g| {
+                let mut pages = self.lib.bookmarks.get(&g.url)?.clone();
+                if pages.is_empty() {
+                    return None;
+                }
+                pages.sort_unstable();
+                pages.dedup();
+                if !needle.is_empty() {
+                    let hay_title = g.title.to_lowercase();
+                    let hay_artist = g.artist().unwrap_or_default().to_lowercase();
+                    let matched = hay_title.contains(&needle)
+                        || hay_artist.contains(&needle)
+                        || g.tags
+                            .iter()
+                            .any(|tag| tag.name.to_lowercase().contains(&needle));
+                    if !matched {
+                        return None;
+                    }
+                }
+                Some((g.clone(), pages))
+            })
+            .collect();
+        entries.sort_by(|(a, _), (b, _)| {
+            let ao = self.lib.opened.get(&a.url).copied();
+            let bo = self.lib.opened.get(&b.url).copied();
+            bo.cmp(&ao)
+                .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
+        });
+        if entries.is_empty() {
+            let (head, body, btn_label, clear) = if needle.is_empty() {
+                (
+                    "No bookmarks yet",
+                    "Bookmark a page in the reader to find its book here.",
+                    "Show all books",
+                    false,
+                )
+            } else {
+                (
+                    "No matches",
+                    "Try a different title or artist.",
+                    "Clear search",
+                    true,
+                )
+            };
+            let action = self.button(
+                cx,
+                "bookmarks-empty-action",
+                Secondary,
+                btn_label,
+                move |s, w, c| {
+                    if clear {
+                        s.clear_library_filters(w, c);
+                    } else {
+                        s.collections.show_all();
+                        s.visit(2, w, c);
+                    }
+                },
+            );
+            return div()
+                .id("bookmarks-empty")
+                .size_full()
+                .overflow_y_scroll()
+                .px(px(pad))
+                .py(px(44.))
+                .child(
+                    column()
+                        .w_full()
+                        .items_center()
+                        .gap(px(10.))
+                        .child(Icon::Bookmark.draw(32., t.accent))
+                        .child(heading(head, 24.).text_color(rgb(t.ink)))
+                        .child(div().text_color(rgb(t.second)).child(self.tr(body)))
+                        .child(div().mt(px(8.)).child(action)),
+                )
+                .into_any_element();
+        }
+        let cover_w: f32 = if self.viewport.0 < 680. { 56. } else { 72. };
+        let cover_h = (cover_w * 1.416).round();
+        let mut list = column()
+            .w_full()
+            .max_w(px(1176.))
+            .mx_auto()
+            .px(px(pad))
+            .pb(px(40.));
+        for (book_idx, (g, pages)) in entries.into_iter().enumerate() {
+            let first_page = pages[0];
+            let jacket_book = g.clone();
+            let subtitle = [
+                g.artist().map(str::to_owned),
+                (g.pages > 0).then(|| self.count_text(g.pages, "1 page", "{n} pages")),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · ");
+            let mut chips = div().flex().flex_wrap().gap(px(8.)).mt(px(10.));
+            for page in pages {
+                let open_book = g.clone();
+                let drop_book = g.clone();
+                let page_label = self.tr("Page {n}").replace("{n}", &grouped(page));
+                let chip = div()
+                    .flex()
+                    .items_center()
+                    .rounded(px(9.))
+                    .bg(rgb(t.raised))
+                    .border_1()
+                    .border_color(rgb(t.rule))
+                    .overflow_hidden()
+                    .child(
+                        self.text_trigger(
+                            cx,
+                            format!("bm-open-{book_idx}-{page}"),
+                            page_label.clone(),
+                            move |s, w, c| s.open_reader(open_book.clone(), page, w, c),
+                        )
+                        .h(px(40.))
+                        .px(px(12.))
+                        .gap(px(6.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .hover(move |d| d.bg(rgb(t.hover)))
+                        .child(Icon::Bookmark.draw(14., t.accent))
+                        .child(page_label),
+                    )
+                    .child(
+                        self.labeled_trigger(
+                            format!("bm-del-{book_idx}-{page}"),
+                            self.tr("Remove bookmark"),
+                            false,
+                            cx,
+                            move |s, _, _| s.toggle_bookmark(&drop_book, page),
+                        )
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(40.))
+                        .border_l_1()
+                        .border_color(rgb(t.rule))
+                        .hover(move |d| d.bg(rgb(t.hover)))
+                        .child(Icon::Close.draw(14., t.second)),
+                    );
+                chips = chips.child(chip);
+            }
+            let row_el = div()
+                .flex()
+                .items_start()
+                .w_full()
+                .py(px(18.))
+                .gap(px(if self.viewport.0 < 680. { 14. } else { 22. }))
+                .border_b_1()
+                .border_color(rgb(t.rule))
+                .child(
+                    self.labeled_trigger(
+                        format!("bm-jacket-{book_idx}"),
+                        self.card_title(&g),
+                        false,
+                        cx,
+                        move |s, w, c| s.open_reader(jacket_book.clone(), first_page, w, c),
+                    )
+                    .flex_shrink_0()
+                    .child(self.book_binding(&g, cover_w, cover_h)),
+                )
+                .child(
+                    column()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            heading(self.card_title(&g), 18.)
+                                .text_color(rgb(t.ink))
+                                .truncate(),
+                        )
+                        .when(!subtitle.is_empty(), |d| {
+                            d.child(
+                                div()
+                                    .mt(px(2.))
+                                    .text_size(px(13.))
+                                    .text_color(rgb(t.second))
+                                    .truncate()
+                                    .child(subtitle),
+                            )
+                        })
+                        .child(chips),
+                );
+            list = list.child(row_el);
+        }
+        div()
+            .id("bookmarks-list")
+            .size_full()
+            .overflow_y_scroll()
+            .child(list)
+            .into_any_element()
     }
 
     fn language_words(&self, facets: &Facets, limit: usize, cx: &Context<Self>) -> Vec<AnyElement> {
@@ -211,10 +725,21 @@ impl Desk {
                 .flex()
                 .flex_wrap()
                 .items_center()
-                .min_h(px(52.))
-                .py(px(10.))
+                .min_h(px(46.))
+                .py(px(8.))
                 .gap_x(px(16.))
-                .children(self.shelf_words(facets, cx))
+                .when(self.tab == 2, |d| {
+                    d.child(self.word(
+                        cx,
+                        "shelf-reading",
+                        "Reading",
+                        Some(facets.shelves[LibraryView::Reading as usize]),
+                        self.collections.reading,
+                        |s, _, _| {
+                            s.change_library(|s| s.collections.reading = !s.collections.reading)
+                        },
+                    ))
+                })
                 .child(self.tags_word(cx))
                 .child(drop("Filters"));
             return column().flex_shrink_0().child(shelves).when(more, |d| {
@@ -226,12 +751,21 @@ impl Desk {
                 )
             });
         }
+        if self.tab == 2 {
+            states.push(self.word(
+                cx,
+                "shelf-reading",
+                "Reading",
+                Some(facets.shelves[LibraryView::Reading as usize]),
+                self.collections.reading,
+                |s, _, _| s.change_library(|s| s.collections.reading = !s.collections.reading),
+            ));
+        }
         states.push(self.tags_word(cx));
         states.push(drop("More"));
-        let shelves = word_row("Shelf", self.shelf_words(facets, cx), t);
         column().flex_shrink_0().child(
             page.child(super::super::facets(
-                [shelves].into_iter().chain(left).collect(),
+                left.into_iter().collect(),
                 vec![source, word_row("Status", states, t)],
                 false,
             ))
@@ -339,14 +873,30 @@ impl Desk {
                     .into_any_element(),
             ]
         } else {
-            vec![self.action(
+            let mut controls = vec![self.action(
                 cx,
                 "import-folders",
                 Secondary,
                 Icon::Plus,
                 "Import folders",
                 |s, w, c| s.visit(9, w, c),
-            )]
+            )];
+            if !self.collections.selecting {
+                controls.push(
+                    self.button(cx, "library-select", Quiet, "Select", |s, w, c| {
+                        let on_folders_root =
+                            s.tab == FOLDERS && s.collections.narrow.folder.is_none();
+                        let on_bookmarks = s.tab == 2 && s.collections.bookmarks;
+                        if on_folders_root || on_bookmarks {
+                            s.collections.show_all();
+                            s.visit(2, w, c);
+                        }
+                        s.clear_picked();
+                        s.collections.selecting = true;
+                    }),
+                );
+            }
+            controls
         };
         self.query_line(cx, tokens, self.input.clone(), end)
     }
@@ -579,6 +1129,7 @@ impl Desk {
         self.refresh_shelf();
         let pad = self.pad();
         let open = self.active.is_some();
+        let on_bookmarks = self.tab == 2 && self.collections.bookmarks && !open;
         let folders = self.tab == FOLDERS && self.collections.narrow.folder.is_none() && !open;
         let shelf = &self.shelves[self.tab];
         let own = matches!(self.collections.narrow.folder, Some(FolderId::Own(_)));
@@ -587,15 +1138,27 @@ impl Desk {
         } else {
             shelf.items.is_empty() && !(self.tab == FOLDERS && own)
         };
-        let tags = self.library_tags_open();
+        let tags = !on_bookmarks && self.library_tags_open();
+        let multi = if !open && !on_bookmarks && !folders {
+            self.multi_select_bar(cx)
+        } else {
+            None
+        };
+        let has_multi = multi.is_some();
         let mut top = column()
             .flex_shrink_0()
             .px(px(pad))
             .child(self.library_query(cx));
-        if !open || self.layer_open(shell::FILTERS) {
+        if !open {
+            top = top.child(self.library_subnav(&shelf.facets, cx));
+        }
+        if let Some(bar) = multi {
+            top = top.child(bar);
+        }
+        if !on_bookmarks && (!open || self.layer_open(shell::FILTERS)) {
             top = top.child(self.library_filters(cx));
         }
-        if !open && !tags {
+        if !open && !tags && !on_bookmarks {
             top = top
                 .children((self.tab == 2).then(|| self.import_note(cx)).flatten())
                 .when(!empty, |d| d.child(self.library_count(cx)));
@@ -605,7 +1168,9 @@ impl Desk {
             && !open
             && self.shelves[self.tab].items.is_empty()
             && !self.library_filtered();
-        let wall = if tags {
+        let wall = if on_bookmarks {
+            self.render_bookmarks(cx)
+        } else if tags {
             self.library_tag_list(cx)
         } else if folders {
             self.folder_wall(cx)
@@ -622,10 +1187,14 @@ impl Desk {
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .when(!open && !empty && !folders && !tags, |d| d.mt(px(-4.)))
+                    .when(!open && !empty && !folders && !tags && !on_bookmarks, |d| {
+                        d.mt(px(-4.))
+                    })
                     .child(wall),
             )
-            .children(self.pick_bar(cx))
+            .when(!has_multi && !on_bookmarks, |d| {
+                d.children(self.pick_bar(cx))
+            })
             .into_any_element()
     }
 

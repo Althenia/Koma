@@ -213,34 +213,62 @@ impl Desk {
     pub(super) fn menu_places(&self) -> Vec<Place> {
         menu_order(&self.lib.tab_order)
     }
-    fn place_word(&self, place: Place, size: f32, cx: &Context<Self>) -> AnyElement {
+    fn place_word(&self, place: Place, cx: &Context<Self>) -> AnyElement {
         let t = self.theme();
         let tab = place.tab();
         let on = self.place() == place;
-        self.text_trigger(cx, format!("nav-{tab}"), place.label(), move |s, w, c| {
-            s.go(tab, w, c)
-        })
+        let icon = match place {
+            Place::Home => Icon::Home,
+            Place::ExHentai => Icon::Globe,
+            Place::Nhentai => Icon::Compass,
+            Place::Library => Icon::Library,
+            Place::Ai => Icon::Spark,
+            Place::Downloads => Icon::Download,
+            Place::Settings => Icon::Settings,
+        };
+        let compact = self.viewport.0 < 820.;
+        let icons = compact || self.viewport.0 >= 1120.;
+        self.labeled_trigger(
+            format!("nav-{tab}"),
+            place.label(),
+            compact,
+            cx,
+            move |s, w, c| s.go(tab, w, c),
+        )
+        .relative()
+        .flex()
+        .items_center()
+        .justify_center()
+        .h_full()
+        .flex_shrink_0()
+        .gap(px(7.))
+        .min_w(px(40.))
+        .px(px(2.))
         .when(on, |d| d.aria_description(self.tr("Chosen")))
         .when_some(key_of(tab), |d, key| {
             d.aria_keyshortcuts(aria_chord(&key.to_string()))
         })
-        .text_color(rgb(if on { t.ink } else { t.third }))
+        .text_color(rgb(if on { t.accent } else { t.second }))
+        .font_weight(FontWeight::SEMIBOLD)
         .hover(move |d| d.text_color(rgb(t.ink)))
-        .child(
-            pixel(place.label(), size, size + 8.)
-                .whitespace_nowrap()
-                .when(on, |label| {
-                    label.child(
-                        div()
-                            .absolute()
-                            .bottom_0()
-                            .left_0()
-                            .right_0()
-                            .h(px(2.))
-                            .bg(rgb(t.ink)),
-                    )
-                }),
-        )
+        .when(icons, |d| {
+            d.child(icon.draw(18., if on { t.accent } else { t.second }))
+        })
+        .when(!compact, |d| {
+            d.child(div().whitespace_nowrap().child(self.tr(place.label())))
+        })
+        .when(on, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .bottom_0()
+                    .left_0()
+                    .right_0()
+                    .h(px(2.))
+                    .rounded_full()
+                    .bg(rgb(t.accent)),
+            )
+        })
         .into_any_element()
     }
     fn work(&self) -> Option<(String, String)> {
@@ -289,10 +317,12 @@ impl Desk {
         content: Vec<AnyElement>,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let gap = match self.viewport.0 {
-            width if width >= SNUG => 30.,
-            width if width >= TIGHT => 20.,
-            _ => 14.,
+        let gap = if self.viewport.0 >= SNUG {
+            32.
+        } else if self.viewport.0 >= 820. {
+            16.
+        } else {
+            8.
         };
         let lights = cfg!(target_os = "macos") && !w.is_fullscreen();
         div()
@@ -303,8 +333,15 @@ impl Desk {
             .w_full()
             .h(px(frame::BAR))
             .flex_shrink_0()
-            .pl(px(24.))
-            .pr(px(self.pad()))
+            .bg(rgb(self.theme().ground))
+            .border_b_1()
+            .border_color(rgb(self.theme().rule))
+            .pl(px(if lights { 24. } else { self.pad() }))
+            .pr(px(if self.viewport.0 < TIGHT {
+                12.
+            } else {
+                self.pad()
+            }))
             .gap(px(gap))
             .when(cfg!(target_os = "macos"), |d| {
                 d.on_mouse_down(
@@ -323,19 +360,37 @@ impl Desk {
                 }))
             })
             .when(lights, |d| d.child(div().w(px(56.)).flex_shrink_0()))
-            .child(mark(self.lib.dark, 26.))
+            .child(
+                row()
+                    .gap(px(4.))
+                    .flex_shrink_0()
+                    .child(mark(self.lib.dark, 30.))
+                    .when(self.viewport.0 >= 1000., |d| {
+                        d.child(
+                            svg()
+                                .data(
+                                    include_bytes!("../../assets/brand/wordmark-mono.svg")
+                                        .as_slice(),
+                                )
+                                .w(px(72.))
+                                .h(px(21.))
+                                .text_color(rgb(self.theme().ink)),
+                        )
+                    }),
+            )
             .children(content)
             .into_any_element()
     }
     fn top_bar(&self, w: &Window, cx: &Context<Self>) -> AnyElement {
         let t = self.theme();
         let width = self.viewport.0;
-        let (size, gap) = if width >= SNUG {
-            (24., 30.)
-        } else if width >= TIGHT {
-            (19., 16.)
+        let compact = width < 820.;
+        let gap = if width >= SNUG {
+            22.
+        } else if compact {
+            4.
         } else {
-            (16., 12.)
+            12.
         };
         let settings = self.place() == Place::Settings;
         let nav = div()
@@ -344,62 +399,100 @@ impl Desk {
             .aria_label(self.tr("Main navigation"))
             .flex()
             .flex_1()
+            .h_full()
             .min_w_0()
             .items_center()
             .gap(px(gap))
-            .px(px(6.))
-            .mx(px(-6.))
             .overflow_x_scroll()
             .children(
                 self.menu_places()
                     .into_iter()
-                    .map(|place| self.place_word(place, size, cx)),
+                    .map(|place| self.place_word(place, cx)),
             );
         let work = self.work().map(|(long, short)| {
-            let shown = if width >= SNUG { long.clone() } else { short };
-            self.text_trigger(cx, "work", long, |s, w, c| {
+            self.trigger("work", long, cx, |s, w, c| {
                 s.go(Place::Downloads.tab(), w, c)
             })
-            .flex_shrink_0()
-            .max_w(px(if width >= SNUG { 224. } else { 124. }))
-            .justify_end()
-            .gap(px(8.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .h(px(44.))
+            .min_w(px(36.))
+            .gap(px(6.))
             .hover(move |d| d.text_color(rgb(t.ink)))
             .child(Icon::Download.draw(16., t.second))
-            .when(width >= TIGHT, |d| {
-                d.child(div().min_w_0().truncate().child(shown))
-            })
+            .when(width >= SNUG, |d| d.child(short))
         });
-        let end = div()
-            .flex()
+        let end = row()
             .flex_shrink_0()
-            .items_center()
-            .gap(px(if self.narrow() { 18. } else { 26. }))
+            .gap(px(if width >= SNUG { 10. } else { 2. }))
             .text_color(rgb(t.second))
             .children(work)
+            .when_some(self.update_notice(), |d, label| {
+                d.child(
+                    self.trigger("nav-update", label, cx, Self::open_updates)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .h(px(44.))
+                        .min_w(px(36.))
+                        .gap(px(6.))
+                        .text_color(rgb(t.accent))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(Icon::Update.draw(18., t.accent))
+                        .when(width >= SNUG, |d| {
+                            d.child(div().max_w(px(96.)).truncate().child(self.tr(label)))
+                        }),
+                )
+            })
+            .when(width >= NARROW, |d| {
+                d.child(self.icon_button(
+                    cx,
+                    "commands",
+                    Icon::Search,
+                    "Commands",
+                    Self::open_palette,
+                ))
+            })
+            .child(self.icon_button(
+                cx,
+                "toggle-theme",
+                if self.lib.dark { Icon::Sun } else { Icon::Moon },
+                if self.lib.dark {
+                    "Switch to the light theme"
+                } else {
+                    "Switch to the dark theme"
+                },
+                |s, _, cx| s.switch_theme(cx),
+            ))
             .child(
                 self.text_trigger(cx, "nav-7", "Settings", |s, w, c| {
                     s.go(Place::Settings.tab(), w, c)
                 })
                 .flex_shrink_0()
-                .when(settings, |d| d.aria_description(self.tr("Chosen")))
+                .mx_0()
+                .px(px(8.))
+                .gap(px(6.))
+                .h(px(44.))
+                .rounded(px(9.))
                 .aria_keyshortcuts(aria_chord("9"))
-                .when(settings, |d| d.text_color(rgb(t.accent)))
-                .hover(move |d| d.text_color(rgb(if settings { t.accent } else { t.ink })))
+                .font_weight(FontWeight::SEMIBOLD)
+                .when(settings, |d| {
+                    d.aria_description(self.tr("Chosen"))
+                        .text_color(rgb(t.accent))
+                        .bg(rgb(t.hover))
+                })
+                .hover(move |d| d.bg(rgb(t.hover)))
+                .child(Icon::Settings.draw(18., if settings { t.accent } else { t.ink }))
                 .child(div().whitespace_nowrap().child(self.tr("Settings"))),
-            )
-            .when(!self.narrow(), |d| {
-                d.child(
-                    self.text_trigger(cx, "commands", "Commands", Self::open_palette)
-                        .flex_shrink_0()
-                        .aria_keyshortcuts(aria_chord("K"))
-                        .gap(px(4.))
-                        .hover(move |d| d.text_color(rgb(t.ink)))
-                        .child(div().whitespace_nowrap().child(self.tr("Commands")))
-                        .child(key_hint("Ctrl+K", t)),
-                )
-            });
+            );
         self.bar(w, vec![nav.into_any_element(), end.into_any_element()], cx)
+    }
+    fn switch_theme(&mut self, cx: &mut App) {
+        self.lib.manual_theme = true;
+        self.lib.dark = !self.lib.dark;
+        self.apply_preferences(cx);
+        self.save();
     }
     fn notice(
         &self,
@@ -540,6 +633,17 @@ impl Desk {
             (Place::Nhentai, _) => self.render_site(Site::Nh, w, cx),
         };
         self.after_page(w, cx);
+        // Only a navigation changes the clock. Repaints and job progress never replay it.
+        let progress = self
+            .page_entered
+            .filter(|_| self.motion)
+            .map_or(1., |start| (start.elapsed().as_secs_f32() / 0.175).min(1.));
+        if progress < 1. {
+            self.animation_frame(w, cx);
+        } else {
+            self.page_entered = None;
+        }
+        let distance = (1. - progress).powi(3);
         column()
             .size_full()
             .child(bar)
@@ -551,7 +655,14 @@ impl Desk {
                     .min_h_0()
                     .w_full()
                     .overflow_hidden()
-                    .child(body),
+                    .child(
+                        div()
+                            .relative()
+                            .size_full()
+                            .top(px(8. * distance))
+                            .opacity(1. - distance)
+                            .child(body),
+                    ),
             )
             .children(self.folder_tray(cx))
             .children(self.book_menu_layer(cx))
@@ -766,12 +877,7 @@ impl Desk {
             Command::Site(act) => self.run_site(act, w, cx),
             Command::Saved => self.saved_searches(w, cx),
             Command::Back => self.go_back(w, cx),
-            Command::Theme => {
-                self.lib.manual_theme = true;
-                self.lib.dark = !self.lib.dark;
-                self.apply_preferences(cx);
-                self.save();
-            }
+            Command::Theme => self.switch_theme(cx),
             Command::PauseAll => {
                 let books = self.pausable();
                 self.request_transfer(&books, TransferAction::Pause);

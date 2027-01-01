@@ -263,7 +263,11 @@ impl Desk {
     }
 
     fn look(&self, section: Section, cx: &Context<Self>) -> AnyElement {
-        let slot = row().w(px(92.)).h(px(40.)).flex_none().justify_end();
+        let slot = row()
+            .min_w(px(92.))
+            .min_h(px(44.))
+            .flex_none()
+            .justify_end();
         if self.usage.pending.contains_key(&section) || self.usage.submitting() {
             return slot
                 .child(meta("Loading…", self.theme()).truncate())

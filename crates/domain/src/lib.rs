@@ -617,6 +617,8 @@ pub struct Library {
     pub own_folders: Vec<OwnFolder>,
     pub history: Vec<String>,
     pub progress: HashMap<String, usize>,
+    /// Explicit page marks are independent of the last page read.
+    pub bookmarks: HashMap<String, Vec<usize>>,
     pub opened: HashMap<String, i64>,
     pub searches: Vec<Query>,
     pub dark: bool,
@@ -695,6 +697,7 @@ impl Default for Library {
             own_folders: Vec::new(),
             history: Vec::new(),
             progress: HashMap::new(),
+            bookmarks: HashMap::new(),
             opened: HashMap::new(),
             searches: Vec::new(),
             dark: false,
@@ -761,6 +764,36 @@ impl Library {
         self.opened.insert(g.url.clone(), now());
     }
 
+    pub fn toggle_bookmark(&mut self, g: &Gallery, page: usize) {
+        if !(1..=g.pages).contains(&page) {
+            return;
+        }
+        self.keep(g);
+        let pages = self.bookmarks.entry(g.url.clone()).or_default();
+        if pages.contains(&page) {
+            pages.retain(|&n| n != page);
+            if pages.is_empty() {
+                self.bookmarks.remove(&g.url);
+            }
+        } else {
+            pages.push(page);
+            pages.sort_unstable();
+        }
+    }
+
+    fn move_marks(&mut self, old: &str, new: &str, limit: usize) {
+        if let Some(marks) = self.bookmarks.remove(old) {
+            let pages = self.bookmarks.entry(new.to_owned()).or_default();
+            pages.extend(marks);
+            pages.retain(|n| (1..=limit).contains(n));
+            pages.sort_unstable();
+            pages.dedup();
+            if pages.is_empty() {
+                self.bookmarks.remove(new);
+            }
+        }
+    }
+
     pub fn record_query(&mut self, query: &Query) {
         if query.is_empty() {
             return;
@@ -781,6 +814,7 @@ impl Library {
         self.unfile_book(url);
         self.history.retain(|x| x != url);
         self.progress.remove(url);
+        self.bookmarks.remove(url);
         self.opened.remove(url);
         self.covers.remove(url);
         self.local_books.remove(url);

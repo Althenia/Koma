@@ -459,6 +459,8 @@ impl RecordType {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct OnThisComputer {
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    bookmarks: HashMap<String, Vec<usize>>,
     covers: HashMap<String, CoverChoice>,
     local_books: HashMap<String, LocalBook>,
     looked: HashMap<String, Looked>,
@@ -472,7 +474,10 @@ impl OnThisComputer {
                 .components()
                 .all(|part| matches!(part, Component::Normal(_)))
         };
-        self.covers.values().all(|cover| cover.page > 0)
+        self.bookmarks
+            .values()
+            .all(|pages| pages.iter().all(|p| *p > 0))
+            && self.covers.values().all(|cover| cover.page > 0)
             && self
                 .local_books
                 .values()
@@ -625,6 +630,7 @@ impl Snapshot {
             origin: None,
             share_code: None,
             on_this_computer: (with_local && types.contains(&Books)).then(|| OnThisComputer {
+                bookmarks: lib.bookmarks.clone(),
                 covers: lib.covers.clone(),
                 local_books: lib.local_books.clone(),
                 looked: lib.looked.clone(),
@@ -1109,6 +1115,16 @@ impl Snapshot {
             for g in self.books.iter().flatten() {
                 if known.insert(g.url.clone()) {
                     lib.entries.push(g.clone());
+                }
+            }
+            if let Some(here) = &self.on_this_computer {
+                for g in &lib.entries {
+                    if let Some(marks) = here.bookmarks.get(&g.url) {
+                        let pages = lib.bookmarks.entry(g.url.clone()).or_default();
+                        pages.extend(marks.iter().copied().filter(|p| *p <= g.pages));
+                        pages.sort_unstable();
+                        pages.dedup();
+                    }
                 }
             }
             for folder in self.folders.iter().flatten().rev() {

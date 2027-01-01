@@ -225,8 +225,10 @@ impl Desk {
         let typing = !matches!(s.form, FolderForm::Remove(_));
         let content = column()
             .id("folder-form-panel")
-            .p(px(20.))
-            .gap(px(12.))
+            .h_full()
+            .w_full()
+            .p(px(24.))
+            .gap(px(16.))
             .on_key_down(cx.listener(|s, e: &KeyDownEvent, w, c| {
                 if e.keystroke.key == "enter"
                     && s.shelving.name.focus_handle(c).is_focused(w)
@@ -236,17 +238,37 @@ impl Desk {
                     c.stop_propagation();
                 }
             }))
-            .child(heading(title, 20.).truncate())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(12.))
+                    .child(heading(title, 22.).min_w_0().truncate())
+                    .child(self.icon_button(
+                        cx,
+                        "folder-close",
+                        Icon::Close,
+                        "Cancel",
+                        |s, w, c| {
+                            s.shelving.file = None;
+                            s.close_layer(w, c);
+                        },
+                    )),
+            )
             .child(div().text_color(rgb(t.second)).child(text))
             .when(typing, |d| {
                 d.child(
                     div()
                         .h(px(44.))
+                        .px(px(12.))
                         .flex()
                         .items_center()
-                        .text_size(px(16.))
-                        .border_b_2()
-                        .border_color(rgb(t.accent))
+                        .rounded(px(10.))
+                        .bg(rgb(t.ground))
+                        .border_1()
+                        .border_color(rgb(t.edge))
+                        .text_size(px(15.))
                         .child(s.name.clone()),
                 )
             })
@@ -257,7 +279,11 @@ impl Desk {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(26.))
+                    .mt_auto()
+                    .pt(px(16.))
+                    .gap(px(12.))
+                    .border_t_1()
+                    .border_color(rgb(t.rule))
                     .child(self.button(cx, "folder-save", kind, save, |s, w, c| {
                         s.submit_folder(w, c)
                     }))
@@ -268,6 +294,8 @@ impl Desk {
                         }),
                     ),
             );
+        let sheet_w = (self.viewport.0 * 0.96).min(392.);
+        let shadow = if t.is_dark() { 0x04060bb8 } else { 0x1e203c33 };
         Some(
             deferred(
                 div()
@@ -276,9 +304,22 @@ impl Desk {
                     .left_0()
                     .size_full()
                     .flex()
-                    .justify_center()
-                    .pt(px(96.))
-                    .child(self.popover(Some(420.), content)),
+                    .justify_end()
+                    .bg(rgba(0x05060a38))
+                    .occlude()
+                    .child(
+                        div()
+                            .w(px(sheet_w))
+                            .h_full()
+                            .bg(rgb(t.raised))
+                            .border_l_1()
+                            .border_color(rgb(t.rule))
+                            .shadow(vec![
+                                BoxShadow::new(px(-12.), px(0.), rgba(shadow).into())
+                                    .blur_radius(px(40.)),
+                            ])
+                            .child(content),
+                    ),
             )
             .with_priority(3)
             .into_any_element(),
@@ -371,8 +412,9 @@ impl Desk {
                 .h(px(76.))
                 .p(px(8.))
                 .gap(px(10.))
+                .rounded(px(10.))
                 .bg(rgb(t.ground))
-                .border_2()
+                .border_1()
                 .border_color(rgb(t.rule))
                 .aria_label(label)
                 .drag_over::<DraggedBook>(move |style, _, _, _| {

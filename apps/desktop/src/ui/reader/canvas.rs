@@ -2,8 +2,9 @@ use super::*;
 use koma_desktop::page_turn::{Curl, Turn};
 
 pub(super) const PANEL: f32 = 440.;
+pub(super) const DRAWER: f32 = 392.;
 pub(super) const HEADER: f32 = 64.;
-pub(super) const FOOTER: f32 = 128.;
+pub(super) const FOOTER: f32 = 104.;
 
 #[derive(Clone, Copy)]
 struct Frame {
@@ -16,11 +17,12 @@ struct Frame {
 
 impl Desk {
     pub(super) fn side_width(&self) -> f32 {
-        let beside = matches!(
-            self.reader.panel,
-            Panel::Options | Panel::Keys | Panel::Sharper | Panel::Enhance
-        );
-        if beside && !self.narrow() { PANEL } else { 0. }
+        let width = match self.reader.panel {
+            Panel::Options => DRAWER,
+            Panel::Keys | Panel::Sharper | Panel::Enhance => PANEL,
+            Panel::Closed | Panel::Tools | Panel::Pages | Panel::Inspect => return 0.,
+        };
+        if !self.narrow() { width } else { 0. }
     }
     fn bars_shown(&self) -> bool {
         matches!(self.reader.panel, Panel::Closed | Panel::Tools)
@@ -293,6 +295,7 @@ impl Desk {
             height,
         } = frame;
         let image = self.displayed_image(g, page);
+        let pending_restore = self.restored_pending(g, page);
         let too_large = self.page_too_large(g, page);
         let mut layer = div()
             .absolute()
@@ -323,6 +326,15 @@ impl Desk {
                 .into_any_element();
         }
         let t = self.theme();
+        if !too_large && pending_restore {
+            return layer
+                .bg(rgb(t.reader))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(meta("Loading page…", t).truncate())
+                .into_any_element();
+        }
         let (w, h) = self.stage_size();
         let start_x = (-x).max(0.);
         let start_y = (-y).max(0.);
@@ -363,7 +375,7 @@ impl Desk {
                     "Change limit",
                     |s, _, cx| s.open_reading_settings(cx),
                 )))
-        } else if self.image_failed(g, page) {
+        } else if !pending_restore && self.image_failed(g, page) {
             let reason = if g.site == Site::Local {
                 self.tr("The file could not be read. The other pages are fine.")
                     .to_string()
@@ -764,14 +776,90 @@ impl Desk {
         self.colors = chosen;
         drawn
     }
+    fn restore_pages(&self, g: &Gallery) -> Vec<usize> {
+        let mut pages = self.screen(g, self.page);
+        let mut push = |p: usize| {
+            if !pages.contains(&p) {
+                pages.push(p);
+            }
+        };
+        if self.mode().continuous() {
+            for frame in self.frames(g) {
+                push(frame.page);
+            }
+        }
+        if let Some(flip) = self.reader.flip {
+            for first in [flip.earlier, flip.later] {
+                for p in self.screen(g, first) {
+                    push(p);
+                }
+            }
+        }
+        if !self.mode().continuous() {
+            for dir in [-1, 1] {
+                let target = self.screen_after(g, self.page, dir);
+                if target != self.page {
+                    for p in self.screen(g, target) {
+                        push(p);
+                    }
+                }
+            }
+        } else if let Some(last) = pages.iter().copied().max() {
+            pages.extend(last.saturating_add(1)..=last.saturating_add(2).min(g.pages));
+        }
+        pages
+    }
+    fn turn_arrow(&self, g: &Gallery, left: bool, cx: &Context<Self>) -> AnyElement {
+        let t = self.theme();
+        let rtl = self.mode().rtl();
+        let dir = if left { -1 } else { 1 };
+        let logical = if rtl { -dir } else { dir };
+        let enabled = self.screen_after(g, self.page, logical) != self.page;
+        let id = if left {
+            "reader-arrow-left"
+        } else {
+            "reader-arrow-right"
+        };
+        let label = if logical > 0 {
+            "Next page"
+        } else {
+            "Previous page"
+        };
+        let icon = if left { Icon::Left } else { Icon::Right };
+        let btn = self
+            .labeled_trigger(id, label, false, cx, move |s, _, _| {
+                if enabled {
+                    s.turn(dir);
+                }
+            })
+            .absolute()
+            .when(self.viewport.0 >= 760., |d| {
+                d.top(relative(0.5)).mt(px(-24.)).size(px(48.))
+            })
+            .when(self.viewport.0 < 760., |d| d.bottom(px(12.)).size(px(44.)))
+            .when(left, |d| d.left(px(14.)))
+            .when(!left, |d| d.right(px(14.)))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .border_1()
+            .border_color(rgba(0xffffff22))
+            .bg(rgba(0x161f20ad))
+            .when(!enabled, |d| d.opacity(0.32).cursor_default())
+            .when(enabled, |d| d.hover(|h| h.bg(rgb(0x213834))))
+            .child(icon.draw(22., t.ink));
+        btn.into_any_element()
+    }
     fn reader_view(&mut self, w: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(g) = self.active.clone().filter(|g| g.pages > 0) else {
             return div().into_any_element();
         };
         self.prepare_enhancement(cx);
         self.schedule_reader(w, cx);
+        let restore_pages = self.restore_pages(&g);
+        self.load_restored(&g, &restore_pages, cx);
         let shown = self.screen(&g, self.page);
-        self.load_restored(&g, &shown, cx);
         if let Some(view) = self.compare_view(cx) {
             return view;
         }
@@ -817,6 +905,20 @@ impl Desk {
                 .opacity(opacity)
                 .child(pictures),
         );
+        if self.reader.panel == Panel::Closed && self.reader.controls && !self.mode().continuous() {
+            let (stage_w, stage_h) = self.stage_size();
+            stage = stage.child(
+                div()
+                    .absolute()
+                    .top(px(self.bar_room().0))
+                    .left_0()
+                    .w(px(stage_w))
+                    .h(px(stage_h))
+                    .child(self.turn_arrow(&g, true, cx))
+                    .child(self.turn_arrow(&g, false, cx)),
+            );
+        }
+        let ai_shown = shown.iter().any(|&p| self.restored_image(&g, p).is_some());
         if self.bars_shown() {
             if self.reader.controls && !self.lib.reader.bottom_menu {
                 stage = stage.child(
@@ -834,6 +936,35 @@ impl Desk {
             }
             if self.reader.footer {
                 bottom = bottom.child(self.reader_footer(&g, cx));
+            }
+            if ai_shown || (self.reader.controls && self.reader.footer && self.viewport.1 >= 440.) {
+                let note = if ai_shown {
+                    div()
+                        .text_size(px(12.))
+                        .text_color(rgb(0xe4c893))
+                        .child(self.tr("AI · Generated detail is an approximation."))
+                } else {
+                    div()
+                        .text_size(px(12.))
+                        .text_color(rgb(t.third))
+                        .child(self.tr("Tap the center to hide controls"))
+                };
+                stage = stage.child(
+                    div()
+                        .absolute()
+                        .bottom(px(if self.reader.footer { FOOTER } else { 0. }
+                            + if self.reader.controls && self.lib.reader.bottom_menu {
+                                HEADER
+                            } else {
+                                0.
+                            }
+                            + 6.))
+                        .left_0()
+                        .right_0()
+                        .flex()
+                        .justify_center()
+                        .child(note),
+                );
             }
             stage = stage.child(bottom);
             if !self.reader.footer && self.lib.reader.show_position {
@@ -1009,13 +1140,18 @@ impl Desk {
     }
     /// The back of a page as it shows on a turning leaf, squeezed by the turn.
     fn back_layer(&self, g: &Gallery, frame: Frame) -> AnyElement {
+        let bg = if self.restored_pending(g, frame.page) {
+            self.theme().reader
+        } else {
+            PAPER
+        };
         let mut layer = div()
             .absolute()
             .left(px(frame.x))
             .top(px(frame.y))
             .w(px(frame.width.max(0.)))
             .h(px(frame.height))
-            .bg(rgb(PAPER));
+            .bg(rgb(bg));
         if !self.page_too_large(g, frame.page)
             && let Some(image) = self.displayed_image(g, frame.page)
         {

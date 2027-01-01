@@ -47,11 +47,18 @@ impl Desk {
                     .iter()
                     .all(|(tag, exclude)| g.tags.contains(tag) != *exclude)
                 && phase.is_none_or(|phase| {
-                    phases
+                    let actual = phases
                         .get(g.url.as_str())
                         .copied()
-                        .unwrap_or(Phase::Finished)
-                        == phase
+                        .unwrap_or(Phase::Finished);
+                    if phase == Phase::Queue {
+                        matches!(
+                            actual,
+                            Phase::Running | Phase::Waiting | Phase::Paused | Phase::Cancelled
+                        )
+                    } else {
+                        actual == phase
+                    }
                 })
         }
     }
@@ -426,22 +433,46 @@ impl Desk {
             move |s, _, _| s.request_transfer(std::slice::from_ref(&url), action),
         ))
     }
-    fn read_download(&self, g: &Gallery, cx: &Context<Self>) -> Option<AnyElement> {
+    fn read_download(&self, g: &Gallery, wide: bool, cx: &Context<Self>) -> Option<AnyElement> {
         if !self.offline(g) {
             return None;
         }
         let book = g.clone();
-        Some(self.action(
-            cx,
-            format!("offline-{}", g.url),
-            ButtonKind::Quiet,
-            Icon::Play,
-            "Read",
-            move |s, w, cx| {
-                let page = s.lib.progress.get(&book.url).copied().unwrap_or(1);
-                s.open_reader(book.clone(), page, w, cx);
-            },
-        ))
+        let decen = book.clone();
+        Some(
+            row()
+                .gap(px(8.))
+                .child(self.action(
+                    cx,
+                    format!("offline-{}", g.url),
+                    ButtonKind::Quiet,
+                    Icon::Read,
+                    "Read",
+                    move |s, w, cx| {
+                        let page = s.lib.progress.get(&book.url).copied().unwrap_or(1);
+                        s.open_reader(book.clone(), page, w, cx);
+                    },
+                ))
+                .child(if wide {
+                    self.action(
+                        cx,
+                        format!("download-decen-{}", g.url),
+                        ButtonKind::Secondary,
+                        Icon::Spark,
+                        "Decen book",
+                        move |s, w, c| s.decensor_book(&decen, w, c),
+                    )
+                } else {
+                    self.icon_button(
+                        cx,
+                        format!("download-decen-{}", g.url),
+                        Icon::Spark,
+                        "Decen book",
+                        move |s, w, c| s.decensor_book(&decen, w, c),
+                    )
+                })
+                .into_any_element(),
+        )
     }
     fn inspect(&self, g: &Gallery, cx: &Context<Self>) -> Stateful<Div> {
         let book = g.clone();
@@ -532,7 +563,7 @@ impl Desk {
         };
         let action = match job {
             Some(job) if job.state != Completed => self.row_action(&g.url, &job.state, cx),
-            _ => self.read_download(g, cx),
+            _ => self.read_download(g, self.available >= 1100., cx),
         };
         let inspect = self
             .inspect(g, cx)
@@ -588,7 +619,13 @@ impl Desk {
                     )
                     .child(meta(line, t).truncate().whitespace_nowrap()),
             )
-            .child(row().w(px(124.)).flex_none().justify_end().children(action));
+            .child(
+                row()
+                    .w(px(if self.available >= 1100. { 246. } else { 144. }))
+                    .flex_none()
+                    .justify_end()
+                    .children(action),
+            );
         self.download_context(item, &g.url, false, cx)
     }
     fn download_card(&self, shown: Shown, width: f32, cx: &Context<Self>) -> Div {
@@ -605,7 +642,7 @@ impl Desk {
         };
         let action = match job {
             Some(job) if job.state != Completed => self.row_action(&g.url, &job.state, cx),
-            _ => self.read_download(g, cx),
+            _ => self.read_download(g, false, cx),
         };
         let card = column()
             .w(px(width))
@@ -688,6 +725,32 @@ impl Desk {
     fn state_facets(&self, cx: &Context<Self>) -> Div {
         let t = self.theme();
         let counts = self.transfers.listing.counts;
+        let failed = counts[Phase::Failed as usize];
+        let done = counts[Phase::Finished as usize];
+        let queued = counts.iter().sum::<usize>() - failed - done;
+        let tabs = row()
+            .w_full()
+            .gap(px(20.))
+            .border_b_1()
+            .border_color(rgb(t.rule))
+            .children(
+                [
+                    (Phase::Queue, "downloads-queue", "Queue", queued),
+                    (Phase::Finished, "state-Finished", "Completed", done),
+                    (Phase::Failed, "state-Failed", "Failed", failed),
+                ]
+                .into_iter()
+                .map(|(phase, id, label, count)| {
+                    self.section_link(
+                        cx,
+                        id,
+                        label,
+                        count,
+                        self.transfers.phase == Some(phase),
+                        move |s| s.transfers.phase = Some(phase),
+                    )
+                }),
+            );
         let mut words = vec![self.word(
             cx,
             "state-all",
@@ -697,6 +760,9 @@ impl Desk {
             |s, _, _| s.transfers.phase = None,
         )];
         for (phase, label) in Phase::ALL {
+            if matches!(phase, Phase::Finished | Phase::Failed) {
+                continue;
+            }
             let count = counts[phase as usize];
             if phase == Phase::Cancelled && count == 0 {
                 continue;
@@ -753,7 +819,7 @@ impl Desk {
             self.layer_open(OPTIONS),
             |s, w, cx| s.toggle_layer(OPTIONS, w, cx),
         );
-        let stacked = self.available < 1320.;
+        let stacked = self.available < 1120.;
         let states = row()
             .id("download-states")
             .min_w_0()
@@ -771,16 +837,18 @@ impl Desk {
             .child(muted("Save as"))
             .child(format)
             .child(options);
-        div()
-            .flex()
-            .flex_none()
-            .when(stacked, |d| d.flex_col())
-            .when(!stacked, |d| d.items_center().justify_between())
-            .w_full()
-            .py(px(6.))
-            .gap(px(6.))
-            .child(states)
-            .child(controls)
+        column().flex_none().child(tabs).child(
+            div()
+                .flex()
+                .flex_none()
+                .when(stacked, |d| d.flex_col())
+                .when(!stacked, |d| d.items_center().justify_between())
+                .w_full()
+                .py(px(6.))
+                .gap(px(6.))
+                .child(states)
+                .child(controls),
+        )
     }
     fn chosen_ids(&self) -> Vec<String> {
         self.transfers.selection().iter().cloned().collect()
@@ -996,9 +1064,16 @@ impl Desk {
             ));
         }
         let query = self.query_line(cx, vec![], self.input.clone(), end);
-        let mut screen = screen.child(query);
+        let mut screen = screen
+            .when(self.viewport.1 >= 620. && self.active.is_none(), |d| {
+                d.child(heading("Downloads", 40.).mt(px(18.)).mb(px(8.)))
+            })
+            .child(query);
         if self.active.is_some() {
-            screen = screen.child(self.book_band(w, cx));
+            return screen
+                .child(self.book_band(w, cx))
+                .children(self.overlay(cx))
+                .into_any_element();
         }
         if !local {
             screen = screen.child(self.state_facets(cx));
@@ -1029,9 +1104,7 @@ impl Desk {
             );
         }
         screen = if self.transfers.listing.items.is_empty() {
-            let narrowed = self.transfers.phase.is_some()
-                || self.transfers.group.is_some()
-                || !self.query.text.is_empty();
+            let narrowed = self.transfers.group.is_some() || !self.query.text.is_empty();
             screen.child(
                 meta(
                     if narrowed {
@@ -1039,7 +1112,14 @@ impl Desk {
                     } else if local {
                         "No local books here. Add folders or archives from Settings."
                     } else {
-                        "No gallery downloads. Choose Download on a gallery to save a ZIP."
+                        match self.transfers.phase {
+                            Some(Phase::Finished) => "No completed downloads",
+                            Some(Phase::Failed) => "No failed downloads",
+                            Some(_) => "No queued downloads",
+                            None => {
+                                "No gallery downloads. Choose Download on a gallery to save a ZIP."
+                            }
+                        }
                     },
                     t,
                 )

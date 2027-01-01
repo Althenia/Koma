@@ -14,7 +14,7 @@ $iconPath = Join-Path $PSScriptRoot '../apps/desktop/assets/brand/koma.ico'
 $expected = @(
     'Koma.exe', 'login/SignIn.exe', 'login/Microsoft.Web.WebView2.Core.dll',
     'login/Microsoft.Web.WebView2.WinForms.dll', 'login/WebView2Loader.dll',
-    'login/LICENSE.txt', 'login/NOTICE.txt', 'docs/GPUI-LICENSE', 'docs/OFL.txt', 'docs/OFL-NotoSansCJK.txt',
+    'login/LICENSE.txt', 'login/NOTICE.txt', 'docs/GPUI-LICENSE', 'docs/OFL.txt', 'docs/OFL-Fraunces.txt', 'docs/OFL-NotoSansCJK.txt',
     'docs/INSTALL-GUIDE.md', 'docs/LICENSES.md', 'docs/LICENSE', 'docs/NOTICE'
 )
 $sbom = "Koma-$Version-sbom.cdx.json"
@@ -33,7 +33,7 @@ if ($bom.bomFormat -ne 'CycloneDX' -or $bom.specVersion -ne '1.5' -or
     $bom.metadata.component.name -cne 'Koma' -or $bom.metadata.component.version -cne "$Version+$Commit") {
     throw 'Invalid Koma SBOM identity'
 }
-foreach ($name in 'gpui', 'Microsoft.Web.WebView2', 'Geist-Regular.ttf', 'Geist-SemiBold.ttf', 'GeistPixelSquare.ttf', 'NotoSansCJKsc-Regular.otf') {
+foreach ($name in 'gpui', 'Microsoft.Web.WebView2', 'Fraunces.ttf', 'Geist-Regular.ttf', 'Geist-SemiBold.ttf', 'GeistPixelSquare.ttf', 'NotoSansCJKsc-Regular.otf') {
     if ($name -cnotin $bom.components.name) { throw "Missing SBOM component $name" }
 }
 
@@ -168,7 +168,7 @@ try {
     Assert-Executable $helper 'Koma Sign-in'
     $shared = @('brand/lockup-light.png','brand/lockup-dark.png','fonts/GeistPixelSquare.ttf')
     Assert-Embedded $helper $shared
-    Assert-Embedded $desktop @('fonts/GeistPixelSquare.ttf', 'fonts/Geist-Regular.ttf', 'fonts/Geist-SemiBold.ttf', 'fonts/NotoSansCJKsc-Regular.otf')
+    Assert-Embedded $desktop @('fonts/Fraunces.ttf', 'fonts/GeistPixelSquare.ttf', 'fonts/Geist-Regular.ttf', 'fonts/Geist-SemiBold.ttf', 'fonts/NotoSansCJKsc-Regular.otf')
     if ($windowsHost) {
         $brand = Get-IconImage $iconPath
         foreach ($binary in $desktop,$helper) {

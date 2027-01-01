@@ -33,28 +33,42 @@ macro_rules! icons {
     }
 }
 icons! {
-    Download => "M12 4V15M7 11 12 16 17 11M5 20H19",
-    Clock => "M20 12A8 8 0 1 1 4 12 8 8 0 1 1 20 12ZM12 7.5V12L15 14",
-    Heart => "M12 20S4 15 4 9.3A4.3 4.3 0 0 1 12 7 4.3 4.3 0 0 1 20 9.3C20 15 12 20 12 20Z",
-    Back => "M20 12H4M11 5 4 12 11 19",
-    Left => "M14.5 6 8.5 12 14.5 18",
-    Right => "M9.5 6 15.5 12 9.5 18",
-    Up => "M6 15.5 12 9.5 18 15.5",
-    Down => "M6 9.5 12 15.5 18 9.5",
-    Read => "M12 6Q7 3 2 5V19Q7 17 12 20 17 17 22 19V5Q17 3 12 6V20",
-    Pause => "M9 6V18M15 6V18",
-    Play => "M8 5.5 18 12 8 18.5Z",
-    Close => "M6 6 18 18M18 6 6 18",
-    Plus => "M12 5V19M5 12H19",
-    Minus => "M5 12H19",
-    Refresh => "M19 12A7 7 0 1 1 16.8 6.9M19 4V8H15",
-    Trash => "M3 6H21M9 6V3H15V6M6 6 7 21H17L18 6M10 10V17M14 10V17",
-    More => "M4.5 12A0.5 0.5 0 1 0 5.5 12 0.5 0.5 0 1 0 4.5 12M11.5 12A0.5 0.5 0 1 0 12.5 12 0.5 0.5 0 1 0 11.5 12M18.5 12A0.5 0.5 0 1 0 19.5 12 0.5 0.5 0 1 0 18.5 12",
-    Check => "M5 12.5 9.5 17 19 7.5",
-    Search => "M16.5 10.5A6 6 0 1 1 4.5 10.5 6 6 0 1 1 16.5 10.5ZM15 15 20.5 20.5",
-    Eye => "M2 12Q12 -2 22 12 12 26 2 12ZM15 12A3 3 0 1 1 9 12 3 3 0 1 1 15 12Z",
-    Info => "M21 12A9 9 0 1 1 3 12 9 9 0 1 1 21 12ZM12 11V17M12 7V8",
-    Star => "M12 3.5L14.6 9.1L20.6 9.8L16.1 13.9L17.3 19.9L12 16.9L6.7 19.9L7.9 13.9L3.4 9.8L9.4 9.1Z",
+    Home => r"M3 10 12 3l9 7v10h-6v-7H9v7H3z",
+    Globe => r"M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M2 12h20M12 2q-8 10 0 20 8-10 0-20",
+    Compass => r"M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M16 8l-2.4 5.6L8 16l2.4-5.6z",
+    Library => r"M3 4h4v16H3zM10 4h3v16h-3zM16 5l4-1 2 15-4 1z",
+    Spark => r"M10 3q1 9 9 10-8 1-9 9-1-8-9-9 8-1 9-10ZM19 2v6m-3-3h6",
+    Settings => r"M9 4l1-2h4l1 2 3 1 2 1 2 4-2 2 2 2-2 4-2 1-3 1-1 2h-4l-1-2-3-1-2-1-2-4 2-2-2-2 2-4 2-1zM16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0",
+    Sun => r"M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0",
+    Moon => r"M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z",
+    Update => r"M12 16V3m-5 5 5-5 5 5M4 14v6h16v-6",
+    Bookmark => r"M6 3h12v18l-6-4-6 4Z",
+    Grid => r"M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
+    Filter => r"M3 4h18l-7 8v6l-4 2v-8z",
+    Folder => r"M3 5h7l2 2h9v13H3z",
+    Lock => r"M6 10h12v11H6zM8 10V7a4 4 0 0 1 8 0v3M12 14v3",
+    Download => r"M12 3v12m-5-5 5 5 5-5M3 15v5h18v-5",
+    Clock => r"M20 12A8 8 0 1 1 4 12 8 8 0 1 1 20 12ZM12 7.5V12L15 14",
+    Heart => r"M12 20S4 15 4 9.3A4.3 4.3 0 0 1 12 7 4.3 4.3 0 0 1 20 9.3C20 15 12 20 12 20Z",
+    Back => r"M20 12H4M11 5 4 12 11 19",
+    Left => r"M14.5 6 8.5 12 14.5 18",
+    Right => r"M9.5 6 15.5 12 9.5 18",
+    Up => r"M6 15.5 12 9.5 18 15.5",
+    Down => r"M6 9.5 12 15.5 18 9.5",
+    Read => r"M12 6Q7 3 2 5V19Q7 17 12 20 17 17 22 19V5Q17 3 12 6V20",
+    Pause => r"M9 6V18M15 6V18",
+    Play => r"M8 5.5 18 12 8 18.5Z",
+    Close => r"M6 6 18 18M18 6 6 18",
+    Plus => r"M12 5V19M5 12H19",
+    Minus => r"M5 12H19",
+    Refresh => r"M19 12A7 7 0 1 1 16.8 6.9M19 4V8H15",
+    Trash => r"M3 6H21M9 6V3H15V6M6 6 7 21H17L18 6M10 10V17M14 10V17",
+    More => r"M4.5 12A0.5 0.5 0 1 0 5.5 12 0.5 0.5 0 1 0 4.5 12M11.5 12A0.5 0.5 0 1 0 12.5 12 0.5 0.5 0 1 0 11.5 12M18.5 12A0.5 0.5 0 1 0 19.5 12 0.5 0.5 0 1 0 18.5 12",
+    Check => r"M5 12.5 9.5 17 19 7.5",
+    Search => r"M16.5 10.5A6 6 0 1 1 4.5 10.5 6 6 0 1 1 16.5 10.5ZM15 15 20.5 20.5",
+    Eye => r"M2 12Q12 -2 22 12 12 26 2 12ZM15 12A3 3 0 1 1 9 12 3 3 0 1 1 15 12Z",
+    Info => r"M21 12A9 9 0 1 1 3 12 9 9 0 1 1 21 12ZM12 11V17M12 7V8",
+    Star => r"M12 3.5L14.6 9.1L20.6 9.8L16.1 13.9L17.3 19.9L12 16.9L6.7 19.9L7.9 13.9L3.4 9.8L9.4 9.1Z",
 }
 
 #[derive(IntoElement)]
@@ -135,7 +149,12 @@ pub(super) fn pixel(text: impl Caption, size: f32, line: f32) -> Div {
 }
 pub(super) fn heading(text: impl Caption, size: f32) -> Div {
     let space = if (24. ..=30.).contains(&size) { 8. } else { 6. };
-    pixel(text, size, size + space)
+    div()
+        .font(theme::reading_font(theme::DISPLAY))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_size(px(size))
+        .line_height(px(size + space))
+        .child(caption(text))
 }
 pub(super) fn folio_num(text: impl Caption, size: f32) -> Div {
     pixel(text, size.max(12.), size.max(12.) + 6.)
@@ -811,6 +830,7 @@ impl Desk {
         };
         self.text_trigger(cx, id, label.clone(), f)
             .h(px(40.))
+            .rounded(px(9.))
             .text_color(rgb(ink))
             .when(kind != ButtonKind::Quiet, |d| {
                 d.font_weight(FontWeight::SEMIBOLD)
@@ -828,7 +848,16 @@ impl Desk {
                         .focus_visible(move |s| s.border_color(rgb(t.ink)))
                         .hover(move |h| h.bg(rgb(hover)))
                 } else {
-                    d.gap(px(8.)).hover(move |h| h.bg(rgb(t.hover)))
+                    d.gap(px(8.))
+                        .when(kind == ButtonKind::Secondary, |d| {
+                            d.mx_0()
+                                .px(px(12.))
+                                .bg(rgb(t.raised))
+                                .border_1()
+                                .border_color(rgb(t.rule))
+                        })
+                        .when(kind == ButtonKind::Selected, |d| d.bg(rgb(t.hover)))
+                        .hover(move |h| h.bg(rgb(t.hover)))
                 }
             })
             .children(icon.map(|icon| {
@@ -865,6 +894,58 @@ impl Desk {
             .child(icon.draw(18., t.ink))
             .into_any_element()
     }
+    pub(super) fn section_link(
+        &self,
+        cx: &Context<Self>,
+        id: &'static str,
+        label: &'static str,
+        count: usize,
+        on: bool,
+        select: impl Fn(&mut Desk) + 'static,
+    ) -> AnyElement {
+        let t = self.theme();
+        let ink = if on { t.accent } else { t.second };
+        self.text_trigger(
+            cx,
+            id,
+            format!("{} {count}", self.tr(label)),
+            move |s, _, _| select(s),
+        )
+        .role(Role::Tab)
+        .aria_selected(on)
+        .relative()
+        .flex_none()
+        .h(px(44.))
+        .gap(px(7.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(rgb(ink))
+        .hover(move |d| d.text_color(rgb(t.ink)))
+        .child(self.tr(label))
+        .when(count > 0, |d| {
+            d.child(
+                div()
+                    .text_size(px(12.))
+                    .rounded_full()
+                    .bg(rgb(t.hover))
+                    .px(px(7.))
+                    .child(count.to_string()),
+            )
+        })
+        .when(on, |d| {
+            d.aria_description(self.tr("Chosen")).child(
+                div()
+                    .absolute()
+                    .bottom_0()
+                    .left(px(4.))
+                    .right(px(4.))
+                    .rounded_full()
+                    .h(px(2.))
+                    .bg(rgb(ink)),
+            )
+        })
+        .into_any_element()
+    }
+
     pub(super) fn word(
         &self,
         cx: &Context<Self>,

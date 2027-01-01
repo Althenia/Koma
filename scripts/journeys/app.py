@@ -435,8 +435,11 @@ class World:
         self.driver = subprocess.Popen(
             [self.root.parent / "ax", str(pid)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
         )
-        self.until(lambda: self.find("*"), "Koma opens a window with controls", 20)
+        # AppKit can publish the window before GPUI exposes its controls. Bring
+        # that window forward first so the first accessible frame can render.
+        self.until(lambda: self.tree() and self.window, "Koma opens a window", 20)
         self.call(op="activate")
+        self.until(lambda: self.find("*"), "Koma exposes window controls", 20)
         self.settle()
 
     def stop(self):
@@ -462,7 +465,7 @@ class World:
         before = None
         while time.monotonic() < end:
             after = self.signature()
-            if after == before:
+            if after and after == before:
                 return after
             before = after
             time.sleep(0.15)
@@ -530,7 +533,19 @@ class World:
             )
         raise AssertionError(f"control {pattern} cannot be scrolled into view ({found[0]['id']})")
 
+    def ensure_active(self):
+        # AppKit can deactivate the resized window while leaving its old AX
+        # tree visible. Refresh it before resolving any control or focus ID.
+        def active():
+            return self.call(op="active")["active"]
+
+        if not active():
+            self.call(op="activate")
+            self.until(active, "Koma did not become active")
+            self.settle()
+
     def press(self, pattern):
+        self.ensure_active()
         node = self.reveal(pattern)
         assert (node.get("title") or node.get("label") or "").strip(), f"{node['id']} has no accessible name"
         assert self.call(op="press", node=node["i"])["ok"], f"{node['id']} refused to be pressed"
@@ -543,6 +558,7 @@ class World:
         self.settle()
 
     def key(self, chord):
+        self.ensure_active()
         *flags, name = chord.split("+") if chord != "=" else [chord]
         self.call(op="key", code=KEYS[name], flags=flags)
         self.settle(2)
@@ -556,6 +572,7 @@ class World:
         visited = []
         for _ in range(220):
             self.key("tab")
+            self.ensure_active()
             focused = [n for n in self.nodes if n.get("focused") and n.get("id")]
             if focused:
                 if fnmatch.fnmatchcase(focused[-1]["id"], literal):
@@ -576,8 +593,21 @@ class World:
         self.settle()
 
     def resize(self, width, height):
-        frame = self.call(op="resize", w=width, h=height + 32)["window"]
+        def request():
+            reply = self.call(op="resize", w=width, h=height + 32)
+            # ax.swift returns this only before either AX write, when the window
+            # is temporarily absent. Never replay a resize that already ran.
+            if reply == {"ok": False}:
+                return False
+            assert "window" in reply, f"unexpected resize response: {reply}"
+            return True
+
+        self.until(request, f"no accessible Koma window to resize to {width}x{height}")
         self.settle()
+        # AppKit can constrain the size or replace the window during layout.
+        frame = self.until(lambda: self.tree() and self.window,
+                           f"no window after resizing to {width}x{height}")
+        assert len(frame) == 4 and frame[2] > 0 and frame[3] > 32, f"invalid window frame: {frame}"
         return int(frame[2]), int(frame[3]) - 32
 
     def capture(self, path):

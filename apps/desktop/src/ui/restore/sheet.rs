@@ -222,8 +222,8 @@ impl Desk {
         let r = self.runnable(&sheet.recipe);
         let ready = self.sheet_runnable(sheet);
         let go = match (r.uses_diffusion_cream(), plan::detect_only(&r), pages == 1) {
-            (true, _, true) => "Decensor 1 page",
-            (true, _, false) => "Decensor {n} pages",
+            (true, _, true) => "Decen 1 page",
+            (true, _, false) => "Decen {n} pages",
             (_, true, true) => "Find censored areas on 1 page",
             (_, true, false) => "Find censored areas on {n} pages",
             (_, _, true) => "Enhance 1 page",
@@ -290,7 +290,7 @@ impl Desk {
         let recipe = &sheet.recipe;
         let choices = [
             ("restore-auto", "Auto", Recipe::auto()),
-            ("restore-decensor", "Decensor", Recipe::decensor_book()),
+            ("restore-decensor", "Decen", Recipe::decensor_book()),
             ("restore-detect-only", "Find only", Recipe::detect_only()),
         ];
         let mut modes = row().w_full().gap_x(px(18.)).flex_wrap();

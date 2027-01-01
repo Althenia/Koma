@@ -92,6 +92,7 @@ pub(super) enum Request {
     RemoveRuntime,
     ImportFile(PathBuf),
     Enqueue {
+        automatic: bool,
         books: Vec<(Gallery, Vec<usize>)>,
         recipe: Recipe,
         visible: Option<(String, usize)>,
@@ -276,12 +277,17 @@ fn handle(
             *import.lock().unwrap_or_else(|e| e.into_inner()) = Some(outcome);
         }
         Request::Enqueue {
+            automatic,
             books,
             recipe,
             visible,
         } => {
             let books: Vec<_> = books.into_iter().map(|(g, pages)| (g.url, pages)).collect();
-            pipeline.enqueue(&books, &recipe, visible);
+            if automatic {
+                pipeline.decen_books(&books, visible);
+            } else {
+                pipeline.enqueue(&books, &recipe, visible);
+            }
         }
         Request::Visible(visible) => pipeline.set_visible(visible),
         Request::PauseBatch(b) => pipeline.pause(b),
@@ -499,7 +505,13 @@ impl Engine {
     pub(super) fn masks(&self, book: &str, page: usize) -> Option<PageMasks> {
         self.pipeline.as_ref()?.masks(book, page)
     }
-    pub(super) fn has_results(&self, book: &str) -> bool {
+    pub(in crate::ui) fn latest_batch(&self, book: &str) -> Option<&Batch> {
+        self.snapshot
+            .batches
+            .iter()
+            .find(|batch| batch.book == book)
+    }
+    pub(in crate::ui) fn has_results(&self, book: &str) -> bool {
         self.pipeline.as_ref().is_some_and(|p| p.has_results(book))
     }
     /// Runs on a background thread: it reads every page.

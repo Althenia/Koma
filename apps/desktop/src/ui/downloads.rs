@@ -23,6 +23,7 @@ enum Phase {
     Failed,
     Cancelled,
     Finished,
+    Queue,
 }
 impl Phase {
     const ALL: [(Self, &'static str); 6] = [
@@ -142,7 +143,7 @@ impl Transfers {
             listing: Listing::default(),
             stale: true,
             rows: ListState::new(0, ListAlignment::Top, px(200.)),
-            phase: None,
+            phase: Some(Phase::Queue),
             reset_search: false,
             regex: false,
             help: false,

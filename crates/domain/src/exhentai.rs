@@ -230,6 +230,7 @@ impl Library {
         }
         for (old, new) in moved {
             self.move_opened(old, new);
+            self.move_marks(old, new, usize::MAX);
             if let Some(page) = self.progress.remove(old) {
                 let kept = self.progress.entry(new.clone()).or_insert(page);
                 *kept = page.max(*kept);

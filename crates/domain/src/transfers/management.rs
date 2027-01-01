@@ -387,6 +387,7 @@ impl Library {
             self.keep(&next);
         }
         self.move_opened(&old.url, url);
+        self.move_marks(&old.url, url, next.pages);
         if let Some(page) = self.progress.remove(&old.url) {
             self.progress
                 .entry(url.into())

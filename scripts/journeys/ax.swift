@@ -20,7 +20,16 @@ func frame(_ element: AXUIElement) -> [Double] {
 }
 
 func window() -> AXUIElement? {
-    (value(app, "AXWindows") as? [AXUIElement])?.first { value($0, "AXSubrole") as? String != "AXUnknown" }
+    if let listed = (value(app, "AXWindows") as? [AXUIElement])?.first(where: {
+        value($0, "AXSubrole") as? String != "AXUnknown"
+    }) { return listed }
+    // During a Space or Stage Manager transition AXWindows can be empty even
+    // though this application still exposes its main window and controls.
+    guard let main = value(app, "AXMainWindow"), CFGetTypeID(main) == AXUIElementGetTypeID() else { return nil }
+    let root = main as! AXUIElement
+    guard value(root, "AXRole") as? String == "AXWindow",
+          value(root, "AXSubrole") as? String != "AXUnknown" else { return nil }
+    return root
 }
 
 func walk(_ element: AXUIElement, _ parent: Int, _ out: inout [[String: Any]]) {
@@ -79,8 +88,10 @@ func run(_ command: [String: Any]) -> [String: Any] {
         let element = elements[command["node"] as! Int]
         return ["ok": AXUIElementPerformAction(element, "AXPress" as CFString) == .success]
     case "activate":
-        NSRunningApplication(processIdentifier: pid)?.activate()
+        NSRunningApplication(processIdentifier: pid)?.activate(options: [.activateAllWindows])
         if let root = window() { AXUIElementPerformAction(root, "AXRaise" as CFString) }
+    case "active":
+        return ["active": value(app, "AXFrontmost") as? Bool ?? false]
     case "key":
         let code = CGKeyCode(command["code"] as! Int)
         let held = flags(command["flags"] as? [String] ?? [])

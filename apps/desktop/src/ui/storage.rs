@@ -411,39 +411,24 @@ impl Desk {
         let hint = self
             .tr("{size}. Books and downloads are not part of this.")
             .replace("{size}", &size.map_or_else(|| "…".to_owned(), size_text));
-        let open = self.layer_open(PICTURE_LIMIT);
-        let items = LIMITS
-            .into_iter()
-            .map(|limit| {
-                MenuItem::new(
-                    format!("picture-limit-{limit}"),
-                    self.limit_name(limit),
-                    move |s, _, cx| {
-                        s.lib.picture_limit = limit;
-                        s.save();
-                        s.apply_picture_limit(cx);
-                    },
-                )
-                .on(limit == self.lib.picture_limit)
-            })
-            .collect();
-        let limit = div()
-            .relative()
-            .child(self.dropdown(
-                cx,
-                PICTURE_LIMIT,
-                self.limit_name(self.lib.picture_limit),
-                open,
-                |s, w, cx| s.toggle_layer(PICTURE_LIMIT, w, cx),
-            ))
-            .when(open, |d| {
-                d.child(deferred(
-                    self.popover(Some(180.), self.menu(cx, "picture-limits", items))
-                        .absolute()
-                        .top(px(40.))
-                        .right_0(),
-                ))
-            });
+        let limit = self.pick(
+            cx,
+            PICTURE_LIMIT,
+            "Largest size",
+            LIMITS
+                .into_iter()
+                .map(|limit| (format!("picture-limit-{limit}"), self.limit_name(limit)))
+                .collect(),
+            LIMITS
+                .iter()
+                .position(|limit| *limit == self.lib.picture_limit)
+                .unwrap_or_default(),
+            |s, i, _, cx| {
+                s.lib.picture_limit = LIMITS[i];
+                s.save();
+                s.apply_picture_limit(cx);
+            },
+        );
         column()
             .w_full()
             .child(status_row(
@@ -459,7 +444,7 @@ impl Desk {
                 ),
                 t,
             ))
-            .child(setting_row("Largest size", "", limit.into_any_element(), t))
+            .child(setting_row("Largest size", "", limit, t))
             .into_any_element()
     }
 
@@ -475,11 +460,7 @@ impl Desk {
             Location::Downloads => "downloads",
             Location::Images => "images",
         };
-        let mut control = row()
-            .w(px(if custom { 196. } else { 92. }))
-            .min_h(px(40.))
-            .justify_end()
-            .gap(px(18.));
+        let mut control = row().flex_wrap().min_h(px(44.)).justify_end().gap(px(12.));
         if !self.storage.busy() && self.storage.destination.is_none() {
             control = control
                 .when(custom, |d| {

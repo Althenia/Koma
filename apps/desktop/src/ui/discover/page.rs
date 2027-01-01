@@ -1058,6 +1058,19 @@ impl Desk {
                     .child(div().truncate().text_color(rgb(t.teal)).child(artist)),
             ),
         )
+        .when(g.pages > 0, |d| {
+            d.child(self.icon_button(
+                cx,
+                format!("rank-read-{index}"),
+                Icon::Read,
+                if self.offline(&g) {
+                    "Read"
+                } else {
+                    "Read online"
+                },
+                move |s, w, c| s.resume_detail(g.clone(), w, c),
+            ))
+        })
         .into_any_element()
     }
 
@@ -1691,6 +1704,63 @@ impl Desk {
         (Some(self.books_bar(site, cx)), body, true)
     }
 
+    pub(in crate::ui) fn result_read(
+        &self,
+        g: &Gallery,
+        tile: &koma_desktop::wall::Tile,
+        layout: Layout,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        if self.place().site() != Some(g.site) || g.pages == 0 || self.active.is_some() {
+            return None;
+        }
+        let book = g.clone();
+        let t = self.theme();
+        let row = matches!(layout, Layout::List | Layout::Detailed);
+        let label = if self.offline(g) {
+            "Read"
+        } else {
+            "Read online"
+        };
+        let text = !row && tile.width >= 146. && self.tr(label).chars().count() <= 14;
+        let left = if row && self.lib.right_cover {
+            tile.left + tile.width - 44.
+        } else {
+            tile.left + 4.
+        };
+        let top = if row {
+            tile.top + (tile.height - 40.) / 2.
+        } else {
+            tile.top + tile.cover - 46.
+        };
+        Some(
+            self.labeled_trigger(
+                format!("result-read-{}", tile.index),
+                label,
+                !text,
+                cx,
+                move |s, w, c| s.resume_detail(book.clone(), w, c),
+            )
+            .absolute()
+            .left(px(left))
+            .top(px(top))
+            .flex()
+            .items_center()
+            .justify_center()
+            .h(px(40.))
+            .min_w(px(40.))
+            .px(px(9.))
+            .gap(px(6.))
+            .rounded(px(10.))
+            .bg(rgb(t.raised))
+            .text_color(rgb(t.ink))
+            .hover(move |d| d.bg(rgb(t.selected)))
+            .child(Icon::Read.draw(18., t.accent))
+            .when(text, |d| d.child(self.tr(label)))
+            .into_any_element(),
+        )
+    }
+
     pub(in crate::ui) fn render_site(
         &mut self,
         site: Site,
@@ -1773,14 +1843,15 @@ impl Desk {
             }
             top = top.children(self.announcement(site, cx)).children(bar);
         }
-        let below = if open {
-            50.
-        } else if narrow {
-            QUERY + 50.
-        } else {
-            FACETS
-        };
-        let menu = if open { 50. } else { QUERY };
+        let below = tabs::STRIP
+            + if open {
+                50.
+            } else if narrow {
+                QUERY + 50.
+            } else {
+                FACETS
+            };
+        let menu = tabs::STRIP + if open { 50. } else { QUERY };
         let padded = !listed || self.catalog.items(site).is_empty();
         let boarded = ranked(self.search_of(site).feed) && !open;
         let hints = self.hint_panel(menu, cx);
@@ -1789,7 +1860,7 @@ impl Desk {
         column()
             .relative()
             .size_full()
-            .child(self.tab_strip(site, cx))
+            .child(self.tab_strip(site, w, cx))
             .child(top)
             .child(
                 column()

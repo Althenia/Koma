@@ -45,7 +45,7 @@ fn an_older_menu_order_is_kept_and_gains_nhentai_beside_exhentai() {
     use Place::*;
     assert_eq!(
         menu_order(&[]),
-        [Home, ExHentai, Nhentai, Library, Downloads, Ai]
+        [Home, ExHentai, Nhentai, Library, Ai, Downloads]
     );
     assert_eq!(
         menu_order(&[2, 1, 0, 3, 4, 5, 6]),

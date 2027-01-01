@@ -1,7 +1,28 @@
-use super::canvas::{FOOTER, HEADER, PANEL};
+use super::canvas::{DRAWER, FOOTER, HEADER, PANEL};
 use super::*;
 use koma_desktop::options::neighbor;
+use koma_desktop::restore::pipeline::{Batch, BatchState};
 use std::{cell::Cell, rc::Rc};
+
+const FILLED_BOOKMARK: &[u8] = b"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='currentColor' stroke='currentColor' stroke-width='2' stroke-linejoin='round' d='M6 3h12v18l-6-4-6 4Z'/></svg>";
+const VIEW_ICON: &[u8] = b"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' d='M4 7h10M18 7h2M4 17h2M10 17h10M14 5v4M6 15v4'/></svg>";
+
+fn bookmark_icon(filled: bool, size: f32, ink: u32) -> Svg {
+    let icon = Icon::Bookmark.draw(size, ink);
+    if filled {
+        icon.data(FILLED_BOOKMARK)
+    } else {
+        icon
+    }
+}
+
+fn view_icon(size: f32, ink: u32) -> Svg {
+    svg()
+        .data(VIEW_ICON)
+        .size(px(size))
+        .flex_shrink_0()
+        .text_color(rgb(ink))
+}
 
 pub(super) fn arrows(rtl: bool) -> (&'static str, &'static str) {
     if rtl { ("←", "→") } else { ("→", "←") }
@@ -56,6 +77,108 @@ impl Desk {
             .collect::<Vec<_>>()
             .join(", ")
     }
+    pub(super) fn folio_range(&self, g: &Gallery, page: usize) -> String {
+        let mut pages = self.screen(g, page);
+        pages.sort_unstable();
+        pages
+            .iter()
+            .map(usize::to_string)
+            .collect::<Vec<_>>()
+            .join("–")
+    }
+    pub(super) fn is_bookmarked(&self, g: &Gallery, page: usize) -> bool {
+        self.lib
+            .bookmarks
+            .get(&g.url)
+            .is_some_and(|pages| pages.contains(&page))
+    }
+    fn compare_target(&self, g: &Gallery, active_batch: Option<&Batch>) -> usize {
+        if self.restore.engine.has_page(&g.url, self.page) {
+            return self.page;
+        }
+        if let Some(page) = active_batch.and_then(|b| b.compare_page.or(b.review_page)) {
+            return page;
+        }
+        (1..=g.pages)
+            .find(|&p| self.restore.engine.has_page(&g.url, p))
+            .unwrap_or(self.page)
+    }
+    fn reader_action_button(&self, g: &Gallery, cx: &Context<Self>) -> AnyElement {
+        let t = self.theme();
+        let show_label = self.viewport.0 >= 1200.;
+        let local = restore::on_device(self, g);
+        let active_batch = self.restore.engine.latest_batch(&g.url);
+        let pending = active_batch.is_some_and(|b| {
+            matches!(
+                b.state,
+                BatchState::Running | BatchState::Queued | BatchState::Paused
+            )
+        });
+        let done = self.restore.engine.has_results(&g.url);
+        let queued = self.lib.transfers.iter().any(|j| j.gallery.url == g.url);
+        let (icon, label, mode) = if !local {
+            if queued {
+                (Icon::Clock, "View progress", 0u8)
+            } else {
+                (Icon::Download, "Download", 1u8)
+            }
+        } else if pending {
+            (Icon::Clock, "View progress", 2u8)
+        } else if done {
+            (Icon::Spark, "Compare versions", 3u8)
+        } else {
+            (Icon::Spark, "Decen book", 4u8)
+        };
+        let id = if mode == 4 {
+            "reader-decensor-book"
+        } else {
+            "reader-action"
+        };
+        let book = g.clone();
+        let target = self.compare_target(g, active_batch);
+        self.labeled_trigger(id, label, !show_label, cx, move |s, w, cx| match mode {
+            0 => {
+                s.leave_reader(cx);
+                s.page = 0;
+                s.go(Place::Downloads.tab(), w, cx);
+            }
+            1 => {
+                if s.lib.transfer_options.needs_picker(book.site) {
+                    s.leave_reader(cx);
+                    s.page = 0;
+                    s.start_download(book.clone(), w, cx);
+                } else {
+                    let original = book.site == Site::Nh || s.lib.transfer_options.original;
+                    let group = s.lib.transfer_options.preferred_group().to_owned();
+                    s.download_as(book.clone(), original, group);
+                }
+            }
+            2 => {
+                s.leave_reader(cx);
+                s.page = 0;
+                s.show_processing();
+                s.go(Place::Ai.tab(), w, cx);
+            }
+            3 => s.open_compare(target, cx),
+            _ => s.decensor_in_reader(w, cx),
+        })
+        .flex()
+        .items_center()
+        .justify_center()
+        .flex_shrink_0()
+        .h(px(44.))
+        .min_w(px(44.))
+        .px(px(if show_label { 12. } else { 0. }))
+        .gap(px(8.))
+        .rounded(px(9.))
+        .whitespace_nowrap()
+        .text_color(rgb(t.accent))
+        .font_weight(FontWeight::SEMIBOLD)
+        .hover(move |h| h.bg(rgb(t.hover)))
+        .child(icon.draw(18., t.accent))
+        .when(show_label, |d| d.child(self.tr(label)))
+        .into_any_element()
+    }
     pub(in crate::ui) fn reader_choice(
         &self,
         cx: &Context<Self>,
@@ -98,120 +221,208 @@ impl Desk {
         let t = self.theme();
         let m = self.mode();
         let narrow = self.narrow();
-        let mut words = row().flex_shrink_0().gap(px(26.)).text_color(rgb(t.second));
-        let flow = if narrow {
-            "Options"
-        } else {
-            match m.flow() {
-                PageFlow::One => "One page",
-                PageFlow::Two => "Two pages",
-                PageFlow::Scroll => "Scroll",
-            }
-        };
-        words = words.child(
-            self.drop_word(cx, "reader-options", flow, false, |s, w, cx| {
-                s.open_panel(Panel::Options, w, cx)
-            }),
-        );
-        if !narrow {
-            let direction = DIRECTIONS
-                .iter()
-                .find(|d| d.0 == m.direction())
-                .map_or("Down", |d| d.2);
-            words = words.child(
-                self.reader_choice(
-                    cx,
-                    "reader-direction",
-                    direction,
-                    DIRECTIONS
-                        .iter()
-                        .map(|&(value, id, label)| {
-                            MenuItem::new(id, label, move |s, _, _| s.set_direction(value))
-                                .on(value == m.direction())
-                        })
-                        .collect(),
-                ),
-            );
-            if !m.continuous() {
-                let fit = m.fit(self.lib.fit);
-                let label = |fit| {
-                    if fit == ReaderFit::Width {
-                        "Fit width"
-                    } else {
-                        "Fit height"
-                    }
-                };
-                words = words.child(
-                    self.reader_choice(
-                        cx,
-                        "reader-fit",
-                        label(fit),
-                        FITS.map(|value| {
-                            MenuItem::new(label(value), label(value), move |s, _, _| {
-                                s.set_fit(value)
-                            })
-                            .on(value == fit)
-                        })
-                        .into(),
-                    ),
-                );
-            }
-            words = words.child(
-                row()
-                    .w(px(114.))
-                    .flex_none()
-                    .justify_center()
-                    .child(self.button(
-                        cx,
-                        "reader-auto",
-                        ButtonKind::Quiet,
-                        if self.reader.automatic {
-                            "Stop turning"
-                        } else {
-                            "Turn by itself"
-                        },
-                        |s, _, _| s.reader.play(!s.reader.automatic),
-                    )),
-            );
-        }
-        if restore::on_device(self, g) {
-            words = words.child(self.button(
+        let wide = self.viewport.0 >= 760.;
+        let show_title = self.viewport.0 >= 520.;
+        let show_view_label = self.viewport.0 >= 1200.;
+        let page = self.page;
+        let fit_control = (!narrow && !m.continuous()).then(|| {
+            let fit = m.fit(self.lib.fit);
+            let label = |fit| {
+                if fit == ReaderFit::Width {
+                    "Fit width"
+                } else {
+                    "Fit height"
+                }
+            };
+            self.reader_choice(
                 cx,
-                "reader-decensor-book",
-                ButtonKind::Quiet,
-                "Decensor book",
-                Self::decensor_in_reader,
+                "reader-fit",
+                label(fit),
+                FITS.map(|value| {
+                    MenuItem::new(label(value), label(value), move |s, _, _| s.set_fit(value))
+                        .on(value == fit)
+                })
+                .into(),
+            )
+        });
+        let auto_control = (!narrow).then(|| {
+            row()
+                .w(px(114.))
+                .flex_none()
+                .justify_center()
+                .child(self.button(
+                    cx,
+                    "reader-auto",
+                    ButtonKind::Quiet,
+                    if self.reader.automatic {
+                        "Stop turning"
+                    } else {
+                        "Turn by itself"
+                    },
+                    |s, _, _| s.reader.play(!s.reader.automatic),
+                ))
+        });
+        let bookmarked = self.is_bookmarked(g, page);
+        let mark_book = g.clone();
+        let mark_label = if bookmarked {
+            format!("{} {page}", self.tr("Remove bookmark"))
+        } else {
+            format!("{} {page}", self.tr("Bookmark page"))
+        };
+        let bookmark = self
+            .labeled_trigger("reader-bookmark", mark_label, true, cx, move |s, _, _| {
+                s.toggle_bookmark(&mark_book, page);
+            })
+            .aria_toggled(if bookmarked {
+                Toggled::True
+            } else {
+                Toggled::False
+            })
+            .flex()
+            .items_center()
+            .justify_center()
+            .flex_shrink_0()
+            .size(px(44.))
+            .rounded(px(9.))
+            .when(bookmarked, |d| d.bg(rgb(t.selected)))
+            .hover(move |h| h.bg(rgb(t.hover)))
+            .child(bookmark_icon(
+                bookmarked,
+                18.,
+                if bookmarked { t.accent } else { t.ink },
             ));
-        }
-        words = words.child(self.drop_word(
-            cx,
-            "reader-tools",
-            "This page",
-            self.reader.panel == Panel::Tools,
-            |s, w, cx| {
+        let view_active = self.reader.panel == Panel::Options;
+        let view_btn = self
+            .labeled_trigger(
+                "reader-options",
+                "Reading options",
+                !show_view_label,
+                cx,
+                |s, w, cx| {
+                    if s.reader.panel == Panel::Options {
+                        s.close_reader_panel(w, cx);
+                    } else {
+                        s.open_panel(Panel::Options, w, cx);
+                    }
+                },
+            )
+            .flex()
+            .items_center()
+            .justify_center()
+            .flex_shrink_0()
+            .h(px(44.))
+            .min_w(px(44.))
+            .px(px(if show_view_label { 12. } else { 0. }))
+            .gap(px(8.))
+            .rounded(px(9.))
+            .whitespace_nowrap()
+            .text_color(rgb(if view_active { t.accent } else { t.ink }))
+            .when(view_active, |d| d.bg(rgb(t.selected)))
+            .hover(move |h| h.bg(rgb(t.hover)))
+            .child(view_icon(18., if view_active { t.accent } else { t.ink }))
+            .when(show_view_label, |d| d.child(self.tr("View")));
+        let tools_active = self.reader.panel == Panel::Tools;
+        let tools_btn = self
+            .labeled_trigger("reader-tools", "More", true, cx, |s, w, cx| {
                 if !s.close_reader_panel(w, cx) {
                     s.open_page_menu(None, w, cx);
                 }
-            },
-        ));
-        shade(t)
-            .id("reader-header")
-            .on_mouse_move(cx.listener(|s, _, _, _| s.reader.moved = Some(Instant::now())))
+            })
             .flex()
             .items_center()
+            .justify_center()
+            .flex_shrink_0()
+            .size(px(44.))
+            .rounded(px(9.))
+            .when(tools_active, |d| d.bg(rgb(t.selected)))
+            .hover(move |h| h.bg(rgb(t.hover)))
+            .child(Icon::More.draw(18., if tools_active { t.accent } else { t.ink }));
+        let folio_label = format!("{} / {}", self.folio_range(g, page), g.pages);
+        let folio = self
+            .labeled_trigger("reader-pages", "Browse pages", false, cx, |s, w, cx| {
+                s.open_panel(Panel::Pages, w, cx);
+            })
+            .flex()
+            .items_center()
+            .justify_center()
+            .flex_shrink_0()
+            .h(px(40.))
+            .min_w(px(64.))
+            .px(px(if wide { 16. } else { 10. }))
+            .gap(px(8.))
+            .rounded_full()
+            .bg(rgb(0x23302f))
+            .text_color(rgb(0xa1edd4))
+            .font_weight(FontWeight::SEMIBOLD)
+            .whitespace_nowrap()
+            .hover(|h| h.bg(rgb(0x2d4240)))
+            .when(self.viewport.0 >= 400., |d| {
+                d.child(Icon::Grid.draw(15., 0xa1edd4))
+            })
+            .child(folio_label);
+        let back = self
+            .labeled_trigger("reader-back", "Back to book", !wide, cx, Self::back)
+            .flex()
+            .items_center()
+            .justify_center()
+            .flex_shrink_0()
+            .h(px(44.))
+            .min_w(px(44.))
+            .px(px(if wide { 10. } else { 0. }))
+            .gap(px(8.))
+            .rounded(px(9.))
+            .whitespace_nowrap()
+            .text_color(rgb(t.ink))
+            .hover(move |h| h.bg(rgb(t.hover)))
+            .child(Icon::Back.draw(18., t.ink))
+            .when(wide, |d| d.child(self.tr("Book")));
+        let left = row()
+            .flex_1()
+            .min_w_0()
+            .gap(px(if wide { 16. } else { 6. }))
+            .child(back)
+            .when(show_title, |d| {
+                d.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .when(wide, |d| {
+                            d.border_l_1().border_color(rgb(t.rule)).pl(px(16.))
+                        })
+                        .child(heading(g.title.clone(), if wide { 18. } else { 16. }).truncate()),
+                )
+            });
+        let right = row()
+            .flex_shrink_0()
+            .justify_end()
+            .gap(px(if wide { 4. } else { 0. }))
+            .children(fit_control)
+            .children(auto_control)
+            .child(bookmark)
+            .child(self.reader_action_button(g, cx))
+            .child(view_btn)
+            .child(tools_btn);
+        div()
+            .id("reader-header")
+            .on_mouse_move(cx.listener(|s, _, _, _| s.reader.moved = Some(Instant::now())))
+            .w_full()
             .h(px(HEADER))
-            .px(px(self.pad()))
-            .gap(px(24.))
-            .child(self.action(
-                cx,
-                "reader-back",
-                ButtonKind::Quiet,
-                Icon::Back,
-                "Back",
-                Self::back,
-            ))
-            .child(heading(g.title.clone(), 18.).flex_1().min_w_0().truncate())
-            .child(words)
+            .px(px(if wide { 20. } else { 8. }))
+            .bg(rgb(t.ground))
+            .border_b_1()
+            .border_color(rgba(0xffffff13))
+            .shadow(vec![
+                BoxShadow::new(px(0.), px(4.), rgba(0x00000033).into()).blur_radius(px(24.)),
+            ])
+            .text_color(rgb(t.ink))
+            .occlude()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(if wide { 12. } else { 4. }))
+            .child(left)
+            .child(folio)
+            .child(right)
             .into_any_element()
     }
     fn seek_bar(&self, g: &Gallery, cx: &Context<Self>) -> AnyElement {
@@ -250,15 +461,37 @@ impl Desk {
                 div()
                     .relative()
                     .w_full()
-                    .h(px(3.))
-                    .bg(rgb(t.selected))
+                    .h(px(4.))
+                    .rounded_full()
+                    .bg(rgb(0x495251))
                     .child(
                         div()
                             .absolute()
                             .h_full()
                             .w(relative(fraction))
+                            .rounded_full()
                             .bg(rgb(t.accent))
                             .when(rtl, |el| el.right_0()),
+                    )
+                    .children(
+                        self.lib
+                            .bookmarks
+                            .get(&g.url)
+                            .into_iter()
+                            .flatten()
+                            .copied()
+                            .filter(|&p| p >= 1 && p <= total)
+                            .map(|p| {
+                                let pos = if rtl { 1. - at(p, total) } else { at(p, total) };
+                                div()
+                                    .absolute()
+                                    .top(px(-2.))
+                                    .left(relative(pos))
+                                    .ml(px(-4.))
+                                    .size(px(8.))
+                                    .rounded_full()
+                                    .bg(rgb(t.amber))
+                            }),
                     ),
             )
             .id("reader-seek")
@@ -370,22 +603,26 @@ impl Desk {
         let rtl = self.mode().rtl();
         let p = self.reader.seek.unwrap_or(self.page);
         let visible = self.screen(g, p);
+        let compact = self.viewport.1 < 460.;
+        let thumb_h = if compact { 46. } else { 58. };
+        let thumb_w = if compact { 36. } else { 44. };
         let number = if self.narrow() && !self.mode().spread() {
-            90.
+            84.
         } else {
-            150.
+            132.
         };
-        let room = self.viewport.0 - 2. * self.pad() - number - 72. - 20.;
-        let count = (((room + 2.) / 52.).floor() as usize).clamp(1, 21);
+        let room = self.viewport.0 - 2. * self.pad() - number - 88. - 20.;
+        let count = (((room + 2.) / (thumb_w + 4.)).floor() as usize).clamp(1, 21);
         let mut strip = div()
             .flex()
             .flex_1()
             .min_w_0()
             .justify_center()
-            .gap(px(2.))
+            .gap(px(4.))
             .when(rtl, |el| el.flex_row_reverse());
         for n in strip_pages(p, g.pages, count) {
             let current = visible.contains(&n);
+            let marked = self.is_bookmarked(g, n);
             let mut thumb = self
                 .labeled_trigger(
                     format!("strip-{n}"),
@@ -395,37 +632,58 @@ impl Desk {
                     move |s, _, _| s.jump_to(n),
                 )
                 .when(current, |d| d.aria_description(self.tr("Chosen")))
-                .w(px(50.))
-                .h(px(72.))
+                .relative()
+                .w(px(thumb_w))
+                .h(px(thumb_h))
                 .flex_shrink_0()
+                .rounded(px(4.))
+                .overflow_hidden()
                 .border_color(rgb(if current { t.accent } else { t.ground }))
                 .bg(rgb(t.raised))
-                .when(!current, |el| el.opacity(0.55).hover(|h| h.opacity(1.)));
-            thumb = match self.page_picture(g, n, 50.) {
+                .when(!current, |el| el.opacity(0.6).hover(|h| h.opacity(1.)));
+            thumb = match self.page_picture(g, n, thumb_w) {
                 Some(image) => thumb.child(img(image).size_full().object_fit(ObjectFit::Cover)),
-                None => thumb.child(folio_num(n.to_string(), 12.)),
+                None => thumb.child(folio_num(n.to_string(), 11.)),
             };
+            if marked {
+                thumb = thumb.child(
+                    div()
+                        .absolute()
+                        .top(px(2.))
+                        .right(px(2.))
+                        .size(px(7.))
+                        .rounded_full()
+                        .bg(rgb(t.amber)),
+                );
+            }
             strip = strip.child(thumb);
         }
         let position = self
-            .labeled_trigger("reader-position", "All pages", true, cx, |s, w, cx| {
+            .labeled_trigger("reader-position", "Browse pages", true, cx, |s, w, cx| {
                 s.open_panel(Panel::Pages, w, cx)
             })
             .w(px(number))
             .flex_shrink_0()
+            .flex()
+            .items_baseline()
+            .justify_center()
+            .gap(px(4.))
+            .h(px(44.))
+            .rounded(px(9.))
+            .hover(move |h| h.bg(rgb(t.hover)))
             .child(
-                heading(self.folio(g, p), 22.)
+                heading(self.folio_range(g, p), if compact { 18. } else { 20. })
                     .truncate()
                     .text_color(rgb(t.accent)),
             )
             .child(
-                folio_num(format!("{} {}", self.tr("of"), g.pages), 14.)
+                folio_num(format!("/ {}", g.pages), 13.)
                     .truncate()
                     .text_color(rgb(t.third)),
             );
         let turns = row()
             .flex_shrink_0()
-            .gap(px(4.))
+            .gap(px(2.))
             .child(self.icon_button(
                 cx,
                 "reader-left",
@@ -452,13 +710,16 @@ impl Desk {
         shade(t)
             .id("reader-footer")
             .on_mouse_move(cx.listener(|s, _, _, _| s.reader.moved = Some(Instant::now())))
+            .border_t_1()
+            .border_color(rgba(0xffffff13))
             .flex()
             .flex_col()
+            .justify_center()
             .h(px(FOOTER))
             .px(px(self.pad()))
-            .py(px(14.))
+            .py(px(8.))
             .gap(px(8.))
-            .child(row().gap(px(20.)).child(turns).child(strip))
+            .child(row().gap(px(16.)).child(turns).child(strip))
             .child(self.seek_bar(g, cx))
             .into_any_element()
     }
@@ -479,15 +740,30 @@ impl Desk {
         body: Div,
         footer: Option<Div>,
     ) -> AnyElement {
+        self.side_panel_sized(cx, title, PANEL, body, footer)
+    }
+    fn side_panel_sized(
+        &self,
+        cx: &Context<Self>,
+        title: &'static str,
+        width: f32,
+        body: Div,
+        footer: Option<Div>,
+    ) -> AnyElement {
         let t = self.theme();
         column()
             .absolute()
             .top_0()
             .right_0()
             .bottom_0()
-            .w(px(PANEL.min(self.viewport.0)))
+            .w(px(width.min(self.viewport.0)))
             .occlude()
             .bg(rgba(t.raised << 8 | 0xfa))
+            .border_l_1()
+            .border_color(rgb(t.rule))
+            .shadow(vec![
+                BoxShadow::new(px(-16.), px(0.), rgba(0x0608173d).into()).blur_radius(px(52.)),
+            ])
             .text_color(rgb(t.ink))
             .child(
                 row()
@@ -495,9 +771,9 @@ impl Desk {
                     .flex_none()
                     .justify_between()
                     .pt(px(20.))
-                    .px(px(28.))
-                    .pb(px(8.))
-                    .child(heading(title, 24.).flex_1().min_w_0().truncate())
+                    .px(px(24.))
+                    .pb(px(12.))
+                    .child(heading(title, 22.).flex_1().min_w_0().truncate())
                     .child(self.icon_button(
                         cx,
                         "reader-close",
@@ -515,14 +791,14 @@ impl Desk {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .px(px(28.))
+                    .px(px(24.))
                     .pb(px(20.))
                     .child(body),
             )
             .children(footer.map(|footer| {
                 footer
                     .flex_none()
-                    .px(px(28.))
+                    .px(px(24.))
                     .py(px(12.))
                     .border_t_1()
                     .border_color(rgb(t.rule))
@@ -661,11 +937,75 @@ impl Desk {
     }
     pub(super) fn options_panel(&self, cx: &Context<Self>) -> AnyElement {
         let t = self.theme();
-        let direction = self.mode().direction();
+        let m = self.mode();
+        let direction = m.direction();
         let automatic = self.reader.automatic;
         let seconds = u32::from(self.lib.reader.seconds);
+        let zoom_pct = (self.reader.zoom * 100.).round() as u32;
+        let context = self
+            .active
+            .as_ref()
+            .filter(|_| self.viewport.1 >= 510.)
+            .map(|g| {
+                row()
+                    .w_full()
+                    .pb(px(16.))
+                    .mb(px(8.))
+                    .gap(px(14.))
+                    .border_b_1()
+                    .border_color(rgb(t.rule))
+                    .child(self.cover(g, 44., 62.))
+                    .child(
+                        column()
+                            .flex_1()
+                            .gap(px(4.))
+                            .child(title(g.title.clone()).truncate())
+                            .child(meta(
+                                format!(
+                                    "{} {} {} {}",
+                                    self.tr("Page"),
+                                    self.page,
+                                    self.tr("of"),
+                                    g.pages
+                                ),
+                                t,
+                            )),
+                    )
+            });
+        let zoom_control = row()
+            .gap(px(6.))
+            .child(self.button(
+                cx,
+                "reader-zoom-out",
+                ButtonKind::Secondary,
+                "−",
+                |s, _, _| s.zoom(s.reader.zoom - 0.25),
+            ))
+            .child(
+                div()
+                    .min_w(px(48.))
+                    .text_center()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(format!("{zoom_pct}%")),
+            )
+            .child(self.button(
+                cx,
+                "reader-zoom-in",
+                ButtonKind::Secondary,
+                "+",
+                |s, _, _| s.zoom(s.reader.zoom + 0.25),
+            ))
+            .child(self.button(
+                cx,
+                "reader-zoom-reset",
+                ButtonKind::Quiet,
+                "Reset",
+                |s, _, _| s.zoom(1.),
+            ));
         let body = column()
+            .children(context)
             .child(self.flow_row(cx))
+            .children(self.fit_row(cx))
             .child(setting_row(
                 "Direction",
                 "",
@@ -684,26 +1024,8 @@ impl Desk {
                 ),
                 t,
             ))
-            .children(self.fit_row(cx))
-            .child(self.flag_row(cx, "reader-solo", "Cover stands alone", |o| {
-                &mut o.first_alone
-            }))
-            .child(self.count_row(
-                cx,
-                "reader-gap",
-                "Space between pages",
-                "",
-                &[0, 4, 8, 12, 16, 24, 32],
-                |o| &mut o.space,
-            ))
-            .child(self.count_row(
-                cx,
-                "reader-light",
-                "Brightness",
-                "%",
-                &[25, 40, 55, 70, 85, 100],
-                |o| &mut o.brightness,
-            ))
+            .child(self.page_turn_row(cx))
+            .child(setting_row("Zoom", "", zoom_control.into_any_element(), t))
             .child(setting_row(
                 "Turn by itself",
                 "",
@@ -728,7 +1050,25 @@ impl Desk {
                 ),
                 t,
             ))
-            .child(self.page_turn_row(cx))
+            .child(self.flag_row(cx, "reader-solo", "Cover stands alone", |o| {
+                &mut o.first_alone
+            }))
+            .child(self.count_row(
+                cx,
+                "reader-gap",
+                "Space between pages",
+                "",
+                &[0, 4, 8, 12, 16, 24, 32],
+                |o| &mut o.space,
+            ))
+            .child(self.count_row(
+                cx,
+                "reader-light",
+                "Brightness",
+                "%",
+                &[25, 40, 55, 70, 85, 100],
+                |o| &mut o.brightness,
+            ))
             .child(
                 self.flag_row(cx, "reader-position-number", "Page number", |o| {
                     &mut o.show_position
@@ -755,7 +1095,7 @@ impl Desk {
                 row()
                     .flex_wrap()
                     .mt(px(20.))
-                    .gap(px(26.))
+                    .gap(px(12.))
                     .child(self.button(
                         cx,
                         "reader-all-settings",
@@ -771,7 +1111,16 @@ impl Desk {
                         |s, w, cx| s.open_panel(Panel::Keys, w, cx),
                     )),
             );
-        self.side_panel(cx, "Reading options", body)
+        let footer = row()
+            .gap(px(8.))
+            .text_color(rgb(t.second))
+            .child(Icon::Check.draw(15., t.accent))
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .child(self.tr("Changes apply as you read")),
+            );
+        self.side_panel_sized(cx, "Reading options", DRAWER, body, Some(footer))
     }
     pub(super) fn open_reading_settings(&mut self, cx: &mut Context<Self>) {
         self.navigate(7, cx);

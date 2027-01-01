@@ -2,7 +2,7 @@
 
 ## Find your way around
 
-The top bar holds Home, ExHentai, nhentai, Library, Downloads, AI and Settings.
+The top bar holds Home, ExHentai, nhentai, Library, AI, Downloads and Settings.
 
 - **ExHentai and nhentai** each keep their own tabs, and every tab keeps its own search, filters and page. Type the words you search for and pick the rest from the filter rows. The bar at the bottom turns pages, and ExHentai can also jump to a date.
 - **Library** holds saved books, reading history and folders.
@@ -30,12 +30,18 @@ On a paged gallery, open **25 per page** beside the sort order. Choose **25**, *
 
 ## Download a book
 
-Open a book and choose **Download** beside **Read**. Koma starts at once with the picture size and group you used last and shows progress in the book's **Download** tab. If Settings ask you to choose first, the tab opens with the choices and a **Download** button that stays in place while you scroll. A saved book shows **In Downloads**.
+**Read online** opens a search result or book in the reader without adding a download. The same reading settings and bookmarks apply.
+
+**Downloads** separates **Queue**, **Completed** and **Failed**. Completed books offer **Read** and **Decen book**.
+
+Open a book and choose **Download** beside the reading button. Koma starts at once with the picture size and group you used last and shows progress in the book's **Download** tab. If Settings ask you to choose first, the tab opens with the choices and a **Download** button that stays in place while you scroll. A saved book shows **In Downloads**.
 
 - **Page by page, original images** saves the site's original pages in a ZIP. On ExHentai this uses your image quota. If Koma cannot verify that a page is the original, it stops rather than saving a smaller image. Choose **Page by page, smaller images** if you prefer those. On nhentai there is only one page size.
 - **Original archive** asks ExHentai for its own ZIP. Review the quoted cost and choose whether to keep the ZIP after extraction. **Decline** or **Esc** returns to the choices without authorizing a charge.
 
 ## Sort your Library
+
+**Bookmark page** in the reader saves a page in **Library → Bookmarks**, independently of your reading position. Press the bookmark again to remove it. Select several saved books and choose **Decen** to run them together.
 
 Choose **New folder…** in the Library to make a folder for any books you like. Drag a cover onto a folder in the tray that appears while you drag, or choose **Move to folder…** on a book. Esc stops a drag. Removing a folder keeps its books in your library.
 
@@ -57,15 +63,15 @@ Pages turn with a page flip. Click or tap either side, use the arrow keys, Page 
 
 Koma can find censored areas, rebuild them, remove blur and enlarge pages, all on this computer. Only books whose pages are on the device can be enhanced: local books and downloaded ones. Pages are never uploaded.
 
-**To decensor a whole book**, choose **Decensor book** in AI, the reader header, book details or the book menu. One click starts the job, including setup if needed. Koma reuses your saved selections and scans pages that still need detection. It generates previews for confident or included areas. Uncertain areas wait for review. If Koma detects a remaining bar, it skips that preview, keeps your marks for **Review** and continues with the book. The detector can miss bars. Pages with no changes stay as they are.
+**Decen book** starts setup if needed and checks every page of a local or downloaded book. Koma repairs detected bars and mosaics, then checks the result again. If anything remains, it tries a new seed. A clear result becomes active automatically without replacing a version you chose. After four unsuccessful passes the page stays unchanged for review. The detector can miss areas or flag the wrong ones.
 
-In **AI**, **Compare** opens a result and **Review** opens a page that needs a decision. **Use previews** applies the available previews from a finished Decensor job together, leaving previously chosen versions alone. **Retry failed** retries only failed pages. If you stop setup, the pending job stays in AI so you can resume without submitting the book again.
+**AI → Books** lists books on this device. **Processing** shows progress and lets you pause or stop. If you stop setup, the job stays queued. **Completed** offers **Read**, **Compare** and, when needed, **Review**. **Retry failed** runs only failed pages.
 
-- **From the reader**, open **This page** (O) and choose **Enhance…**. Pick this page, the pages on screen or the whole book.
+- **From the reader**, open **More** (O) and choose **Enhance…**. Pick this page, the pages on screen or the whole book.
 - **From a book**, open its menu and choose **Enhance…** for the whole book.
 - **From the Library**, Cmd-click (Ctrl-click on Windows) books, Shift-click a run, or press X on the selected cover, then choose **Enhance…** in the bar at the bottom. Esc clears the choice.
 
-**Auto** finds censored areas and rebuilds confident ones with MOSS. **Decensor** uses DiffusionCreamPy. **Find only** saves marks without changing pixels. **Adjust steps** lets you combine detection, reconstruction, blur removal and enlargement, set strength and size, or save a recipe with **Remember for this book** or **Use for all books**. The footer shows the steps, count and estimated space before you start.
+**Auto** finds censored areas and rebuilds confident ones with MOSS. **Decen** uses DiffusionCreamPy. **Find only** saves marks without changing pixels. **Adjust steps** lets you combine detection, reconstruction, blur removal and enlargement, set strength and size, or save a recipe with **Remember for this book** or **Use for all books**. The footer shows the steps, count and estimated space before you start.
 
 The first time, Koma downloads its own runtime and models into its own folder and shows the size, progress, **Pause**, **Resume** and **Stop setup**. You can keep reading. The pages you asked for continue by themselves when setup is done. **AI** lists enhancement jobs and their controls. **Downloads** is for transfers.
 
@@ -73,9 +79,9 @@ Rebuilt areas are generated. They approximate what the censor hid and are labele
 
 ### Compare and correct
 
-For a detection-only pass, choose **This page → Find censored areas**. When detections are available, choose **Review** in the **AI** tab or **This page → Review and decensor…** in the reader. Amber marks selected areas. Uncertain bars and mosaics stay out until you choose **Take in**. Correct the mask with Add (A), Erase (E), Leave out or take in (X) and Expand (G); undo with Cmd+Z.
+For a detection-only pass, choose **More → Find censored areas**. When detections are available, choose **Review** in the **AI** tab or **More → Review and Decen…** in the reader. Amber marks selected areas. Uncertain bars and mosaics stay out until you choose **Take in**. Correct the mask with Add (A), Erase (E), Leave out or take in (X) and Expand (G); undo with Cmd+Z.
 
-**Decensor (R)** runs the [DiffusionCreamPy](https://github.com/Schwi-AI/DiffusionCreamPy) workflows locally on the selected areas without running detection, deblurring or enlarging again. On first use, Koma needs Animagine XL 4.0 Opt and ControlNet Union SDXL ProMax (9.45 GB together). Matching files can be imported under **Settings → Enhancement**. The generated preview opens in the same view. It is an approximation, not the original hidden detail. A different seed makes another version. **Auto** continues to use MOSS.
+**Decen (R)** runs the [DiffusionCreamPy](https://github.com/Schwi-AI/DiffusionCreamPy) workflows locally on the selected areas without running detection, deblurring or enlarging again. On first use, Koma needs Animagine XL 4.0 Opt and ControlNet Union SDXL ProMax (9.45 GB together). Matching files can be imported under **Settings → Enhancement**. The generated preview opens in the same view. It is an approximation, not the original hidden detail. A different seed makes another version. **Auto** continues to use MOSS.
 
 To revisit a result, choose **Compare with the original** on a page or **Compare** in **AI**. Drag the split, press F to fit or 1 for actual pixels, scroll with Cmd or Ctrl to zoom, hold Space for the original, press M for the mask. Pick a version, then **Use this version** (Enter) or **Discard**. **Export…** writes the book in reading order to a new folder or CBZ, each page as its chosen version or its original. **Revert this book to its originals** removes the results; the original files are never changed.
 
@@ -83,7 +89,7 @@ The reader shows chosen versions in place of the originals without changing the 
 
 ## Updates
 
-When a newer version is out, press **Update**. Koma keeps the old version until the new one has opened. **Later** keeps the downloaded update until Koma closes.
+The **Update** notice opens the release notes. You can pause, resume or stop the download. Koma verifies the file before offering a restart. **Later** keeps the downloaded update until Koma closes.
 
 ## Shortcuts
 
@@ -115,7 +121,7 @@ In the reader:
 | ←/→, Page Up/Page Down | Turn pages |
 | Home / End / G / T | First / last / go to page / all pages |
 | R / S / F / M | Direction / two pages / fit / options |
-| O or Shift+F10 | This page |
+| O or Shift+F10 | More |
 | = / - / 0 | Zoom in / out / reset |
 | I / P / U / Esc | Controls / turn by itself / reload / back, or put back a dragged page |
 | E (Windows) | Sharpen the picture |

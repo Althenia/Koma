@@ -34,6 +34,7 @@ pub(super) struct Settings {
     pub(super) font: Font,
     pub(super) section: Section,
     pub(super) exhentai: bool,
+    menu_open: bool,
     search: Entity<input::TextInput>,
     observed: bool,
     pending: Option<(Site, Action)>,
@@ -64,6 +65,7 @@ impl Settings {
             font: theme::reading_font(theme::BODY),
             section: Section::default(),
             exhentai: false,
+            menu_open: false,
             search: input::inline(cx, "Search settings"),
             observed: false,
             pending: None,
@@ -102,11 +104,13 @@ impl Settings {
     pub(super) fn select(&mut self, section: Section, w: &mut Window, cx: &mut App) {
         self.leave();
         self.section = section;
+        self.menu_open = false;
         self.search.update(cx, |f, c| f.set("", w, c));
     }
 
     fn leave(&mut self) {
         self.exhentai = false;
+        self.menu_open = false;
         self.confirm = None;
         self.forget_history = false;
         self.ordering = false;
@@ -118,6 +122,37 @@ impl Settings {
             self.servers = None;
         }
     }
+}
+
+fn section_icon(section: Section) -> Icon {
+    match section {
+        Section::Accounts => Icon::Globe,
+        Section::Appearance => Icon::Sun,
+        Section::Library => Icon::Library,
+        Section::Reading => Icon::Read,
+        Section::Downloads => Icon::Download,
+        Section::Enhancement => Icon::Spark,
+        Section::Blocked => Icon::Filter,
+        Section::Privacy => Icon::Lock,
+        Section::Network => Icon::Compass,
+        Section::Storage => Icon::Folder,
+        Section::Help => Icon::Update,
+    }
+}
+
+fn matching_sections(query: &str, tr: impl Fn(&'static str) -> &'static str) -> Vec<Section> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return Section::ALL.to_vec();
+    }
+    let lowered = trimmed.to_lowercase();
+    let english = found(trimmed);
+    Section::ALL
+        .into_iter()
+        .filter(|section| {
+            english.contains(section) || tr(section.label()).to_lowercase().contains(&lowered)
+        })
+        .collect()
 }
 
 fn family(site: Site) -> usize {
@@ -764,15 +799,12 @@ impl Desk {
                         .h(px(88.))
                         .p(px(4.))
                         .gap(px(4.))
+                        .rounded(px(8.))
                         .bg(rgb(ground))
-                        .border(px(3.))
-                        .border_color(if on {
-                            rgb(t.accent).into()
-                        } else {
-                            transparent_black()
-                        })
-                        .child(div().flex_grow(1.6).h_full().bg(rgb(side)))
-                        .child(div().flex_grow(1.).h_full().bg(rgb(accent))),
+                        .border(px(if on { 3. } else { 1. }))
+                        .border_color(if on { rgb(t.accent) } else { rgb(t.rule) })
+                        .child(div().flex_grow(1.6).h_full().rounded(px(4.)).bg(rgb(side)))
+                        .child(div().flex_grow(1.).h_full().rounded(px(4.)).bg(rgb(accent))),
                 )
                 .child(
                     div()
@@ -813,16 +845,15 @@ impl Desk {
                 .flex()
                 .flex_col()
                 .items_center()
+                .min_w(px(44.))
+                .min_h(px(44.))
                 .child(
                     div()
                         .w(px(44.))
                         .h(px(30.))
-                        .border_2()
-                        .border_color(if on {
-                            rgb(t.ink).into()
-                        } else {
-                            transparent_black()
-                        })
+                        .rounded(px(6.))
+                        .border(px(if on { 2. } else { 1. }))
+                        .border_color(if on { rgb(t.ink) } else { rgb(t.rule) })
                         .bg(rgb(Theme::accent(dark, accent).accent)),
                 )
                 .child(
@@ -1505,7 +1536,8 @@ impl Desk {
                 .detach();
             self.watch_rule_input(cx);
         }
-        let matches = found(&self.settings.search.read(cx).content);
+        let query = self.settings.search.read(cx).content.clone();
+        let matches = matching_sections(&query, |key| self.tr(key));
         let section = if matches.contains(&self.settings.section) {
             self.settings.section
         } else {
@@ -1536,29 +1568,121 @@ impl Desk {
         };
         let t = self.theme();
         let narrow = self.narrow();
-        let mut menu = div()
-            .flex()
-            .flex_shrink_0()
-            .when(narrow, |d| d.flex_wrap().gap_x(px(18.)))
-            .when(!narrow, |d| d.flex_col().w(px(240.)));
-        for item in matches {
-            let on = item == section;
-            let label = self.tr(item.label());
-            menu = menu.child(
-                self.trigger(format!("settings-{item:?}"), label, cx, move |s, w, c| {
-                    s.settings.select(item, w, c);
-                })
-                .when(on, |d| d.aria_description(self.tr("Chosen")))
-                .h(px(38.))
-                .flex()
-                .items_center()
-                .rounded(px(4.))
-                .text_color(rgb(if on { t.ink } else { t.second }))
-                .when(on, |d| d.font_weight(FontWeight::SEMIBOLD))
-                .hover(move |h| h.text_color(rgb(t.ink)))
-                .child(label),
-            );
+        let has_update = self.update_notice().is_some();
+        let has_query = !query.trim().is_empty();
+        let search_box = row()
+            .w_full()
+            .h(px(40.))
+            .px(px(12.))
+            .gap(px(8.))
+            .rounded(px(8.))
+            .bg(rgb(t.raised))
+            .border_1()
+            .border_color(rgb(t.rule))
+            .child(Icon::Search.draw(15., t.third))
+            .child(div().flex_1().min_w_0().child(self.settings.search.clone()))
+            .when(has_query, |d| {
+                d.child(self.icon_button(
+                    cx,
+                    "settings-search-clear",
+                    Icon::Close,
+                    "Clear",
+                    |s, w, c| s.settings.search.update(c, |f, cx| f.set("", w, cx)),
+                ))
+            });
+        let mut list = column().w_full().gap(px(2.));
+        if matches.is_empty() {
+            list = list.child(meta("No matching settings", t).px(px(12.)).py(px(10.)));
+        } else {
+            for item in matches {
+                let on = item == section;
+                let label = self.tr(item.label());
+                let dot = item == Section::Help && has_update;
+                list = list.child(
+                    self.trigger(format!("settings-{item:?}"), label, cx, move |s, w, c| {
+                        s.settings.select(item, w, c);
+                    })
+                    .when(on, |d| d.aria_description(self.tr("Chosen")))
+                    .w_full()
+                    .h(px(44.))
+                    .px(px(12.))
+                    .gap(px(10.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(8.))
+                    .when(on, |d| d.bg(rgb(t.selected)))
+                    .text_color(rgb(if on { t.ink } else { t.second }))
+                    .when(on, |d| d.font_weight(FontWeight::SEMIBOLD))
+                    .hover(move |h| h.bg(rgb(t.hover)).text_color(rgb(t.ink)))
+                    .child(section_icon(item).draw(16., if on { t.accent } else { t.third }))
+                    .child(div().flex_1().min_w_0().truncate().child(label))
+                    .when(dot, |d| {
+                        d.child(div().w(px(7.)).h(px(7.)).rounded_full().bg(rgb(t.accent)))
+                    }),
+                );
+            }
         }
+        let menu: AnyElement = if narrow {
+            let open = self.settings.menu_open;
+            let toggle_label = if open { "Hide menu" } else { "Choose section" };
+            column()
+                .w_full()
+                .flex_shrink_0()
+                .gap(px(8.))
+                .child(
+                    self.trigger("settings-menu-toggle", toggle_label, cx, |s, _, _| {
+                        s.settings.menu_open = !s.settings.menu_open
+                    })
+                    .w_full()
+                    .h(px(44.))
+                    .px(px(12.))
+                    .gap(px(10.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(8.))
+                    .bg(rgb(if open { t.hover } else { t.raised }))
+                    .border_1()
+                    .border_color(rgb(t.rule))
+                    .text_color(rgb(t.ink))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(section_icon(section).draw(16., t.accent))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(self.tr(section.label())),
+                    )
+                    .when(has_update, |d| {
+                        d.child(div().w(px(7.)).h(px(7.)).rounded_full().bg(rgb(t.accent)))
+                    })
+                    .child((if open { Icon::Up } else { Icon::Down }).draw(16., t.third)),
+                )
+                .when(open, |d| {
+                    d.child(
+                        div()
+                            .id("settings-menu-panel")
+                            .w_full()
+                            .max_h(px(360.))
+                            .overflow_y_scroll()
+                            .p(px(10.))
+                            .rounded(px(10.))
+                            .bg(rgb(t.raised))
+                            .border_1()
+                            .border_color(rgb(t.rule))
+                            .child(column().w_full().gap(px(8.)).child(search_box).child(list)),
+                    )
+                })
+                .into_any_element()
+        } else {
+            column()
+                .w(px(252.))
+                .flex_shrink_0()
+                .gap(px(12.))
+                .child(search_box)
+                .child(list)
+                .into_any_element()
+        };
         let body = div()
             .id(format!("settings-page-{section:?}-{exhentai}"))
             .flex_1()
@@ -1577,19 +1701,37 @@ impl Desk {
             .size_full()
             .min_h_0()
             .px(px(self.pad()))
-            .child(self.query_line(cx, vec![], self.settings.search.clone(), vec![]))
+            .pt(px(16.))
+            .child(heading("Settings", 30.).mb(px(16.)))
             .child(
                 div()
                     .flex()
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .pt(px(20.))
-                    .when(narrow, |d| d.flex_col().gap(px(12.)))
-                    .when(!narrow, |d| d.gap(px(60.)))
+                    .when(narrow, |d| d.flex_col().gap(px(16.)))
+                    .when(!narrow, |d| d.gap(px(48.)))
                     .child(menu)
                     .child(body),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Section, matching_sections};
+
+    #[test]
+    fn matching_sections_checks_english_keywords_and_localized_labels() {
+        assert_eq!(matching_sections("", |k| k), Section::ALL.to_vec());
+        assert_eq!(matching_sections("   ", |k| k), Section::ALL.to_vec());
+        assert!(matching_sections("Updates", |k| k).contains(&Section::Help));
+        let localized = matching_sections("обновлен", |k| match k {
+            "Updates and help" => "Обновления и справка",
+            other => other,
+        });
+        assert_eq!(localized, vec![Section::Help]);
+        assert!(matching_sections("zzzz-no-such-setting", |k| k).is_empty());
     }
 }

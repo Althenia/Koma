@@ -240,6 +240,9 @@ pub struct Variant {
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 struct Books {
+    /// Only the direct Decen action opts into automatic activation, including after restart.
+    #[serde(default)]
+    automatic: std::collections::BTreeSet<u64>,
     /// Batch id to book and recipe.
     batches: BTreeMap<u64, (String, Recipe)>,
     next: u64,
@@ -398,6 +401,24 @@ impl Pipeline {
         recipe: &Recipe,
         visible: Option<(String, usize)>,
     ) -> Vec<u64> {
+        self.submit(books, recipe, visible, false)
+    }
+
+    pub fn decen_books(
+        &self,
+        books: &[(String, Vec<usize>)],
+        visible: Option<(String, usize)>,
+    ) -> Vec<u64> {
+        self.submit(books, &Recipe::decensor_book(), visible, true)
+    }
+
+    fn submit(
+        &self,
+        books: &[(String, Vec<usize>)],
+        recipe: &Recipe,
+        visible: Option<(String, usize)>,
+        automatic: bool,
+    ) -> Vec<u64> {
         let revisions = self.inner.model.revisions();
         let mut keyed = vec![];
         for (book, pages) in books {
@@ -424,7 +445,12 @@ impl Pipeline {
                 } else {
                     None
                 };
-                jobs.push((id, key.id(), source, reviewed));
+                let request = if automatic {
+                    format!("direct:{}", key.id())
+                } else {
+                    key.id()
+                };
+                jobs.push((id, request, source, reviewed));
             }
             keyed.push((book.clone(), jobs));
         }
@@ -447,6 +473,9 @@ impl Pipeline {
                 }
             }
             if added {
+                if automatic {
+                    state.books.automatic.insert(batch);
+                }
                 state.books.next = batch;
                 state.books.batches.insert(batch, (book, recipe.clone()));
                 batches.push(batch);
@@ -882,10 +911,11 @@ fn work(inner: Arc<Inner>) {
         };
         let visible = state.queue.priority(&job) == koma_restore::Priority::Visible;
         let queued = state.books.sources.get(&job.id).cloned();
+        let automatic = state.books.automatic.contains(&job.batch);
         inner.save(&state);
         drop(state);
         inner.changed();
-        let outcome = process(&inner, &job, run, visible, queued.as_deref());
+        let outcome = process(&inner, &job, run, visible, queued.as_deref(), automatic);
         let mut state = inner.lock();
         let still = matches!(
             state.queue.get(job.id).map(|j| &j.state),
@@ -894,7 +924,12 @@ fn work(inner: Arc<Inner>) {
         if still {
             let _ = match outcome {
                 Ok(Outcome::Result(result)) => {
-                    match state.store.commit(&result.0, &result.1, Kind::Preview) {
+                    let kind = if automatic && state.store.accepted(&job.page).is_none() {
+                        Kind::Accepted
+                    } else {
+                        Kind::Preview
+                    };
+                    match state.store.commit(&result.0, &result.1, kind) {
                         Ok(entry) => state.queue.finish(job.id, run, &entry.id),
                         Err(_) => state.queue.fail(job.id, run, Failure::Storage.code(), true),
                     }
@@ -1085,6 +1120,7 @@ fn process(
     run: u64,
     visible: bool,
     queued: Option<&str>,
+    automatic: bool,
 ) -> Result<Outcome, Failure> {
     let page = job.page.index as usize + 1;
     let bytes = (inner.source)(&job.page.book, page).map_err(|_| Failure::SourceMissing)?;
@@ -1122,6 +1158,9 @@ fn process(
                     && m.source.as_ref().is_none_or(|s| s == &source)
             })
         });
+    if automatic {
+        return direct::run(&call, job, raster, masks, source, &step);
+    }
     if let Some(settings) = recipe.detect {
         if masks.is_none() {
             let mut found = detect_step(&call, "detect", &raster, &settings, &|p| {
@@ -1250,6 +1289,8 @@ fn process(
 }
 
 /// The runtime as the pipeline's model: one runtime job per step, polled until it settles.
+mod direct;
+
 impl Model for super::Service {
     fn run(
         &self,

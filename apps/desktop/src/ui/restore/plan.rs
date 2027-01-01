@@ -213,7 +213,7 @@ pub fn effective(recipe: &Recipe) -> Vec<&'static str> {
         .into_iter()
         .map(|op| match op {
             Op::Detect => "Find",
-            Op::Reconstruct if recipe.uses_diffusion_cream() => "Decensor",
+            Op::Reconstruct if recipe.uses_diffusion_cream() => "Decen",
             Op::Reconstruct => "Rebuild",
             Op::Deblur => "Deblur",
             Op::Upscale => match recipe.upscale.map(|u| u.scale) {

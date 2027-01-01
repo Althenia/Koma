@@ -55,6 +55,11 @@ pub(super) struct Sites {
     memos: HashMap<u64, tabs::Memo>,
     behind: bool,
     strip: [ScrollHandle; 2],
+    closing: Vec<tabs::ClosingTab>,
+    opening: Vec<tabs::OpeningTab>,
+    tab_used: HashMap<u64, u64>,
+    tab_clock: u64,
+    closed: [Vec<Option<tabs::Memo>>; 2],
 }
 
 impl Sites {
@@ -79,6 +84,11 @@ impl Sites {
             memos: HashMap::new(),
             behind: false,
             strip: Default::default(),
+            closing: Vec::new(),
+            opening: Vec::new(),
+            tab_used: HashMap::new(),
+            tab_clock: 0,
+            closed: Default::default(),
         }
     }
 }

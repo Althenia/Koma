@@ -86,6 +86,11 @@ impl Place {
 }
 
 pub fn menu_order(saved: &[usize]) -> Vec<Place> {
+    // Keyboard slots and previously customized orders are independent of the default bar.
+    if saved.is_empty() {
+        use Place::*;
+        return vec![Home, ExHentai, Nhentai, Library, Ai, Downloads];
+    }
     let mut places: Vec<Place> = vec![];
     for place in saved
         .iter()

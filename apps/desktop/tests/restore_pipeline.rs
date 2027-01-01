@@ -35,6 +35,7 @@ struct Stand {
     detected: Mutex<Vec<(String, f32, Rect)>>,
     /// Detector output for the generated candidate, not the source.
     remaining: Mutex<Vec<(String, f32, Rect)>>,
+    clear_after_first_check: AtomicBool,
 }
 
 impl Model for Stand {
@@ -69,7 +70,15 @@ impl Model for Stand {
             let dir = output.parent().unwrap();
             let stem = output.file_stem().unwrap().to_string_lossy();
             let mut regions = Vec::new();
-            let detections = if input.ends_with("verify-in.png") {
+            let verifying =
+                input.ends_with("verify-in.png") || input.ends_with("verify-alt-in.png");
+            let clear = Mutex::new(Vec::new());
+            let detections = if verifying
+                && self.clear_after_first_check.load(Ordering::SeqCst)
+                && !dir.ends_with("pass-1")
+            {
+                &clear
+            } else if verifying {
                 &self.remaining
             } else {
                 &self.detected
@@ -349,6 +358,125 @@ fn decensor_refuses_detections_from_a_replaced_page_of_the_same_size() {
     assert!(w.pipeline.variants("book", 1).is_empty());
     assert!(w.pipeline.masks("book", 1).unwrap().nothing_accepted());
     assert_eq!(calls(&w), 2);
+}
+
+#[test]
+fn direct_decen_rechecks_every_class_with_new_seeds_and_keeps_clear_pages_after_restart() {
+    let mut w = world(&[("book", 2)]);
+    let original = w.pages.lock().unwrap().clone();
+    let rect = Rect::new(12, 20, 32, 10);
+    *w.model.detected.lock().unwrap() = vec![("bar".into(), 0.88, rect)];
+    *w.model.remaining.lock().unwrap() = vec![("mosaic".into(), 0.91, Rect::new(18, 36, 26, 10))];
+    w.model
+        .clear_after_first_check
+        .store(true, Ordering::SeqCst);
+    w.model.missing.lock().unwrap().insert(Op::Reconstruct);
+    let pages = [("book".into(), vec![1, 2])];
+    w.pipeline.decen_books(&pages, None);
+    w.pipeline.decen_books(&pages, None);
+    assert_eq!(w.pipeline.snapshot().batches.len(), 1);
+    w.pipeline.shutdown();
+    w.model.missing.lock().unwrap().clear();
+    w.pipeline = Pipeline::open(&w.root, w.model.clone(), source(&w.pages)).unwrap();
+    let s = settle(&w.pipeline, all_final);
+    assert_eq!((s.batches[0].done, s.batches[0].unused), (2, 0));
+    let calls = w.model.calls.lock().unwrap();
+    let passes = calls
+        .iter()
+        .filter_map(|(work, _, _)| match work {
+            Work::DiffusionCream { kind, seed } => Some((*kind, *seed)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(passes.len(), 4);
+    assert_eq!(passes.iter().map(|p| p.1).collect::<HashSet<_>>().len(), 4);
+    for page in 1..=2 {
+        let first = passes[(page - 1) * 2];
+        assert_eq!(first.0, koma_restore::Censor::Bar);
+        assert_eq!(passes[page * 2 - 1].0, koma_restore::Censor::Mosaic);
+        assert_eq!(w.pipeline.accepted("book", page).unwrap().seed, first.1);
+        assert_eq!(
+            w.pipeline.masks("book", page).unwrap().detected[0].class,
+            "bar"
+        );
+    }
+    assert_eq!(*w.pages.lock().unwrap(), original);
+}
+
+#[test]
+fn direct_decen_stops_on_persistent_detections_and_never_applies_unverified_pixels() {
+    let w = world(&[("book", 1)]);
+    let bar = vec![("bar".into(), 0.99, Rect::new(12, 20, 32, 10))];
+    *w.model.detected.lock().unwrap() = bar.clone();
+    *w.model.remaining.lock().unwrap() = bar;
+    w.pipeline.decen_books(&[("book".into(), vec![1])], None);
+    let s = settle(&w.pipeline, all_final);
+    assert_eq!(s.batches[0].review_page, Some(1));
+    assert!(w.pipeline.variants("book", 1).is_empty());
+    assert_eq!(
+        w.model
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|c| matches!(c.0, Work::DiffusionCream { .. }))
+            .count(),
+        4
+    );
+}
+
+#[test]
+fn direct_decen_preserves_exclusions_and_existing_choices_and_retries_only_failures() {
+    let w = world(&[("book", 3)]);
+    let rect = Rect::new(12, 20, 32, 10);
+    let mask = square_masks(rect, Review::Accepted);
+    w.pipeline.save_masks("book", 1, &mask).unwrap();
+    w.pipeline
+        .enqueue(&[("book".into(), vec![1])], &Recipe::decensor(321), None);
+    settle(&w.pipeline, all_final);
+    let existing = w.pipeline.variants("book", 1)[0].id.clone();
+    w.pipeline.accept(&existing).unwrap();
+    let mut rejected = mask;
+    assert!(rejected.edit(koma_restore::MaskEdit::Exclude(1)));
+    w.pipeline.save_masks("book", 2, &rejected).unwrap();
+    let missing = w.pages.lock().unwrap().remove(&("book".into(), 3)).unwrap();
+    let batch = w
+        .pipeline
+        .decen_books(&[("book".into(), vec![1, 2, 3])], None)[0];
+    let first = settle(&w.pipeline, all_final);
+    assert_eq!(
+        (
+            first.batches[0].done,
+            first.batches[0].failed,
+            first.batches[0].skipped
+        ),
+        (1, 1, 1)
+    );
+    assert!(w.pipeline.variants("book", 2).is_empty());
+    assert_eq!(w.pipeline.accepted("book", 1).unwrap().id, existing);
+    let count = calls(&w);
+    w.pages.lock().unwrap().insert(("book".into(), 3), missing);
+    w.model
+        .detected
+        .lock()
+        .unwrap()
+        .push(("bar".into(), 0.99, rect));
+    w.pipeline.retry_failed(batch);
+    let second = settle(&w.pipeline, all_final);
+    assert_eq!(second.batches[0].failed, 0);
+    assert!(w.pipeline.accepted("book", 3).is_some());
+    assert_eq!(w.pipeline.accepted("book", 1).unwrap().id, existing);
+    assert!(w.pipeline.variants("book", 2).is_empty());
+    assert_eq!(
+        w.model.calls.lock().unwrap()[count..]
+            .iter()
+            .filter(|c| matches!(c.0, Work::Detect))
+            .count(),
+        4
+    );
+    w.pipeline.revert_book("book").unwrap();
+    assert!(!w.pipeline.has_results("book"));
+    assert_eq!(w.pages.lock().unwrap()[&("book".into(), 3)], page_png(3));
 }
 
 #[test]

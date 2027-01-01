@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::motion::book_rise;
 use koma_desktop::book::{
     self, BookTab, DownloadStep, Facts, download_step, link_label, links, page_span,
 };
@@ -6,7 +7,15 @@ use koma_desktop::pictures::size_text;
 use net::community::Topic;
 
 mod memo;
+mod tilt;
 pub(in crate::ui) use memo::DetailMemo;
+
+const DIAMOND: &[u8] =
+    b"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'><path fill='currentColor' d='M4 0L8 4L4 8L0 4Z'/></svg>";
+
+fn ground_fade(hex: u32, alpha: u32) -> Hsla {
+    rgba((hex << 8) | (alpha & 0xff)).into()
+}
 
 const MENU: &str = "book-menu";
 const TAG_MENU: &str = "tag-menu";
@@ -421,7 +430,11 @@ impl Desk {
                 .flex()
                 .flex_col()
                 .w(px(tile + 4.))
-                .child(self.cover(book, tile, tile * 1.5))
+                .child(div().rounded(px(6.)).overflow_hidden().child(self.cover(
+                    book,
+                    tile,
+                    tile * 1.5,
+                )))
                 .child(div().w_full().truncate().child(book.title.clone())),
             );
         }
@@ -596,10 +609,7 @@ impl Desk {
             .filter(|_| self.reader.detail == g.url);
         if g.pages > 0 {
             let book = g.clone();
-            let read = progress.map_or_else(
-                || self.tr("Read").to_owned(),
-                |p| self.tr("Read on from {n}").replace("{n}", &p.to_string()),
-            );
+            let read = book::read_label(restore::on_device(self, g), progress, |key| self.tr(key));
             items.push(
                 MenuItem::new("menu-read", read, move |s, w, c| {
                     s.resume_detail(book.clone(), w, c)
@@ -877,6 +887,200 @@ impl Desk {
                     )),
             )
     }
+    fn hero_cta(
+        &self,
+        cx: &Context<Self>,
+        id: impl Into<SharedString>,
+        kind: ButtonKind,
+        icon: Icon,
+        label: impl Caption,
+        f: impl Fn(&mut Desk, &mut Window, &mut Context<Desk>) + 'static,
+    ) -> AnyElement {
+        let t = self.theme();
+        let label = local_label(label, cx);
+        let (ink, bg, hover, border) = match kind {
+            ButtonKind::Primary => (
+                t.on_accent,
+                t.accent,
+                koma_desktop::theme::mix(t.accent, t.ink, 0.16),
+                t.accent,
+            ),
+            ButtonKind::Secondary => (t.ink, t.raised, t.hover, t.rule),
+            ButtonKind::Accent => (t.accent, t.raised, t.hover, t.rule),
+            ButtonKind::Selected => (t.accent, t.selected, t.hover, t.accent),
+            _ => (t.ink, t.raised, t.hover, t.rule),
+        };
+        let (drop, blur, shade) = if t.is_dark() {
+            (4., 12., 0x04070670)
+        } else {
+            (3., 8., 0x181c1724)
+        };
+        self.labeled_trigger(id, label.clone(), false, cx, f)
+            .flex()
+            .items_center()
+            .flex_shrink_0()
+            .h(px(44.))
+            .px(px(18.))
+            .gap(px(9.))
+            .rounded(px(12.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .bg(rgb(bg))
+            .text_color(rgb(ink))
+            .when(kind != ButtonKind::Primary, |d| {
+                d.border_1().border_color(rgb(border))
+            })
+            .shadow(vec![
+                BoxShadow::new(px(0.), px(drop), rgba(shade).into()).blur_radius(px(blur)),
+            ])
+            .focus_visible(move |s| {
+                s.border_color(rgb(if kind == ButtonKind::Primary {
+                    t.ink
+                } else {
+                    t.accent
+                }))
+            })
+            .hover(move |h| h.bg(rgb(hover)))
+            .child(icon.draw(16., ink))
+            .child(div().min_w_0().truncate().child(label))
+            .into_any_element()
+    }
+    fn hero_primary_actions(&self, g: &Gallery, cx: &Context<Self>) -> Div {
+        let t = self.theme();
+        let progress = self
+            .lib
+            .progress
+            .get(&g.url)
+            .map(|p| (*p).clamp(1, g.pages.max(1)));
+        let mut actions = row().flex_wrap().items_center().gap(px(10.));
+        if g.pages > 0 {
+            let label = book::read_label(restore::on_device(self, g), progress, |key| self.tr(key));
+            let book = g.clone();
+            actions = actions.child(self.hero_cta(
+                cx,
+                "detail-read",
+                ButtonKind::Primary,
+                Icon::Play,
+                label,
+                move |s, w, c| s.resume_detail(book.clone(), w, c),
+            ));
+            let book = g.clone();
+            actions = actions.child(if g.site == Site::Local {
+                self.hero_cta(
+                    cx,
+                    "detail-copy",
+                    ButtonKind::Secondary,
+                    Icon::Download,
+                    "Copy to Downloads",
+                    move |s, _, c| s.copy_local(book.clone(), c),
+                )
+            } else if self.offline(g) {
+                self.hero_cta(
+                    cx,
+                    "detail-transfers",
+                    ButtonKind::Secondary,
+                    Icon::Check,
+                    "In Downloads",
+                    |s, _, c| s.navigate(3, c),
+                )
+            } else {
+                let queued = self.queued(g);
+                let book = g.clone();
+                self.hero_cta(
+                    cx,
+                    "detail-download",
+                    if queued {
+                        ButtonKind::Selected
+                    } else {
+                        ButtonKind::Secondary
+                    },
+                    Icon::Download,
+                    if queued { "Downloading" } else { "Download" },
+                    move |s, w, c| s.start_download(book.clone(), w, c),
+                )
+            });
+        } else {
+            actions = actions.child(meta("Page count unavailable", t));
+        }
+        if restore::on_device(self, g) {
+            let book = g.clone();
+            actions = actions.child(self.hero_cta(
+                cx,
+                "detail-decensor",
+                ButtonKind::Accent,
+                Icon::Spark,
+                "Decen book",
+                move |s, w, cx| s.decensor_book(&book, w, cx),
+            ));
+        }
+        actions
+    }
+    fn book_secondary_actions(&self, g: &Gallery, cx: &Context<Self>) -> Div {
+        let narrow = self.band_narrow();
+        let progress = self
+            .lib
+            .progress
+            .get(&g.url)
+            .map(|p| (*p).clamp(1, g.pages.max(1)));
+        let mut more = row()
+            .flex_wrap()
+            .items_center()
+            .gap_x(px(if narrow { 8. } else { 14. }))
+            .gap_y(px(4.));
+        for (favorite, id, icon, label) in [
+            (true, "detail-favorite", Icon::Heart, "Favorite"),
+            (false, "detail-later", Icon::Clock, "Read later"),
+        ] {
+            let selected = if favorite {
+                self.lib.favorites.contains(&g.url)
+            } else {
+                self.lib.later.contains(&g.url)
+            };
+            let book = g.clone();
+            more = more.child(self.action(
+                cx,
+                id,
+                if selected {
+                    ButtonKind::Selected
+                } else {
+                    ButtonKind::Quiet
+                },
+                icon,
+                label,
+                move |s, _, _| s.shelve(&book, favorite),
+            ));
+        }
+        if progress.is_some() && g.pages > 0 {
+            let book = g.clone();
+            more = more.child(self.button(
+                cx,
+                "detail-start-over",
+                ButtonKind::Quiet,
+                "Start over",
+                move |s, w, c| s.open_reader(book.clone(), 1, w, c),
+            ));
+        }
+        if self.lib.entries.iter().any(|entry| entry.url == g.url) {
+            let book = g.clone();
+            more = more.child(self.button(
+                cx,
+                "detail-folder",
+                ButtonKind::Quiet,
+                "Move to folder…",
+                move |s, w, c| {
+                    let place = w.mouse_position();
+                    s.community.menu = Some((book.clone(), place));
+                    s.pick_folder(book.clone(), w, c);
+                },
+            ));
+        }
+        let book = g.clone();
+        more.child(
+            self.icon_button(cx, "detail-menu", Icon::More, "More", move |s, w, c| {
+                let place = w.mouse_position();
+                s.book_menu(book.clone(), place, w, c);
+            }),
+        )
+    }
     fn book_actions(&self, g: &Gallery, cx: &Context<Self>) -> Div {
         let t = self.theme();
         let narrow = self.band_narrow();
@@ -888,10 +1092,7 @@ impl Desk {
         let mut read = row().gap(px(16.)).flex_shrink_0();
         let mut more = row().gap_x(px(if narrow { 10. } else { 20. }));
         if g.pages > 0 {
-            let label = progress.map_or_else(
-                || self.tr("Read").to_owned(),
-                |p| self.tr("Read on from {n}").replace("{n}", &p.to_string()),
-            );
+            let label = book::read_label(restore::on_device(self, g), progress, |key| self.tr(key));
             let book = g.clone();
             read = read.child(self.action(
                 cx,
@@ -953,7 +1154,7 @@ impl Desk {
         }
         for (favorite, id, icon, label) in [
             (true, "detail-favorite", Icon::Heart, "Favorite"),
-            (false, "detail-later", Icon::Clock, "Later"),
+            (false, "detail-later", Icon::Clock, "Read later"),
         ] {
             let selected = if favorite {
                 self.lib.favorites.contains(&g.url)
@@ -982,23 +1183,23 @@ impl Desk {
                     s.book_menu(book.clone(), place, w, c);
                 }),
             );
-        let compact = self.available < koma_desktop::frame::TIGHT && self.band_height() < 380.;
+        let compact = self.band_height() < 380.;
         let decensor = restore::on_device(self, g).then(|| {
             let book = g.clone();
             self.button(
                 cx,
                 "detail-decensor",
                 ButtonKind::Accent,
-                "Decensor book",
+                "Decen book",
                 move |s, w, cx| s.decensor_book(&book, w, cx),
             )
         });
         if compact {
-            row().gap(px(20.)).child(read).child(
-                more.children(decensor)
-                    .min_w_0()
+            row().gap(px(10.)).child(read).children(decensor).child(
+                more.flex_none()
                     .id("more-actions")
-                    .overflow_x_scroll(),
+                    .overflow_x_scroll()
+                    .max_w(px((self.available - 464.).max(60.))),
             )
         } else {
             column()
@@ -1015,7 +1216,7 @@ impl Desk {
             .role(Role::TabList)
             .flex_1()
             .min_w_0()
-            .gap(px(if self.band_narrow() { 16. } else { 24. }))
+            .gap(px(if self.band_narrow() { 18. } else { 28. }))
             .overflow_x_scroll()
             .text_color(rgb(t.second));
         for tab in links(g.site).iter().copied() {
@@ -1028,21 +1229,23 @@ impl Desk {
                     cx,
                     move |s, w, c| s.open_tab(tab, w, c),
                 )
+                .role(Role::Tab)
+                .aria_selected(on)
                 .flex_none()
-                .py(px(6.))
+                .py(px(9.))
                 .border_b_2()
                 .border_color(if on { rgb(t.accent) } else { rgba(0) })
                 .when(on, |d| d.aria_description(self.tr("Chosen")))
                 .when(on, |d| {
-                    d.text_color(rgb(t.ink)).font_weight(FontWeight::SEMIBOLD)
+                    d.text_color(rgb(t.accent))
+                        .font_weight(FontWeight::SEMIBOLD)
                 })
                 .child(label),
             );
         }
         line
     }
-    /// The tabs of the book with the way to the books beside it, over the
-    /// content they switch.
+    /// Subtabs strip over the detail body, matching the approved preview `.detailsNav`.
     fn book_tab_row(&self, g: &Gallery, cx: &Context<Self>) -> Div {
         row()
             .flex_none()
@@ -1051,18 +1254,232 @@ impl Desk {
             .border_b_1()
             .border_color(rgb(self.theme().rule))
             .child(self.book_links(g, cx))
-            .children((!self.band_narrow()).then(|| self.book_turns(cx)).flatten())
+    }
+    fn hero_kicker(&self, g: &Gallery) -> Div {
+        let t = self.theme();
+        let data = self.community.pane.data.as_ref();
+        let first = g.site.name().to_uppercase();
+        let second = data
+            .map(|d| d.category.as_str())
+            .filter(|c| !c.is_empty())
+            .map(str::to_uppercase)
+            .or_else(|| {
+                (g.pages > 0).then(|| {
+                    self.tr("{n} pages")
+                        .replace("{n}", &g.pages.to_string())
+                        .to_uppercase()
+                })
+            });
+        row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.))
+            .text_size(px(11.5))
+            .line_height(px(16.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(rgb(t.amber))
+            .child(first)
+            .children(second.map(|part| {
+                row()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(svg().data(DIAMOND).size(px(5.)).text_color(rgb(t.amber)))
+                    .child(part)
+            }))
+    }
+    fn hero_cover(
+        &self,
+        g: &Gallery,
+        width: f32,
+        height: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = self.theme();
+        let can_show = !self.lib.hide_covers
+            && !self.lib.no_images
+            && self.image_policy(g, 0) == ImageAccess::Open;
+        let scale = self.media.scale;
+        let whole = self.lib.whole_covers;
+        let dark = t.is_dark();
+        let ready = if can_show && let Some(src) = self.picture_at(g, 0, width.max(height / 1.5)) {
+            match tilt::lookup(&src, width, height, scale, whole, dark) {
+                tilt::Lookup::Ready(image, layout) => Some((image, layout)),
+                tilt::Lookup::Spawn(key) => {
+                    let task = cx.background_spawn(async move {
+                        tilt::render_and_store(key, &src, width, height, scale, whole, dark)
+                    });
+                    cx.spawn(async move |view, cx| {
+                        let _ = task.await;
+                        let _ = view.update(cx, |_, cx| cx.notify());
+                    })
+                    .detach();
+                    None
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let inner = if let Some((tilted, layout)) = ready {
+            div()
+                .relative()
+                .w(px(width))
+                .h(px(height))
+                .child(
+                    img(tilted)
+                        .absolute()
+                        .left(px(-layout.pad_left))
+                        .top(px(-layout.pad_top))
+                        .w(px(layout.canvas_w))
+                        .h(px(layout.canvas_h)),
+                )
+                .into_any_element()
+        } else {
+            // Fallback physical book silhouette when cover art is hidden, warned, or loading.
+            let (drop, blur, shade) = if t.is_dark() {
+                (18., 28., 0x04070690)
+            } else {
+                (14., 22., 0x181c1738)
+            };
+            div()
+                .relative()
+                .w(px(width))
+                .h(px(height))
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(5.))
+                        .top(px(2.))
+                        .w(px(width))
+                        .h(px(height))
+                        .rounded(px(4.))
+                        .bg(rgb(0x62482a)),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(3.))
+                        .top(px(1.))
+                        .w(px(width))
+                        .h(px(height))
+                        .rounded(px(4.))
+                        .bg(rgb(0xd5c8af)),
+                )
+                .child(
+                    div()
+                        .relative()
+                        .w(px(width))
+                        .h(px(height))
+                        .rounded(px(4.))
+                        .overflow_hidden()
+                        .border_1()
+                        .border_color(rgb(t.rule))
+                        .shadow(vec![
+                            BoxShadow::new(px(6.), px(drop), rgba(shade).into())
+                                .blur_radius(px(blur)),
+                        ])
+                        .child(self.cover(g, width, height)),
+                )
+                .into_any_element()
+        };
+        self.covers
+            .watch(div().flex_none(), &g.url)
+            .child(inner)
+            .into_any_element()
+    }
+    fn hero_backdrop(&self, g: &Gallery, width: f32, opacity: f32) -> Option<AnyElement> {
+        if self.lib.hide_covers
+            || self.lib.no_images
+            || self.image_policy(g, 0) != ImageAccess::Open
+        {
+            return None;
+        }
+        let image = self.picture_at(g, 0, (width * 0.72).max(480.))?;
+        let t = self.theme();
+        let solid = ground_fade(t.ground, 0xff);
+        let soft = ground_fade(t.ground, 0xe6);
+        let clear = ground_fade(t.ground, 0x00);
+        Some(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .overflow_hidden()
+                .opacity(opacity)
+                .child(
+                    img(image)
+                        .absolute()
+                        .top_0()
+                        .right_0()
+                        .w(relative(0.72))
+                        .h_full()
+                        .object_fit(ObjectFit::Cover),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .w(relative(0.28))
+                        .h_full()
+                        .bg(rgb(t.ground)),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left(relative(0.28))
+                        .w(relative(0.11))
+                        .h_full()
+                        .bg(linear_gradient(
+                            90.,
+                            linear_color_stop(solid, 0.),
+                            linear_color_stop(soft, 1.),
+                        )),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left(relative(0.39))
+                        .w(relative(0.32))
+                        .h_full()
+                        .bg(linear_gradient(
+                            90.,
+                            linear_color_stop(soft, 0.),
+                            linear_color_stop(clear, 1.),
+                        )),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .h(relative(0.34))
+                        .bg(linear_gradient(
+                            0.,
+                            linear_color_stop(solid, 0.),
+                            linear_color_stop(clear, 1.),
+                        )),
+                )
+                .into_any_element(),
+        )
     }
     fn book_heading(&self, g: &Gallery, cx: &Context<Self>) -> Div {
         let title_text = self.book_title(g);
         let book = g.clone();
         let short = self.band_height() < 380.;
+        let long = title_text.chars().count() > 26;
         let size = if short {
             21.
         } else if self.band_narrow() {
-            28.
-        } else {
+            if long { 24. } else { 30. }
+        } else if long {
             32.
+        } else {
+            42.
         };
         column().child(
             heading(title_text.clone(), size)
@@ -1070,11 +1487,9 @@ impl Desk {
                 .accessibility_id("detail-title")
                 .role(Role::Heading)
                 .aria_label(title_text.clone())
-                .line_height(px(size + 6.))
+                .line_height(px(size + if short { 5. } else { 4. }))
                 .when(short, |d| d.truncate())
-                .when(!short && self.available < koma_desktop::frame::TIGHT, |d| {
-                    d.line_clamp(2)
-                })
+                .when(!short, |d| d.line_clamp(2))
                 .on_mouse_down(
                     MouseButton::Right,
                     cx.listener(move |s, e: &MouseDownEvent, w, c| {
@@ -1164,7 +1579,7 @@ impl Desk {
                     )),
             );
         }
-        if narrow {
+        if self.community.pane.tab != BookTab::Pages {
             left = left.children(self.reveal_button(g, cx));
         }
         left
@@ -1317,7 +1732,14 @@ impl Desk {
             _ => 6,
         }
     }
-    fn thumbnail(&self, g: &Gallery, p: usize, width: f32, cx: &Context<Self>) -> AnyElement {
+    fn thumbnail(
+        &self,
+        g: &Gallery,
+        p: usize,
+        width: f32,
+        motion: (f32, f32),
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let t = self.theme();
         let current = self.lib.progress.get(&g.url) == Some(&p);
         let mut picture = div()
@@ -1326,7 +1748,10 @@ impl Desk {
             .flex()
             .items_center()
             .justify_center()
+            .rounded(px(6.))
             .overflow_hidden()
+            .border(px(if current { 2. } else { 1. }))
+            .border_color(rgb(if current { t.accent } else { t.rule }))
             .bg(rgb(t.recess));
         let mut failed = false;
         if !self.lib.hide_covers && self.image_policy(g, p) == ImageAccess::Open {
@@ -1342,32 +1767,53 @@ impl Desk {
             }
         }
         let book = g.clone();
-        self.trigger(
-            format!("preview-{p}"),
-            if failed {
-                format!("{} {p}", self.tr("Load page again"))
-            } else {
-                format!("{} {p}", self.tr("Open page"))
-            },
-            cx,
-            move |s, w, cx| {
+        let (opacity, offset_y) = motion;
+        let tile = self
+            .trigger(
+                format!("preview-{p}"),
                 if failed {
-                    s.retry_image(&book, p);
+                    format!("{} {p}", self.tr("Load page again"))
                 } else {
-                    s.open_reader(book.clone(), p, w, cx);
-                }
-            },
-        )
-        .flex()
-        .flex_col()
-        .when(current, |d| d.aria_description(self.tr("Chosen")))
-        .child(picture)
-        .child(
-            folio_num(p.to_string(), 13.)
-                .line_height(px(20.))
-                .text_color(rgb(if current { t.accent } else { t.second })),
-        )
-        .into_any_element()
+                    format!("{} {p}", self.tr("Open page"))
+                },
+                cx,
+                move |s, w, cx| {
+                    if failed {
+                        s.retry_image(&book, p);
+                    } else {
+                        s.open_reader(book.clone(), p, w, cx);
+                    }
+                },
+            )
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .rounded(px(8.))
+            .p(px(2.))
+            .hover(move |h| h.bg(rgb(t.hover)))
+            .when(current, |d| d.aria_description(self.tr("Chosen")))
+            .child(picture)
+            .child(
+                row()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .px(px(2.))
+                    .child(
+                        folio_num(p.to_string(), 12.)
+                            .line_height(px(16.))
+                            .text_color(rgb(if current { t.accent } else { t.second })),
+                    )
+                    .when(current, |d| {
+                        d.child(div().size(px(6.)).rounded_full().bg(rgb(t.accent)))
+                    }),
+            );
+        div()
+            .relative()
+            .top(px(offset_y))
+            .opacity(opacity)
+            .child(tile)
+            .into_any_element()
     }
     fn turn_previews(
         &self,
@@ -1404,7 +1850,13 @@ impl Desk {
                 )
             })
     }
-    fn page_previews(&self, g: &Gallery, width: f32, cx: &Context<Self>) -> Div {
+    fn page_previews(
+        &self,
+        g: &Gallery,
+        width: f32,
+        enter_ms: Option<f32>,
+        cx: &Context<Self>,
+    ) -> Div {
         let t = self.theme();
         if g.pages == 0 {
             return column().child(meta("No pages to preview.", t));
@@ -1417,7 +1869,8 @@ impl Desk {
         };
         let per = if narrow { columns } else { columns * 2 };
         let (start, end) = page_span(self.reader.preview, per, g.pages);
-        let gaps = 8. * (columns - 1) as f32;
+        let gap = 10.;
+        let gaps = gap * (columns - 1) as f32;
         let room = if narrow { width - 80. } else { width };
         let max_tile = if self.band_height() < 380. {
             54.
@@ -1426,19 +1879,21 @@ impl Desk {
         } else {
             ((self.band_height() - 156.) / 3.).max(68.)
         };
-        let tile = ((room - gaps) / columns as f32 - 4.)
+        let tile = ((room - gaps) / columns as f32 - 8.)
             .floor()
             .clamp(36., max_tile);
         // Use explicit rows so fractional column widths cannot wrap the last
         // thumbnail to a third row on a scaled display.
         let tiles = column()
-            .gap(px(8.))
+            .gap(px(gap))
             .children((start..=end).step_by(columns).map(|first| {
-                row().gap(px(8.)).children(
-                    (first..=end)
-                        .take(columns)
-                        .map(|p| self.thumbnail(g, p, tile, cx)),
-                )
+                row()
+                    .gap(px(gap))
+                    .children((first..=end).take(columns).map(|p| {
+                        let idx = (p - start).min(6) as f32;
+                        let motion = book_rise(enter_ms, 105. + idx * 16., 204., 14.);
+                        self.thumbnail(g, p, tile, motion, cx)
+                    }))
             }));
         let previous = self.turn_previews(cx, false, start > 1, start.saturating_sub(1));
         let next = self.turn_previews(cx, true, end < g.pages, end + 1);
@@ -1776,8 +2231,14 @@ impl Desk {
                 .child(meta(summary, t).flex_1().min_w_0().truncate()),
         )
     }
-    fn book_body(&self, g: &Gallery, width: f32, cx: &Context<Self>) -> AnyElement {
-        let slim = self.available < koma_desktop::frame::TIGHT;
+    fn book_body(
+        &self,
+        g: &Gallery,
+        width: f32,
+        enter_ms: Option<f32>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let compact = self.available < koma_desktop::frame::TIGHT || self.band_height() < 380.;
         let scroller = || {
             div()
                 .id("book-body")
@@ -1794,42 +2255,19 @@ impl Desk {
                 .into_any_element(),
             BookTab::Rate => scroller().child(self.rate_tab(g, cx)).into_any_element(),
             BookTab::Download => self.download_tab(g, cx).into_any_element(),
-            BookTab::Pages if self.band_narrow() => scroller()
-                .when(slim, |d| d.child(self.book_summary(g, cx).mb(px(12.))))
-                .child(self.page_previews(g, width, cx).mb(px(16.)))
+            BookTab::Overview => scroller()
+                .when(compact, |d| d.child(self.book_summary(g, cx).mb(px(12.))))
                 .child(self.tag_rows(g, cx))
                 .into_any_element(),
-            BookTab::Pages => {
-                let tags = (width * 0.40).clamp(286., 760.);
-                let gap = 32.;
-                row()
-                    .items_start()
-                    .h_full()
-                    .min_h_0()
-                    .gap(px(gap))
-                    .child(
-                        scroller()
-                            .w(px(tags))
-                            .flex_none()
-                            .child(self.tag_rows(g, cx)),
-                    )
-                    .child(
-                        div()
-                            .id("book-previews")
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .overflow_y_scroll()
-                            .child(self.page_previews(g, width - tags - gap, cx)),
-                    )
-                    .into_any_element()
-            }
+            BookTab::Pages => scroller()
+                .child(self.page_previews(g, width, enter_ms, cx))
+                .into_any_element(),
         }
     }
 
     pub(in crate::ui) fn book_band(
         &mut self,
-        _w: &mut Window,
+        w: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Some(g) = self.shown_book(cx) else {
@@ -1840,56 +2278,67 @@ impl Desk {
         let height = self.band_height();
         let short = height < 380.;
         let slim = self.available < koma_desktop::frame::TIGHT;
-        let gap = if narrow { 24. } else { 32. };
-        let pad = if slim { 16. } else { gap };
+        let pad = if slim {
+            16.
+        } else if narrow {
+            24.
+        } else {
+            32.
+        };
         let inner = self.available - 2. * pad;
-        let left_width = if narrow {
-            (inner * 0.4).clamp(300., 340.)
-        } else {
-            (inner * 0.26).clamp(300., 420.)
-        };
-        let width = if slim {
-            inner
-        } else {
-            inner - left_width - gap
-        };
+        let enter_ms = self.book_enter(&g.url, w, cx);
+        let (pano_opacity, _) = book_rise(enter_ms, 15., 325., 0.);
+        let (kicker_op, kicker_y) = book_rise(enter_ms, 42., 220., 12.);
+        let (title_op, title_y) = book_rise(enter_ms, 68., 220., 12.);
+        let (meta_op, meta_y) = book_rise(enter_ms, 94., 220., 12.);
+        let (cta_op, cta_y) = book_rise(enter_ms, 118., 220., 12.);
+        let (strip_op, strip_y) = book_rise(enter_ms, 68., 205., 6.);
+        let (body_op, body_y) = book_rise(enter_ms, 68., 205., 6.);
+
         let heading = self.book_heading(&g, cx).flex_shrink_0();
         let tabs = self.book_tab_row(&g, cx);
-        let actions = if self.reader.confirm.is_some() {
-            self.confirm_removal(cx)
-        } else {
-            self.book_actions(&g, cx)
-        }
-        .flex_shrink_0();
         let body = div()
             .min_h_0()
             .min_w_0()
             .flex_1()
-            .child(self.book_body(&g, width, cx));
+            .relative()
+            .top(px(body_y))
+            .opacity(body_op)
+            .child(self.book_body(&g, inner, enter_ms, cx));
         let band = column()
             .w_full()
             .h_full()
             .min_h_0()
             .overflow_hidden()
-            .px(px(pad))
-            .pt(px(if short { 8. } else { 20. }))
-            .pb(px(if short { 6. } else { 14. }))
-            .bg(rgb(t.raised));
-        if slim {
-            // One column: the book, its actions and tabs, then what the tab shows.
-            let cover = (!short && height >= 460.).then(|| {
-                div()
-                    .flex_none()
-                    .rounded(px(4.))
-                    .overflow_hidden()
-                    .child(self.cover(&g, 64., 96.))
-            });
+            .bg(rgb(t.ground));
+
+        // Compact 640×360 or ultra-narrow mode: keep everything reachable without clipping.
+        if slim || short {
+            let actions = if self.reader.confirm.is_some() {
+                self.confirm_removal(cx)
+            } else {
+                self.book_actions(&g, cx)
+            }
+            .flex_shrink_0();
+            let cover = (!short && height >= 460.)
+                .then(|| div().flex_none().child(self.hero_cover(&g, 76., 108., cx)));
             let top = row()
                 .flex_none()
                 .gap(px(14.))
                 .items_start()
                 .children(cover)
-                .child(heading.flex_1().min_w_0());
+                .child(
+                    column()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(if short { 2. } else { 6. }))
+                        .when(!short, |d| d.child(self.hero_kicker(&g)))
+                        .child(heading),
+                );
+            let band = band
+                .px(px(pad))
+                .pt(px(if short { 8. } else { 14. }))
+                .pb(px(if short { 6. } else { 12. }));
             if short && self.community.pane.tab == BookTab::Download {
                 return band
                     .gap(px(4.))
@@ -1906,51 +2355,95 @@ impl Desk {
                 .child(body)
                 .into_any_element();
         }
-        // The book keeps the left column: its cover, facts and actions. The
-        // tabs and what they show take the rest of the height on the right.
-        let cover_height = (height * 0.4)
-            .min(height - 360.)
-            .min(left_width * 0.66 * 1.5);
-        let cover = (!short && cover_height >= 120.).then(|| {
-            div()
-                .flex_none()
-                .mb(px(16.))
-                .rounded(px(4.))
-                .overflow_hidden()
-                .child(self.cover(&g, cover_height / 1.5, cover_height))
-        });
-        let turns = narrow
-            .then(|| self.book_turns(cx))
-            .flatten()
-            .map(|turns| row().flex_none().justify_end().child(turns));
-        let left = column()
-            .w(px(left_width))
-            .h_full()
+
+        // Approved Book hero: panoramic artwork + tilted physical cover + editorial title + CTAs.
+        let cover_h = (height * 0.36).clamp(150., if narrow { 196. } else { 256. });
+        let cover_w = (cover_h * 0.706).round();
+        let utility = row()
             .flex_none()
-            .gap(px(if short { 8. } else { 18. }))
-            .children(turns)
-            .child(
-                div()
-                    .id("book-facts")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .children(cover)
-                    .child(heading)
-                    .child(self.book_summary(&g, cx)),
-            )
-            .child(actions);
-        let right = column()
+            .items_center()
+            .justify_between()
+            .mb(px(if narrow { 8. } else { 12. }))
+            .child(self.action(
+                cx,
+                "detail-back",
+                ButtonKind::Quiet,
+                Icon::Back,
+                "Back",
+                |s, w, c| s.back(w, c),
+            ))
+            .children(self.book_turns(cx));
+        let primary_actions = if self.reader.confirm.is_some() {
+            self.confirm_removal(cx)
+        } else {
+            self.hero_primary_actions(&g, cx)
+        };
+        let article = column()
+            .id("book-facts")
             .flex_1()
             .min_w_0()
-            .h_full()
-            .min_h_0()
-            .child(tabs)
-            .child(body.pt(px(if short { 6. } else { 14. })));
-        band.flex_row()
-            .gap(px(gap))
-            .child(left)
-            .child(right)
+            .max_w(px(if narrow { 460. } else { 640. }))
+            .gap(px(if narrow { 6. } else { 8. }))
+            .child(
+                div()
+                    .relative()
+                    .top(px(kicker_y))
+                    .opacity(kicker_op)
+                    .child(self.hero_kicker(&g)),
+            )
+            .child(
+                div()
+                    .relative()
+                    .top(px(title_y))
+                    .opacity(title_op)
+                    .child(heading),
+            )
+            .child(
+                div()
+                    .relative()
+                    .top(px(meta_y))
+                    .opacity(meta_op)
+                    .child(self.book_summary(&g, cx)),
+            )
+            .child(
+                div()
+                    .relative()
+                    .top(px(cta_y))
+                    .opacity(cta_op)
+                    .mt(px(if narrow { 8. } else { 14. }))
+                    .child(primary_actions),
+            );
+        let hero = div()
+            .relative()
+            .w_full()
+            .flex_none()
+            .px(px(pad))
+            .pt(px(if narrow { 10. } else { 14. }))
+            .pb(px(if narrow { 14. } else { 20. }))
+            .overflow_hidden()
+            .children(self.hero_backdrop(&g, self.available, pano_opacity))
+            .child(
+                column().relative().w_full().child(utility).child(
+                    row()
+                        .w_full()
+                        .items_center()
+                        .gap(px(if narrow { 24. } else { 44. }))
+                        .child(self.hero_cover(&g, cover_w, cover_h, cx))
+                        .child(article),
+                ),
+            );
+        let controls_bar = column()
+            .flex_none()
+            .relative()
+            .top(px(strip_y))
+            .opacity(strip_op)
+            .px(px(pad))
+            .gap(px(4.))
+            .child(self.book_secondary_actions(&g, cx))
+            .child(tabs);
+        band.child(hero)
+            .child(controls_bar)
+            .child(body.px(px(pad)).pt(px(14.)).pb(px(14.)))
             .into_any_element()
     }
 }

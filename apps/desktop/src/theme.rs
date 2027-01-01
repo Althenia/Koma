@@ -14,24 +14,24 @@ macro_rules! palette {
 }
 
 palette! {
-    ground: "ground", 0xf3f3f9, 0x0d0e13;
-    raised: "raised", 0xffffff, 0x181922;
-    hover: "hover", 0xededf8, 0x22232e;
-    selected: "selected", 0xe1e1f0, 0x2d2e3b;
-    recess: "recess", 0xebebf5, 0x0a0b0f;
-    rule: "rule", 0xc9c9dc, 0x34364a;
-    edge: "edge", 0x5f6177, 0x8e91a6;
-    ink: "ink", 0x191927, 0xf2f2fa;
-    second: "second", 0x4d5065, 0xb4b6c7;
-    third: "third", 0x5a5d72, 0x9a9db2;
-    accent: "accent", 0x06614a, 0x73e3bd;
-    on_accent: "on-accent", 0xffffff, 0x0d0e13;
+    ground: "ground", 0xf9f5eb, 0x101717;
+    raised: "raised", 0xfffcf4, 0x1b2525;
+    hover: "hover", 0xeeeadf, 0x243232;
+    selected: "selected", 0xdfece2, 0x2e4240;
+    recess: "recess", 0xf2ede2, 0x0a1010;
+    rule: "rule", 0xd4cebf, 0x384745;
+    edge: "edge", 0x65746e, 0x93a59f;
+    ink: "ink", 0x202b28, 0xfff9ee;
+    second: "second", 0x455652, 0xc5ceca;
+    third: "third", 0x586862, 0xa2b3ae;
+    accent: "accent", 0x095b49, 0x8ae6c6;
+    on_accent: "on-accent", 0xffffff, 0x0c251d;
     violet: "violet", 0x5d4384, 0xcdb5f4;
     teal: "teal", 0x1f6059, 0x8adad0;
     blue: "blue", 0x2b5a84, 0x9cc5e8;
-    amber: "amber", 0x92400e, 0xf6c36b;
-    coral: "coral", 0x943700, 0xffb4a1;
-    reader: "reader", 0x0a0b0f, 0x0a0b0f;
+    amber: "amber", 0x88551c, 0xffd397;
+    coral: "coral", 0x943700, 0xffaf9d;
+    reader: "reader", 0x090e0e, 0x090e0e;
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -39,6 +39,7 @@ pub const PIXEL: &str = "Geist Pixel Square";
 #[cfg(target_os = "macos")]
 pub const PIXEL: &str = "Geist Pixel";
 pub const BODY: &str = "Geist";
+pub const DISPLAY: &str = "Fraunces";
 pub const GUTTER: f32 = 8.;
 pub const MIN_WIDTH: f32 = 640.;
 pub const MIN_HEIGHT: f32 = 360.;
@@ -50,6 +51,7 @@ pub const COVER_MS: u64 = 220;
 pub fn bundled_fonts() -> Vec<std::borrow::Cow<'static, [u8]>> {
     use std::borrow::Cow;
     vec![
+        Cow::Borrowed(include_bytes!("../assets/fonts/Fraunces.ttf")),
         Cow::Borrowed(include_bytes!("../assets/fonts/GeistPixelSquare.ttf")),
         Cow::Borrowed(include_bytes!("../assets/fonts/Geist-Regular.ttf")),
         Cow::Borrowed(include_bytes!("../assets/fonts/Geist-SemiBold.ttf")),
@@ -192,7 +194,7 @@ impl Theme {
     }
 
     pub fn control(self) -> u32 {
-        if self.is_dark() { self.hover } else { 0xdcdcec }
+        if self.is_dark() { self.hover } else { 0xdce5dd }
     }
 
     pub fn control_on(self) -> u32 {
@@ -207,7 +209,7 @@ impl Theme {
         if self.is_dark() {
             self.selected
         } else {
-            0xa9abc0
+            0x84958c
         }
     }
 

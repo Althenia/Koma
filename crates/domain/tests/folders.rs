@@ -309,6 +309,7 @@ fn a_backup_brings_folders_back_and_a_backup_without_them_leaves_them_alone() {
     let dir = tempfile::tempdir().unwrap();
     let folder = SnapshotFolder::open(dir.path()).unwrap();
     let mut before = kept(&[1, 2, 3]);
+    before.toggle_bookmark(&real(2), 7);
     before.create_folder("Summer").unwrap();
     before.create_folder("Empty").unwrap();
     before.file_book(&link(1), "Summer").unwrap();
@@ -320,6 +321,7 @@ fn a_backup_brings_folders_back_and_a_backup_without_them_leaves_them_alone() {
         .merge(&mut lib, &RecordType::ALL, &review, Resolution::KeepLocal)
         .unwrap();
     assert_eq!(lib.own_folders, before.own_folders);
+    assert_eq!(lib.bookmarks, before.bookmarks);
     assert_eq!(in_folder(&lib, "Summer"), [link(2), link(1)]);
 
     let mut mine = kept(&[1, 2, 3]);

@@ -153,6 +153,7 @@ impl Desk {
         };
         self.collections.show_all();
         self.collections.reading = reading;
+        self.collections.bookmarks = false;
         self.visit(2, w, cx);
     }
 
@@ -184,7 +185,9 @@ impl Desk {
         };
         let page = self.page_text(g).unwrap_or_default();
         let index = tile.index;
-        let name = pixel(self.home_title(g), size, line).max_w(px(620.));
+        let name = heading(self.home_title(g), size)
+            .line_height(px(line))
+            .max_w(px(620.));
         let mut text = column()
             .absolute()
             .left(px(side))
@@ -434,8 +437,11 @@ impl Desk {
         {
             return self.first_start(cx);
         }
-        if self.home_rows() || self.active.is_some() || self.shelves[0].items.is_empty() {
+        if self.active.is_some() || self.shelves[0].items.is_empty() {
             return self.wall(w, cx);
+        }
+        if self.home_rows() {
+            return self.render_editorial_home(cx);
         }
         let t = self.theme();
         let books = self.shelves[0].items.len();
@@ -450,5 +456,428 @@ impl Desk {
             .child(top)
             .child(div().flex_1().min_h_0().w_full().mt(px(-4.)).child(wall))
             .into_any_element()
+    }
+
+    fn render_editorial_home(&self, cx: &Context<Self>) -> AnyElement {
+        let t = self.theme();
+        let pad = self.pad();
+        let shelf = &self.shelves[0];
+        let mut body = column().w_full().pb(px(40.));
+        if let Some(hero) = self.book_at(0) {
+            body = body.child(self.hero_section(hero, 0, cx));
+        }
+        let mut inner = column().w_full().max_w(px(1280.)).px(px(pad));
+        let mut cursor = shelf.reading;
+        let mut rendered_sections = 0usize;
+        for (sec_idx, section) in shelf.sections.iter().enumerate() {
+            let end = (cursor + section.books).min(shelf.items.len());
+            let items: Vec<usize> = (cursor..end).collect();
+            cursor = end;
+            if items.is_empty() {
+                continue;
+            }
+            let (label, link_text) = match &section.source {
+                Source::Search { name, .. } => (
+                    name.clone(),
+                    self.tr("{n} new").replace("{n}", &grouped(section.count)),
+                ),
+                Source::Reading => (
+                    self.tr("Reading").to_owned(),
+                    self.tr("Show all").to_owned(),
+                ),
+                Source::Added => (
+                    self.tr("Your library").to_owned(),
+                    self.tr("All books").to_owned(),
+                ),
+            };
+            let link = self.button(
+                cx,
+                format!("home-sec-link-{sec_idx}"),
+                Quiet,
+                link_text,
+                move |s, w, c| s.open_section(sec_idx, w, c),
+            );
+            inner = inner
+                .child(self.rack_section_head(format!("home-head-{sec_idx}"), label, Some(link)))
+                .child(self.home_rack(&items, cx));
+            rendered_sections += 1;
+        }
+        // Include remaining active reading panels beyond the hero jacket when present.
+        if shelf.reading > 1 && shelf.items.len() > 1 {
+            let rest: Vec<usize> = (1..shelf.items.len().min(shelf.reading)).collect();
+            let all_btn = self.button(cx, "home-all-reading", Quiet, "Show all", |s, w, c| {
+                s.collections.show_all();
+                s.collections.reading = true;
+                s.visit(2, w, c);
+            });
+            inner = inner
+                .child(self.rack_section_head("home-head-reading", "Reading", Some(all_btn)))
+                .child(self.home_rack(&rest, cx));
+            rendered_sections += 1;
+        }
+        if rendered_sections == 0 && !shelf.items.is_empty() {
+            let all_btn = self.button(cx, "home-all-library", Quiet, "All books", |s, w, c| {
+                s.collections.show_all();
+                s.visit(2, w, c);
+            });
+            let indices: Vec<usize> = (0..shelf.items.len()).collect();
+            inner = inner
+                .child(self.rack_section_head("home-head-library", "Your library", Some(all_btn)))
+                .child(self.home_rack(&indices, cx));
+        }
+        body = body.child(div().w_full().flex().justify_center().child(inner));
+        div()
+            .id("home-scroll")
+            .size_full()
+            .overflow_y_scroll()
+            .bg(rgb(t.ground))
+            .child(body)
+            .into_any_element()
+    }
+
+    fn hero_section(&self, g: &Gallery, index: usize, cx: &Context<Self>) -> AnyElement {
+        let t = self.theme();
+        let narrow = self.viewport.0 < 760.;
+        let compact = self.viewport.1 < 460.;
+        let pad = self.pad();
+        let ground_rgb = t.ground;
+        let fade = |alpha: u32| rgba(ground_rgb << 8 | alpha);
+        let min_h = if compact {
+            216.
+        } else if narrow {
+            264.
+        } else {
+            (self.viewport.1 * 0.46).clamp(320., 468.)
+        };
+        let jacket_w = if compact {
+            92.
+        } else if narrow {
+            106.
+        } else if self.viewport.0 < 980. {
+            148.
+        } else {
+            (self.viewport.0 * 0.145).clamp(174., 240.)
+        };
+        let title_text = self.home_title(g);
+        let long = title_text.chars().count() > 14;
+        let title_size = if compact {
+            26.
+        } else if narrow {
+            if long { 28. } else { 36. }
+        } else if self.viewport.0 < 980. {
+            if long { 36. } else { 48. }
+        } else if long {
+            46.
+        } else {
+            60.
+        };
+        let page = self
+            .page_text(g)
+            .unwrap_or_else(|| self.tr("Unread").to_owned());
+        let artist = g.artist().map(str::to_owned);
+        let lang = self.language_text(g).map(str::to_owned);
+        let pages_label = (g.pages > 0).then(|| self.count_text(g.pages, "1 page", "{n} pages"));
+        let hero_img = (!self.lib.hide_covers && !self.lib.no_images)
+            .then(|| self.picture_at(g, 0, (self.viewport.0 * 0.72).max(400.)))
+            .flatten();
+        let pano = div()
+            .absolute()
+            .top_0()
+            .right_0()
+            .bottom_0()
+            .w(relative(if narrow { 1.0 } else { 0.72 }))
+            .overflow_hidden()
+            .bg(rgb(t.ground))
+            .children(hero_img.map(|image| img(image).size_full().object_fit(ObjectFit::Cover)));
+        let scrim_x = div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .bg(linear_gradient(
+                90.,
+                linear_color_stop(fade(0xff), 0.24),
+                linear_color_stop(fade(0x00), 0.68),
+            ));
+        let scrim_y = div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .bg(linear_gradient(
+                180.,
+                linear_color_stop(fade(0x00), 0.56),
+                linear_color_stop(fade(0xff), 1.0),
+            ));
+        let started = self.page_of(g) > 0;
+        let kicker = row()
+            .gap(px(10.))
+            .text_size(px(if narrow { 11. } else { 12. }))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(rgb(t.amber))
+            .child(self.tr(if started {
+                "Continue reading"
+            } else {
+                "Your library"
+            }))
+            .child(div().size(px(4.)).rounded_full().bg(rgb(t.amber)))
+            .child(page);
+        let mut byline = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_x(px(16.))
+            .gap_y(px(4.))
+            .text_size(px(if narrow { 13. } else { 14. }))
+            .text_color(rgb(t.second));
+        if let Some(artist) = artist {
+            byline = byline.child(
+                row()
+                    .min_w_0()
+                    .gap(px(6.))
+                    .child(Icon::Read.draw(14., t.third))
+                    .child(div().min_w_0().truncate().child(artist)),
+            );
+        }
+        if let Some(pages) = pages_label {
+            byline = byline.child(div().child(pages));
+        }
+        if let Some(lang) = lang {
+            byline = byline.child(
+                row()
+                    .gap(px(6.))
+                    .child(Icon::Globe.draw(14., t.third))
+                    .child(lang),
+            );
+        }
+        let read_btn = self
+            .text_trigger(
+                cx,
+                "hero-read",
+                if g.site == Site::Local || self.offline(g) {
+                    "Continue reading"
+                } else {
+                    "Continue online"
+                },
+                move |s, w, c| s.read_card(index, w, c),
+            )
+            .h(px(44.))
+            .px(px(20.))
+            .gap(px(10.))
+            .rounded(px(9.))
+            .bg(rgb(t.accent))
+            .text_color(rgb(t.on_accent))
+            .font_weight(FontWeight::SEMIBOLD)
+            .hover(move |h| h.bg(rgb(mix(t.accent, t.ink, 0.14))))
+            .child(Icon::Read.draw(16., t.on_accent))
+            .child(self.tr(if g.site == Site::Local || self.offline(g) {
+                "Continue reading"
+            } else {
+                "Continue online"
+            }));
+        let details_btn = self
+            .text_trigger(cx, "hero-details", "Book details", move |s, w, c| {
+                s.open_card(index, w, c)
+            })
+            .h(px(44.))
+            .px(px(18.))
+            .gap(px(8.))
+            .rounded(px(9.))
+            .bg(rgb(t.raised))
+            .border_1()
+            .border_color(rgb(t.rule))
+            .text_color(rgb(t.ink))
+            .font_weight(FontWeight::SEMIBOLD)
+            .hover(move |h| h.bg(rgb(t.hover)))
+            .child(self.tr("Book details"))
+            .child(Icon::Right.draw(15., t.second));
+        let actions = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(10.))
+            .mt(px(if compact { 10. } else { 22. }))
+            .child(read_btn)
+            .child(details_btn);
+        let jacket_btn = self
+            .labeled_trigger(
+                "hero-jacket",
+                self.card_title(g),
+                false,
+                cx,
+                move |s, w, c| s.open_card(index, w, c),
+            )
+            .flex_shrink_0()
+            .child(self.hero_binding(g, jacket_w));
+        let copy = column()
+            .flex_1()
+            .min_w_0()
+            .max_w(px(640.))
+            .gap(px(if compact { 6. } else { 10. }))
+            .child(kicker)
+            .child(
+                heading(title_text, title_size)
+                    .line_height(px(title_size * 1.06))
+                    .line_clamp(2)
+                    .text_color(rgb(t.ink)),
+            )
+            .child(byline)
+            .child(actions);
+        let exhibit = div().relative().flex().justify_center().w_full().child(
+            div()
+                .flex()
+                .items_center()
+                .w_full()
+                .max_w(px(1280.))
+                .px(px(pad))
+                .py(px(if compact { 16. } else { 32. }))
+                .gap(px(if narrow { 20. } else { 44. }))
+                .child(jacket_btn)
+                .child(copy),
+        );
+        self.covers
+            .watch(div(), &g.url)
+            .relative()
+            .flex()
+            .items_center()
+            .w_full()
+            .min_h(px(min_h))
+            .overflow_hidden()
+            .bg(rgb(t.ground))
+            .child(pano)
+            .when(!narrow, |d| d.child(scrim_x))
+            .when(narrow, |d| {
+                d.child(div().absolute().top_0().left_0().size_full().bg(fade(0x9a)))
+            })
+            .child(scrim_y)
+            .child(exhibit)
+            .into_any_element()
+    }
+
+    fn rack_section_head(
+        &self,
+        id: impl Into<SharedString>,
+        title_text: impl Caption,
+        action: Option<AnyElement>,
+    ) -> Stateful<Div> {
+        let t = self.theme();
+        div()
+            .id(id.into())
+            .flex()
+            .items_center()
+            .w_full()
+            .gap(px(16.))
+            .mt(px(28.))
+            .mb(px(18.))
+            .child(
+                heading(title_text, 24.)
+                    .flex_shrink_0()
+                    .text_color(rgb(t.ink)),
+            )
+            .child(div().flex_1().h(px(1.)).bg(rgb(t.rule)))
+            .children(action)
+    }
+
+    fn home_rack(&self, indices: &[usize], cx: &Context<Self>) -> AnyElement {
+        let t = self.theme();
+        let pad = self.pad();
+        let width = (self.viewport.0 - 2. * pad).min(1280.);
+        let dense = self.lib.density == Density::Small;
+        let cols = if dense {
+            if width >= 1100. {
+                7
+            } else if width >= 900. {
+                6
+            } else if width >= 720. {
+                5
+            } else if width >= 540. {
+                4
+            } else {
+                3
+            }
+        } else if width >= 1100. {
+            5
+        } else if width >= 860. {
+            4
+        } else if width >= 660. {
+            3
+        } else {
+            2
+        };
+        let gap = if width < 660. {
+            16.
+        } else if dense {
+            20.
+        } else {
+            28.
+        };
+        let cell = ((width - gap * (cols - 1) as f32) / cols as f32).max(88.);
+        let cover_h = (cell * 1.416).round();
+        let mut rows = column().w_full().gap(px(28.));
+        for row_indices in indices.chunks(cols) {
+            let mut line = div().flex().w_full().gap(px(gap));
+            for &index in row_indices {
+                let Some(g) = self.book_at(index) else {
+                    continue;
+                };
+                let subtitle = self
+                    .page_text(g)
+                    .unwrap_or_else(|| self.tr("Unread").to_owned());
+                let card = div()
+                    .relative()
+                    .w(px(cell))
+                    .flex_shrink_0()
+                    .child(
+                        self.labeled_trigger(
+                            format!("home-rack-{index}-{}", g.url),
+                            self.card_title(g),
+                            false,
+                            cx,
+                            move |s, w, c| s.open_card(index, w, c),
+                        )
+                        .flex()
+                        .flex_col()
+                        .w_full()
+                        .gap(px(4.))
+                        .child(div().mb(px(8.)).child(self.book_binding(g, cell, cover_h)))
+                        .when(!self.lib.hide_titles, |d| {
+                            d.child(
+                                div()
+                                    .w_full()
+                                    .truncate()
+                                    .text_size(px(15.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(t.ink))
+                                    .child(g.title.clone()),
+                            )
+                        })
+                        .child(
+                            div()
+                                .w_full()
+                                .truncate()
+                                .text_size(px(13.))
+                                .text_color(rgb(t.second))
+                                .child(subtitle),
+                        ),
+                    )
+                    .when(cell >= 96., |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .left(px(8.))
+                                .top(px((cover_h - 46.).max(8.)))
+                                .child(self.favorite_badge(
+                                    g,
+                                    format!("home-fav-{index}"),
+                                    38.,
+                                    cx,
+                                )),
+                        )
+                    });
+                line = line.child(card);
+            }
+            rows = rows.child(line);
+        }
+        rows.into_any_element()
     }
 }

@@ -17,6 +17,45 @@ fn book(n: usize, site: Site, tags: &[(&str, &str)]) -> Gallery {
     }
 }
 
+#[test]
+fn bookmarks_survive_reopening_and_keep_the_reading_position_separate() {
+    let g = book(1, Site::Local, &[]);
+    let mut lib: Library = serde_json::from_str("{}").unwrap();
+    for page in [0, 11] {
+        lib.toggle_bookmark(&g, page);
+    }
+    assert!(lib.bookmarks.is_empty() && lib.entries.is_empty());
+    lib.read(&g, 4);
+    for page in [7, 3, 1, 3] {
+        lib.toggle_bookmark(&g, page);
+    }
+    let mut lib: Library = serde_json::from_slice(&serde_json::to_vec(&lib).unwrap()).unwrap();
+    assert_eq!(lib.progress[&g.url], 4);
+    lib.reset_progress(&g.url);
+    assert_eq!(lib.bookmarks[&g.url], [1, 7]);
+    lib.toggle_bookmark(&g, 1);
+    lib.toggle_bookmark(&g, 7);
+    assert!(!lib.bookmarks.contains_key(&g.url));
+    lib.toggle_bookmark(&g, 2);
+    lib.remove(&g.url);
+    assert!(lib.bookmarks.is_empty());
+}
+
+#[test]
+fn bookmarks_follow_a_renamed_local_file_and_drop_missing_pages_on_refresh() {
+    let mut lib = Library::default();
+    let mut book = book(1, Site::Local, &[]);
+    book.cover.clone_from(&book.url);
+    for p in [1, 3, 10] {
+        lib.toggle_bookmark(&book, p);
+    }
+    lib.rename_files(&[(book.url.clone(), "new".to_owned())].into());
+    assert!(!lib.bookmarks.contains_key(&book.url));
+    assert_eq!(lib.bookmarks["new"], [1, 3, 10]);
+    lib.refresh_local("new", 3, LocalBook::default(), CoverChoice::page(1));
+    assert_eq!(lib.bookmarks["new"], [1, 3]);
+}
+
 fn library() -> Library {
     let mut lib = Library::default();
     for (n, site, tags) in [

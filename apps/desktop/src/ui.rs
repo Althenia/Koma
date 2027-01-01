@@ -190,6 +190,7 @@ struct Desk {
     status: String,
     tx: Sender<Event>,
     motion: bool,
+    page_entered: Option<Instant>,
     covers: motion::Covers,
     viewport: (f32, f32),
     available: f32,
@@ -329,6 +330,7 @@ impl Desk {
             status: String::new(),
             tx,
             motion,
+            page_entered: None,
             covers: Default::default(),
             viewport: (1200., 820.),
             available: 944.,
@@ -506,6 +508,16 @@ impl Desk {
         cx.notify();
         false
     }
+    fn toggle_bookmark(&mut self, book: &Gallery, page: usize) {
+        if self.page > 0 {
+            self.reader.toggle_controls(true);
+        }
+        self.lib.toggle_bookmark(book, page);
+        self.invalidate();
+        self.save();
+        self.writer.hurry();
+    }
+
     fn save(&mut self) {
         if !self.protected {
             self.writer.changed();
@@ -605,6 +617,7 @@ impl Desk {
             self.leave_site();
         }
         if tab != self.tab {
+            self.page_entered = self.motion.then(Instant::now);
             self.history_tabs.retain(|t| *t != self.tab);
             self.history_tabs.push(self.tab);
             self.shelves[tab].dirty |= to.site().is_none();

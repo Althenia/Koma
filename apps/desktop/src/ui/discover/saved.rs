@@ -560,14 +560,14 @@ impl Desk {
                     ))
                 }),
         );
-        let width = 820f32.min(self.available - 2. * self.pad());
+        let width = 760f32.min((self.available - 2. * self.pad()).max(280.));
         let body = div()
             .id("saved-body")
             .flex()
             .when(narrow, |d| d.flex_col())
-            .max_h(px(self.viewport.1 - 190.))
+            .max_h(px((self.viewport.1 - top - 24.).max(180.)))
             .overflow_y_scroll()
-            .pt(px(20.))
+            .pt(px(18.))
             .pb(px(14.))
             .gap_y(px(18.))
             .child(saved)
@@ -577,9 +577,13 @@ impl Desk {
             .id("saved-menu")
             .role(Role::Dialog)
             .aria_label(self.tr("Saved searches"))
+            .rounded(px(12.))
+            .border_1()
+            .border_color(rgb(t.rule))
+            .overflow_hidden()
             .absolute()
             .top(px(top))
             .right(px(self.pad()));
-        Some(deferred(panel).into_any_element())
+        Some(deferred(panel).with_priority(2).into_any_element())
     }
 }

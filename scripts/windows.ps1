@@ -87,7 +87,7 @@ try {
     $release = Join-Path $work 'release'
     New-Item -Path $login,$docs,$release -ItemType Directory -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $out "$target/release/koma-desktop.exe") -Destination (Join-Path $dir 'Koma.exe')
-    Copy-Item -LiteralPath 'LICENSE','NOTICE','docs/GPUI-LICENSE','docs/INSTALL-GUIDE.md','docs/LICENSES.md','apps/desktop/assets/fonts/OFL.txt','apps/desktop/assets/fonts/OFL-NotoSansCJK.txt' -Destination $docs
+    Copy-Item -LiteralPath 'LICENSE','NOTICE','docs/GPUI-LICENSE','docs/INSTALL-GUIDE.md','docs/LICENSES.md','apps/desktop/assets/fonts/OFL.txt','apps/desktop/assets/fonts/OFL-Fraunces.txt','apps/desktop/assets/fonts/OFL-NotoSansCJK.txt' -Destination $docs
     $zip = Join-Path $work 'webview.zip'
     $webviewVersion = '1.0.3537.50'
     Invoke-WebRequest -UseBasicParsing "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/$webviewVersion/microsoft.web.webview2.$webviewVersion.nupkg" -OutFile $zip
@@ -235,7 +235,7 @@ try {
     }
     [void]$components.Add([ordered]@{ type = 'library'; name = 'Microsoft.Web.WebView2'; version = $webviewVersion; purl = "pkg:nuget/Microsoft.Web.WebView2@$webviewVersion" })
 
-    foreach ($font in 'Geist-Regular.ttf', 'Geist-SemiBold.ttf', 'GeistPixelSquare.ttf', 'NotoSansCJKsc-Regular.otf') {
+    foreach ($font in 'Fraunces.ttf', 'Geist-Regular.ttf', 'Geist-SemiBold.ttf', 'GeistPixelSquare.ttf', 'NotoSansCJKsc-Regular.otf') {
         $hash = (Get-FileHash -LiteralPath "apps/desktop/assets/fonts/$font" -Algorithm SHA256).Hash.ToLowerInvariant()
         [void]$components.Add([ordered]@{
             type = 'file'

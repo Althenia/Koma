@@ -973,7 +973,10 @@ impl Desk {
             move |s, _, _| s.community.expanded = (s.community.expanded != Some(id)).then_some(id),
         ));
         let mut block = column()
-            .pb(px(12.))
+            .py(px(12.))
+            .border_b_1()
+            .border_color(rgb(t.rule))
+            .gap(px(4.))
             .child(
                 row()
                     .gap(px(12.))
@@ -982,6 +985,7 @@ impl Desk {
                             .min_w_0()
                             .truncate()
                             .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(t.ink))
                             .child(c.author.clone()),
                     )
                     .child(

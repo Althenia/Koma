@@ -356,19 +356,25 @@ impl Desk {
             "",
             actions()
                 .child(route)
-                .child(row().w(px(96.)).justify_end().child(test))
+                .child(
+                    row()
+                        .min_w(px(96.))
+                        .min_h(px(44.))
+                        .justify_end()
+                        .child(test),
+                )
                 .into_any_element(),
             t,
         ));
         if !panel.notice.is_empty() {
-            page = page.child(setting_row(
-                "Last test",
-                panel.notice.clone(),
-                meta(if panel.failed { "Failed" } else { "" }, t)
+            let status = if panel.failed {
+                meta("Failed", t)
                     .text_color(rgb(t.coral))
-                    .into_any_element(),
-                t,
-            ));
+                    .into_any_element()
+            } else {
+                div().into_any_element()
+            };
+            page = page.child(setting_row("Last test", panel.notice.clone(), status, t));
         }
         if panel.busy {
             return page;

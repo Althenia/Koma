@@ -1,3 +1,4 @@
+use super::canvas::{FOOTER, HEADER};
 use super::export::save_page;
 use super::*;
 use koma_desktop::resolution::SHARPENS;
@@ -258,7 +259,13 @@ impl Desk {
         cx: &mut Context<Self>,
     ) {
         self.open_panel(Panel::Tools, w, cx);
-        self.reader.menu_at = at.unwrap_or_else(|| point(px(self.viewport.0 - 352.), px(64.)));
+        let y = if self.lib.reader.bottom_menu {
+            (self.viewport.1 - if self.reader.footer { FOOTER } else { 0. } - HEADER - 8.).max(8.)
+        } else {
+            HEADER + 4.
+        };
+        self.reader.menu_at =
+            at.unwrap_or_else(|| point(px((self.viewport.0 - 332.).max(8.)), px(y)));
     }
     pub(super) fn copy_picture(&mut self, cx: &mut Context<Self>) {
         let page = self.reader.selected;
@@ -324,7 +331,7 @@ impl Desk {
         let page = self.reader.selected;
         let local = g.site == Site::Local;
         let too_large = self.page_too_large(g, page);
-        let loaded = !too_large && self.image(g, page).is_some();
+        let loaded = !too_large && self.displayed_image(g, page).is_some();
         let free = !self.reader.exporting;
         let mut items = vec![];
         let visible = self.visible_pages(g);
@@ -344,6 +351,20 @@ impl Desk {
             }
             items.push(MenuItem::rule());
         }
+        let bookmarked = self.is_bookmarked(g, page);
+        let mark_book = g.clone();
+        items.push(
+            item(
+                "reader-menu-bookmark",
+                if bookmarked {
+                    "Remove bookmark"
+                } else {
+                    "Bookmark page"
+                },
+                move |s, _, _| s.toggle_bookmark(&mark_book, page),
+            )
+            .on(bookmarked),
+        );
         if loaded && free {
             items.push(
                 item("reader-copy", "Copy picture", |s, _, cx| s.copy_picture(cx)).key(if APPLE {
@@ -372,7 +393,7 @@ impl Desk {
             if self.restore.engine.has_masks(&g.url, page) {
                 items.push(item(
                     "reader-decensor",
-                    "Review and decensor…",
+                    "Review and Decen…",
                     move |s, _, cx| s.open_compare(page, cx),
                 ));
             } else {
@@ -546,7 +567,7 @@ impl Desk {
                         .opacity(f32::from(self.lib.reader.brightness.clamp(20, 100)) / 100.),
                 ),
             );
-        } else if self.image_failed(g, page) {
+        } else if !self.restored_pending(g, page) && self.image_failed(g, page) {
             stage = stage.child(self.button(
                 cx,
                 "inspect-retry",
