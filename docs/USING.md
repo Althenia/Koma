@@ -57,11 +57,15 @@ Pages turn with a page flip. Click or tap either side, use the arrow keys, Page 
 
 Koma can find censored areas, rebuild them, remove blur and enlarge pages, all on this computer. Only books whose pages are on the device can be enhanced: local books and downloaded ones. Pages are never uploaded.
 
+**To decensor a whole book**, choose **Decensor book** in AI, the reader header, book details or the book menu. One click starts the job, including setup if needed. Koma reuses your saved selections and scans pages that still need detection. It generates previews for confident or included areas. Uncertain areas wait for review. If Koma detects a remaining bar, it skips that preview, keeps your marks for **Review** and continues with the book. The detector can miss bars. Pages with no changes stay as they are.
+
+In **AI**, **Compare** opens a result and **Review** opens a page that needs a decision. **Use previews** applies the available previews from a finished Decensor job together, leaving previously chosen versions alone. **Retry failed** retries only failed pages. If you stop setup, the pending job stays in AI so you can resume without submitting the book again.
+
 - **From the reader**, open **This page** (O) and choose **Enhance…**. Pick this page, the pages on screen or the whole book.
 - **From a book**, open its menu and choose **Enhance…** for the whole book.
 - **From the Library**, Cmd-click (Ctrl-click on Windows) books, Shift-click a run, or press X on the selected cover, then choose **Enhance…** in the bar at the bottom. Esc clears the choice.
 
-**Auto** finds censored areas and rebuilds the ones it is confident about. Turn steps on or off yourself, including **Remove blur**, or choose **Only find censored areas, change no pixels**. Before you start, the sheet shows the steps in order, the page count, the space the results take and the graphics device. **Remember for this book** keeps the recipe for that book; **Use for all books** makes it the default.
+**Auto** finds censored areas and rebuilds confident ones with MOSS. **Decensor** uses DiffusionCreamPy. **Find only** saves marks without changing pixels. **Adjust steps** lets you combine detection, reconstruction, blur removal and enlargement, set strength and size, or save a recipe with **Remember for this book** or **Use for all books**. The footer shows the steps, count and estimated space before you start.
 
 The first time, Koma downloads its own runtime and models into its own folder and shows the size, progress, **Pause**, **Resume** and **Stop setup**. You can keep reading. The pages you asked for continue by themselves when setup is done. **AI** lists enhancement jobs and their controls. **Downloads** is for transfers.
 

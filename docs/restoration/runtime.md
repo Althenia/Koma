@@ -50,6 +50,8 @@ These two additional model files are pinned by the application in `restore/manif
 | [Animagine XL 4.0 Opt](https://huggingface.co/cagliostrolab/animagine-xl-4.0/tree/2b7c1b397761bf5bd3cc42e5b39ec99314a75a96), OpenRAIL++ | 6938350040 | `6327eca98bfb6538dd7a4edce22484a1bbc57a8cff6b11d075d40da1afb847ac` |
 | [ControlNet Union SDXL ProMax](https://huggingface.co/xinsir/controlnet-union-sdxl-1.0/tree/801a4a3fa3d4c936f4feea95b98607bc6726f80c), Apache-2.0 | 2513342408 | `9fae2e50cb431bfcbe05822b59ec2228df545ef27f711dea8949e9f4ed9f7cdc` |
 
+**Decensor book** queues detection and DiffusionCreamPy together. Existing matching masks and edits are frozen when queued. Unscanned pages run detection first. Only confident or explicitly included areas are rebuilt; a page with no selected pixels never runs diffusion. After reconstruction, Koma checks the source-size composite for bars before optional deblurring or enlargement. A bar at or above the review threshold (default 0.85) withholds the preview unless it lies entirely within an explicitly excluded region. The check does not overwrite saved masks. It is not a guarantee of visual quality. Missing pages count as failures. **Use previews** checks the sources and stored previews before a single index update, preserving previously chosen versions. Review and comparison remain available per page.
+
 ## Auto: MOSS decensor settings
 
 These values come from the V2 workflow and its model card. They are fixed in the manifest and filled into [`graphs/decensor.json`](../../apps/desktop/assets/restore/graphs/decensor.json):

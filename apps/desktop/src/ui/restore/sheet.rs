@@ -56,10 +56,12 @@ impl Desk {
                 .into(),
             self.tr("Whole book").into(),
         ];
-        let mut area = column().child(setting_row(
-            "Pages",
-            "",
-            self.segmented(cx, "restore-scope", &labels, chosen, move |s, i, _, _| {
+        let mut area = column().pt(px(8.)).gap(px(8.)).child(self.segmented(
+            cx,
+            "restore-scope",
+            &labels,
+            chosen,
+            move |s, i, _, _| {
                 s.edit_sheet(|sheet| {
                     sheet.target = match i {
                         0 => Target::Page(page),
@@ -67,8 +69,7 @@ impl Desk {
                         _ => Target::Book,
                     }
                 })
-            }),
-            t,
+            },
         ));
         if let Target::Range(a, b) = sheet.target {
             let end = |first: bool| {
@@ -86,18 +87,21 @@ impl Desk {
                     })
                 }
             };
-            area = area.child(setting_row(
-                "From page",
-                "",
-                self.stepper(cx, "restore-first", a.to_string(), end(true)),
-                t,
-            ));
-            area = area.child(setting_row(
-                "To page",
-                "",
-                self.stepper(cx, "restore-last", b.to_string(), end(false)),
-                t,
-            ));
+            area = area.child(
+                row().w_full().justify_between().flex_wrap().children(
+                    [
+                        ("From page", "restore-first", a, true),
+                        ("To page", "restore-last", b, false),
+                    ]
+                    .into_iter()
+                    .map(|(label, id, value, first)| {
+                        column()
+                            .gap(px(4.))
+                            .child(meta(label, t))
+                            .child(self.stepper(cx, id, value.to_string(), end(first)))
+                    }),
+                ),
+            );
         }
         Some(area.into_any_element())
     }
@@ -105,23 +109,7 @@ impl Desk {
     fn step_rows(&self, sheet: &Sheet, cx: &Context<Self>) -> Div {
         let t = self.theme();
         let r = &sheet.recipe;
-        let auto = r.preset == Preset::Auto;
-        let mut area = column().child(setting_row(
-            "Auto",
-            "Finds censored areas and rebuilds the confident ones",
-            self.button(
-                cx,
-                "restore-auto",
-                if auto {
-                    ButtonKind::Selected
-                } else {
-                    ButtonKind::Secondary
-                },
-                if auto { "In use" } else { "Use Auto" },
-                |s, _, _| s.edit_sheet(|sheet| sheet.recipe = Recipe::auto()),
-            ),
-            t,
-        ));
+        let mut area = column();
         let blocker = self.restore.engine.snapshot.blocker.as_ref();
         for step in Step::ALL {
             let on = r.enabled(step.op());
@@ -198,137 +186,9 @@ impl Desk {
                 ));
             }
         }
-        let only = plan::detect_only(r);
-        area.child(div().pt(px(10.)).child(self.check(
-            cx,
-            "restore-detect-only",
-            "Only find censored areas, change no pixels",
-            only,
-            move |s, _, _| {
-                s.edit_sheet(|sheet| {
-                    sheet.recipe = if only {
-                        Recipe::auto()
-                    } else {
-                        Recipe::detect_only()
-                    }
-                })
-            },
-        )))
-    }
-
-    fn summary(&self, sheet: &Sheet) -> Div {
-        let t = self.theme();
-        let pages = self.sheet_pages(sheet);
-        let bytes = self.sheet_bytes(sheet);
-        let runnable = self.runnable(&sheet.recipe);
-        let line = |label: &'static str, value: String| {
-            row()
-                .w_full()
-                .justify_between()
-                .gap(px(16.))
-                .py(px(3.))
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .whitespace_nowrap()
-                        .text_color(rgb(t.second))
-                        .child(self.tr(label)),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_right()
-                        .truncate()
-                        .whitespace_nowrap()
-                        .child(value),
-                )
-        };
-        let storage = if bytes == 0 {
-            self.tr("Masks only").to_owned()
-        } else {
-            self.tr("About {size}")
-                .replace("{size}", &self.bytes(bytes))
-        };
-        let recipe_text = steps_text(self, &runnable);
-        let page_text = if pages == 1 {
-            self.tr("1 page").to_owned()
-        } else {
-            self.tr("{n} pages").replace("{n}", &pages.to_string())
-        };
-        let a11y_line = |id: &'static str, label: &'static str, value: String| {
-            row()
-                .w_full()
-                .justify_between()
-                .gap(px(16.))
-                .py(px(3.))
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .whitespace_nowrap()
-                        .text_color(rgb(t.second))
-                        .child(self.tr(label)),
-                )
-                .child(
-                    div()
-                        .id(id)
-                        .accessibility_id(id)
-                        .role(Role::Label)
-                        .aria_value(value.clone())
-                        .flex_1()
-                        .min_w_0()
-                        .text_right()
-                        .truncate()
-                        .whitespace_nowrap()
-                        .child(value),
-                )
-        };
-        column()
-            .mt(px(16.))
-            .py(px(10.))
-            .border_t_1()
-            .border_b_1()
-            .border_color(rgb(t.rule))
-            .child(a11y_line("restore-summary-recipe", "Recipe", recipe_text))
-            .child(a11y_line("restore-summary-pages", "Pages", page_text))
-            .child(a11y_line("restore-summary-storage", "On this device", storage))
-            .child(line("Graphics", self.device_line()))
-            .when(runnable.enabled(Op::Reconstruct), |d| {
-                d.child(
-                    div()
-                        .pt(px(6.))
-                        .text_color(rgb(t.amber))
-                        .child(self.tr("Rebuilt areas are generated. They approximate what the censor hid and are labeled in the comparison view.")),
-                )
-            })
-    }
-
-    fn sheet_actions(&self, sheet: &Sheet, cx: &Context<Self>) -> Div {
-        let pages = self.sheet_pages(sheet);
-        let go = match (plan::detect_only(&self.runnable(&sheet.recipe)), pages == 1) {
-            (true, true) => self.tr("Find censored areas on 1 page"),
-            (true, false) => self.tr("Find censored areas on {n} pages"),
-            (false, true) => self.tr("Enhance 1 page"),
-            (false, false) => self.tr("Enhance {n} pages"),
-        }
-        .replace("{n}", &pages.to_string());
-        let ready = pages > 0 && !sheet.recipe.is_noop();
-        let mut primary = row().w_full().min_h(px(40.));
-        if ready {
-            primary = primary.child(self.action(
-                cx,
-                "restore-run",
-                ButtonKind::Primary,
-                Icon::Play,
-                go,
-                |s, w, cx| s.run_sheet(w, cx),
-            ));
-        } else {
-            primary = primary.child(meta("Choose at least one step", self.theme()));
-        }
-        let mut actions = row().w_full().gap(px(20.));
+        let mut save = row().gap_x(px(18.)).flex_wrap().py(px(6.));
         if sheet.books.len() == 1 {
-            actions = actions.child(self.button(
+            save = save.child(self.button(
                 cx,
                 "restore-remember",
                 ButtonKind::Quiet,
@@ -336,33 +196,168 @@ impl Desk {
                 |s, _, cx| s.remember_for_book(cx),
             ));
         }
-        actions = actions.child(self.button(
+        area.child(save.child(self.button(
             cx,
             "restore-default",
             ButtonKind::Quiet,
             "Use for all books",
             |s, _, cx| s.make_default(cx),
-        ));
-        column().w_full().child(primary).child(actions)
+        )))
+        .when(!self.restore.notice.is_empty(), |d| {
+            d.child(told(self.restore.notice.clone(), t))
+        })
+    }
+
+    pub(super) fn sheet_runnable(&self, sheet: &Sheet) -> bool {
+        let snap = &self.restore.engine.snapshot;
+        !self.runnable(&sheet.recipe).is_noop()
+            && snap.unsupported.is_none()
+            && !(sheet.recipe.uses_diffusion_cream() && snap.blocker.is_some())
+    }
+
+    fn sheet_actions(&self, sheet: &Sheet, cx: &Context<Self>) -> Div {
+        let t = self.theme();
+        let pages = self.sheet_pages(sheet);
+        let snap = &self.restore.engine.snapshot;
+        let r = self.runnable(&sheet.recipe);
+        let ready = self.sheet_runnable(sheet);
+        let go = match (r.uses_diffusion_cream(), plan::detect_only(&r), pages == 1) {
+            (true, _, true) => "Decensor 1 page",
+            (true, _, false) => "Decensor {n} pages",
+            (_, true, true) => "Find censored areas on 1 page",
+            (_, true, false) => "Find censored areas on {n} pages",
+            (_, _, true) => "Enhance 1 page",
+            (_, _, false) => "Enhance {n} pages",
+        };
+        let storage = if plan::detect_only(&r) {
+            self.tr("Masks only").to_owned()
+        } else {
+            self.tr("About {size}")
+                .replace("{size}", &self.bytes(self.sheet_bytes(sheet)))
+        };
+        let count = self
+            .tr(if pages == 1 { "1 page" } else { "{n} pages" })
+            .replace("{n}", &pages.to_string());
+        let fact = |id: &'static str, value: String| {
+            meta(value.clone(), t)
+                .id(id)
+                .accessibility_id(id)
+                .role(Role::Label)
+                .aria_value(value)
+        };
+        let mut actions = column().w_full().gap(px(6.));
+        if let Some(fault) = snap.unsupported.as_ref().or_else(|| {
+            snap.blocker
+                .as_ref()
+                .filter(|_| sheet.recipe.reconstruct.is_some())
+        }) {
+            let why = self.fault_text(fault);
+            actions = actions.child(
+                told(why.clone(), t)
+                    .id("restore-warning")
+                    .role(Role::Status)
+                    .aria_label(why)
+                    .text_color(rgb(t.amber)),
+            );
+        }
+        if ready && pages > 0 {
+            let caption = self.tr(go).replace("{n}", &pages.to_string());
+            actions = actions
+                .child(
+                    row()
+                        .flex_wrap()
+                        .gap_x(px(12.))
+                        .child(fact("restore-summary-recipe", steps_text(self, &r)))
+                        .child(fact("restore-summary-pages", count))
+                        .child(fact("restore-summary-storage", storage)),
+                )
+                .child(self.action(
+                    cx,
+                    "restore-run",
+                    ButtonKind::Primary,
+                    Icon::Play,
+                    caption,
+                    |s, w, cx| s.run_sheet(w, cx),
+                ));
+        } else if r.is_noop() {
+            actions = actions.child(meta("Choose at least one step", t));
+        }
+        actions
     }
 
     fn sheet_body(&self, sheet: &Sheet, cx: &Context<Self>) -> Div {
         let t = self.theme();
-        let mut body = column();
-        if let Some(scope) = self.scope_rows(sheet, cx) {
-            body = body.child(scope);
+        let recipe = &sheet.recipe;
+        let choices = [
+            ("restore-auto", "Auto", Recipe::auto()),
+            ("restore-decensor", "Decensor", Recipe::decensor_book()),
+            ("restore-detect-only", "Find only", Recipe::detect_only()),
+        ];
+        let mut modes = row().w_full().gap_x(px(18.)).flex_wrap();
+        for (id, label, choice) in choices {
+            let on = recipe == &choice;
+            modes = modes.child(self.button(
+                cx,
+                id,
+                if on {
+                    ButtonKind::Selected
+                } else {
+                    ButtonKind::Quiet
+                },
+                label,
+                move |s, _, _| s.edit_sheet(|sheet| sheet.recipe = choice.clone()),
+            ));
         }
-        body = body
-            .child(self.step_rows(sheet, cx))
-            .child(self.summary(sheet));
-        body = body.child(
-            told(self.restore.notice.clone(), t)
-                .w_full()
-                .min_h(px(19.))
-                .truncate()
-                .mt(px(10.)),
-        );
-        body.child(meta("Stays on this device. Pages are never uploaded.", t).mt(px(14.)))
+        let mut body = column()
+            .gap(px(10.))
+            .children(self.scope_rows(sheet, cx))
+            .child(modes.border_b_1().border_color(rgb(t.rule)));
+        if recipe.uses_diffusion_cream() {
+            body = body.child(title("DiffusionCreamPy"))
+                .child(div().child(self.tr("Uses saved selections and scans the other pages. Uncertain areas wait for review in AI.")));
+            if !self
+                .restore
+                .engine
+                .snapshot
+                .features
+                .contains(&Feature::DiffusionCream)
+            {
+                body = body.child(meta(
+                    "First use downloads 9.45 GB of models plus any missing tools.",
+                    t,
+                ));
+            }
+        } else if recipe.preset == Preset::Auto {
+            body = body.child(
+                div().child(self.tr("Finds censored areas and rebuilds the confident ones")),
+            );
+        } else if plan::detect_only(recipe) {
+            body = body.child(
+                div().child(self.tr("Marks mosaic and bar areas without changing the page")),
+            );
+        } else {
+            body = body.child(title("Custom"));
+        }
+        if self.runnable(recipe).enabled(Op::Reconstruct) {
+            body = body.child(
+                div()
+                    .text_color(rgb(t.amber))
+                    .child(self.tr("Generated detail is an approximation, not the original")),
+            );
+        }
+        body.child(row().child(self.drop_word(
+            cx,
+            "restore-customize",
+            "Adjust steps",
+            sheet.customize,
+            |s, _, _| s.edit_sheet(|sheet| sheet.customize = !sheet.customize),
+        )))
+        .when(sheet.customize, |d| d.child(self.step_rows(sheet, cx)))
+        .child(meta(
+            format!("{} · {}", self.tr("Graphics"), self.device_line()),
+            t,
+        ))
+        .child(meta("Stays on this device. Pages are never uploaded.", t))
     }
 
     /// The sheet beside the reader.
@@ -383,7 +378,7 @@ impl Desk {
     pub(super) fn sheet_card(&self, sheet: &Sheet, cx: &Context<Self>) -> Div {
         let t = self.theme();
         let title = match sheet.books.as_slice() {
-            [g] => self.book_title(g),
+            [g] => self.ai_book_title(g),
             books => self
                 .tr("{n} books")
                 .replace("{n}", &books.len().to_string()),

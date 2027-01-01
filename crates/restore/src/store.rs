@@ -297,6 +297,31 @@ impl Store {
         Raster::decode(&bytes)
     }
 
+    /// Keep a reviewed group in a single index write, never replacing a chosen page.
+    pub fn accept_previews(&mut self, ids: &[String]) -> Result<()> {
+        let mut pages = std::collections::HashSet::new();
+        for id in ids {
+            let entry = self.get(id).ok_or_else(|| Error::NotFound(id.clone()))?;
+            if !pages.insert(entry.page()) || self.accepted(entry.page()).is_some() {
+                return Err(Error::Invalid("page already has a chosen version".into()));
+            }
+        }
+        for id in ids {
+            if let Some(e) = self.index.entries.get_mut(id) {
+                e.kind = Kind::Accepted;
+            }
+        }
+        if let Err(error) = self.save() {
+            for id in ids {
+                if let Some(e) = self.index.entries.get_mut(id) {
+                    e.kind = Kind::Preview;
+                }
+            }
+            return Err(error);
+        }
+        Ok(())
+    }
+
     /// Keeps a preview for good.
     pub fn accept(&mut self, id: &str) -> Result<()> {
         let e = self

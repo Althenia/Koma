@@ -2694,7 +2694,7 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
 name = "koma-desktop"
-version = "0.4.0-alpha.7"
+version = "0.4.0-beta.1"
 dependencies = [
  "anyhow",
  "argon2",
@@ -2718,6 +2718,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "raw-window-handle",
  "regex",
+ "semver",
  "serde",
  "serde_json",
  "sha2",
@@ -2734,7 +2735,7 @@ dependencies = [
 
 [[package]]
 name = "koma-domain"
-version = "0.4.0-alpha.7"
+version = "0.4.0-beta.1"
 dependencies = [
  "httpdate",
  "regex",
@@ -2748,7 +2749,7 @@ dependencies = [
 
 [[package]]
 name = "koma-provider"
-version = "0.4.0-alpha.7"
+version = "0.4.0-beta.1"
 dependencies = [
  "anyhow",
  "httpdate",
@@ -2769,7 +2770,7 @@ dependencies = [
 
 [[package]]
 name = "koma-restore"
-version = "0.4.0-alpha.7"
+version = "0.4.0-beta.1"
 dependencies = [
  "image",
  "rayon",

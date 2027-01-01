@@ -4,9 +4,11 @@ use super::*;
 use engine::SetupView;
 use koma_desktop::restore::pipeline::{Batch, BatchState};
 
+const BOOK_ROW: f32 = 84.;
+
 impl Desk {
     fn batch_line(&self, b: &Batch) -> String {
-        let steps = if b.recipe.uses_diffusion_cream() {
+        let steps = if b.recipe.detect.is_none() && b.recipe.uses_diffusion_cream() {
             self.tr("DiffusionCreamPy · Animagine XL 4.0 Opt")
                 .to_owned()
         } else {
@@ -31,10 +33,10 @@ impl Desk {
                     .snapshot
                     .ready_for(&plan::features(&b.recipe)) =>
             {
-                format!("{} · {count}", self.tr("Waiting for setup"))
+                format!("{} · {count} · {steps}", self.tr("Waiting for setup"))
             }
             BatchState::Queued => format!("{} · {count} · {steps}", self.tr("Waiting")),
-            BatchState::Paused => format!("{} · {count}", self.tr("Paused")),
+            BatchState::Paused => format!("{} · {count} · {steps}", self.tr("Paused")),
             BatchState::Failed(failure) => self.tr(failure_text(failure)).to_owned(),
             BatchState::Done => format!("{} · {count} · {steps}", self.tr("Done")),
             BatchState::Cancelled => format!(
@@ -47,7 +49,11 @@ impl Desk {
                 line.push_str(" · ");
                 line.push_str(
                     &self
-                        .tr("{n} pages had nothing to change")
+                        .tr(if b.skipped == 1 {
+                            "1 page had nothing to change"
+                        } else {
+                            "{n} pages had nothing to change"
+                        })
                         .replace("{n}", &b.skipped.to_string()),
                 );
             }
@@ -55,7 +61,11 @@ impl Desk {
                 line.push_str(" · ");
                 line.push_str(
                     &self
-                        .tr("{n} pages failed")
+                        .tr(if b.failed == 1 {
+                            "1 page failed"
+                        } else {
+                            "{n} pages failed"
+                        })
                         .replace("{n}", &b.failed.to_string()),
                 );
             }
@@ -70,7 +80,7 @@ impl Desk {
             .find(|g| g.url == b.book)
             .map_or_else(
                 || self.tr("A removed book").to_owned(),
-                |g| self.book_title(g),
+                |g| self.ai_book_title(g),
             )
     }
 
@@ -86,7 +96,12 @@ impl Desk {
             b.state,
             BatchState::Done | BatchState::Cancelled | BatchState::Failed(_)
         );
-        let mut actions = row().gap(px(20.)).flex_none().justify_end();
+        let mut actions = row()
+            .flex_wrap()
+            .gap_x(px(20.))
+            .gap_y(px(4.))
+            .max_w_full()
+            .justify_end();
         match b.state {
             BatchState::Running | BatchState::Queued => {
                 actions = actions.child(self.action(
@@ -119,20 +134,53 @@ impl Desk {
                 move |s, _, _| s.restore.engine.send(Request::RetryFailed(id)),
             ));
         }
-        let review = b.review_page;
-        if let Some(page) = review.or(b.compare_page) {
+        if let Some(page) = b.review_page {
+            let book = b.book.clone();
+            actions = actions.child(self.button(
+                cx,
+                if b.compare_page.is_some() {
+                    format!("enhance-review-{id}")
+                } else {
+                    format!("enhance-compare-{id}")
+                },
+                ButtonKind::Quiet,
+                "Review",
+                move |s, w, cx| s.compare_book(&book, page, w, cx),
+            ));
+        }
+        if let Some(page) = b.compare_page {
             let book = b.book.clone();
             actions = actions.child(self.button(
                 cx,
                 format!("enhance-compare-{id}"),
                 ButtonKind::Quiet,
-                if review.is_some() {
-                    "Review"
-                } else {
-                    "Compare"
-                },
+                "Compare",
                 move |s, w, cx| s.compare_book(&book, page, w, cx),
             ));
+        }
+        if b.state == BatchState::Done
+            && b.recipe.uses_diffusion_cream()
+            && b.recipe.detect.is_some()
+            && b.unused > 0
+        {
+            let label = self
+                .tr(if b.unused == 1 {
+                    "Use 1 preview"
+                } else {
+                    "Use {n} previews"
+                })
+                .replace("{n}", &b.unused.to_string());
+            if self.restore.applying == Some(id) {
+                actions = actions.child(meta("Applying previews…", t));
+            } else if self.restore.applying.is_none() {
+                actions = actions.child(self.button(
+                    cx,
+                    format!("enhance-use-{id}"),
+                    ButtonKind::Accent,
+                    label,
+                    move |s, _, cx| s.use_previews(id, cx),
+                ));
+            }
         }
         if !settled {
             actions = actions.child(self.icon_button(
@@ -155,12 +203,14 @@ impl Desk {
             .child(
                 row()
                     .w_full()
+                    .flex_wrap()
                     .justify_between()
-                    .gap(px(16.))
+                    .gap_x(px(20.))
+                    .gap_y(px(4.))
                     .child(
                         column()
                             .flex_1()
-                            .min_w_0()
+                            .min_w(px(280.))
                             .child(title(self.batch_title(b)).truncate().whitespace_nowrap())
                             .child(
                                 div()
@@ -195,11 +245,25 @@ impl Desk {
 
     fn ai_setup(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let t = self.theme();
-        let (text, ink) = match &self.restore.engine.snapshot.setup {
+        let snap = &self.restore.engine.snapshot;
+        // Stopping setup leaves its batches queued, even if other models are ready.
+        let mut needed = Vec::new();
+        for batch in &snap.batches {
+            if batch.state == BatchState::Queued {
+                for feature in plan::features(&batch.recipe) {
+                    if !snap.features.contains(&feature) && !needed.contains(&feature) {
+                        needed.push(feature);
+                    }
+                }
+            }
+        }
+        let restart = matches!(snap.setup, SetupView::Ready | SetupView::NotInstalled);
+        let (text, ink) = match &snap.setup {
             SetupView::Working(_) => (self.tr("Setting up enhancement").to_owned(), t.second),
             SetupView::Paused(_) => (self.tr("Setup paused").to_owned(), t.amber),
             SetupView::Failed(fault) => (self.fault_text(fault), t.amber),
-            SetupView::Ready | SetupView::NotInstalled => return None,
+            _ if needed.is_empty() => return None,
+            _ => (self.tr("Waiting for setup").to_owned(), t.amber),
         };
         Some(
             row()
@@ -215,11 +279,63 @@ impl Desk {
                     cx,
                     "enhance-setup",
                     ButtonKind::Secondary,
-                    "Show setup",
-                    |s, _, _| s.restore.setup_open = true,
+                    if restart { "Set up now" } else { "Show setup" },
+                    move |s, _, _| {
+                        if restart {
+                            s.restore.wanted = needed.clone();
+                            s.restore.engine.send(Request::Provision(needed.clone()));
+                        } else if s.restore.wanted.is_empty() {
+                            s.restore.wanted = needed.clone();
+                        }
+                        s.restore.setup_open = true;
+                    },
                 ))
                 .into_any_element(),
         )
+    }
+
+    pub(super) fn ai_book_title(&self, book: &Gallery) -> String {
+        if self.lib.hide_titles {
+            book.artist().unwrap_or(book.site.name()).to_owned()
+        } else {
+            self.book_title(book)
+        }
+    }
+
+    fn ai_book_row(&self, index: usize, cx: &Context<Self>) -> AnyElement {
+        let t = self.theme();
+        let book = self.lib.entries[index].clone();
+        let name = self.ai_book_title(&book);
+        let pages = if book.pages == 1 {
+            self.tr("1 page").to_owned()
+        } else {
+            self.tr("{n} pages").replace("{n}", &book.pages.to_string())
+        };
+        row()
+            .id(("ai-book", index))
+            .role(Role::ListItem)
+            .aria_label(format!("{name} · {pages}"))
+            .w_full()
+            .h(px(BOOK_ROW))
+            .gap(px(16.))
+            .border_b_1()
+            .border_color(rgb(t.rule))
+            .child(self.cover(&book, 44., 66.))
+            .child(
+                column()
+                    .flex_1()
+                    .gap(px(4.))
+                    .child(title(name).truncate().whitespace_nowrap())
+                    .child(meta(pages, t)),
+            )
+            .child(self.button(
+                cx,
+                format!("ai-decensor-{index}"),
+                ButtonKind::Secondary,
+                "Decensor book",
+                move |s, w, cx| s.decensor_book(&book, w, cx),
+            ))
+            .into_any_element()
     }
 
     pub(in crate::ui) fn render_ai(
@@ -239,14 +355,35 @@ impl Desk {
             screen = screen.child(self.book_band(w, cx));
         }
         let snap = &self.restore.engine.snapshot;
-        let empty = snap.batches.is_empty();
+        let books = self.lib.shelf(
+            LibraryView::Library,
+            &Query::default(),
+            &Narrow {
+                state: ReadState::Downloaded,
+                ..Default::default()
+            },
+            SortOrder::Opened,
+            &|g| on_device(self, g),
+        );
+        let empty = books.is_empty() && snap.batches.is_empty();
         let library = self.action(
             cx,
             "ai-library",
-            ButtonKind::Primary,
+            if empty {
+                ButtonKind::Primary
+            } else {
+                ButtonKind::Quiet
+            },
             Icon::Read,
             "Open the library",
             |s, w, cx| s.go(Place::Library.tab(), w, cx),
+        );
+        let import = self.button(
+            cx,
+            "ai-import",
+            ButtonKind::Secondary,
+            "Import folders",
+            |s, w, cx| s.go(shell::IMPORT, w, cx),
         );
         let settings = self.button(
             cx,
@@ -273,23 +410,25 @@ impl Desk {
                 column()
                     .flex_1()
                     .gap(px(4.))
-                    .child(heading("AI jobs", 28.))
-                    .child(meta(format!("{} · {storage}", self.device_line()), t)),
+                    .child(heading(if snap.batches.is_empty() { "Enhance pages on this device" } else { "AI jobs" }, 28.))
+                    .child(meta(if snap.batches.is_empty() {
+                        self.tr("Make previews of the whole book. Choose what to use when they’re ready.").to_owned()
+                    } else {
+                        format!("{} · {storage}", self.device_line())
+                    }, t))
+                    .when(!books.is_empty() && !snap.features.contains(&Feature::DiffusionCream), |d| {
+                        d.child(meta("First use downloads 9.45 GB of models plus any missing tools.", t))
+                    }),
             )
             .child(settings);
         screen = screen.child(header).children(self.ai_setup(cx));
         if empty {
             screen = screen.child(self.message(
                 cx,
-                "Enhance pages on this device",
-                "Open a local or downloaded book. Choose Enhance… to sharpen or enlarge pages, or Find censored areas. When detection finishes, choose Review here to decensor.",
+                "Books on this computer",
+                "Download a book or import a folder to get started.",
                 None,
-                vec![
-                    library,
-                    self.button(cx, "ai-import", ButtonKind::Secondary, "Import folders", |s, w, cx| {
-                        s.go(shell::IMPORT, w, cx);
-                    }),
-                ],
+                vec![library, import],
             ));
         } else {
             screen = screen
@@ -297,11 +436,41 @@ impl Desk {
                 .child(
                     row()
                         .flex_none()
-                        .pt(px(20.))
-                        .gap(px(20.))
+                        .w_full()
+                        .flex_wrap()
+                        .gap_x(px(20.))
+                        .py(px(12.))
+                        .child(
+                            heading("Books on this computer", 18.)
+                                .flex_1()
+                                .min_w(px(180.)),
+                        )
                         .child(library)
-                        .child(meta("Stays on this device. Pages are never uploaded.", t)),
+                        .child(import),
                 );
+            if !books.is_empty() {
+                let count = books.len();
+                let height = (self.viewport.1 - 280.).max(BOOK_ROW * 2.);
+                screen = screen.child(
+                    uniform_list(
+                        "ai-books",
+                        count,
+                        cx.processor(move |s, range: std::ops::Range<usize>, _, cx| {
+                            range
+                                .map(|i| s.ai_book_row(books[i], cx))
+                                .collect::<Vec<_>>()
+                        }),
+                    )
+                    .w_full()
+                    .flex_none()
+                    .h(px(height.min(count as f32 * BOOK_ROW))),
+                );
+            }
+            screen = screen.child(
+                meta("Stays on this device. Pages are never uploaded.", t)
+                    .flex_none()
+                    .mt(px(12.)),
+            );
         }
         screen.into_any_element()
     }

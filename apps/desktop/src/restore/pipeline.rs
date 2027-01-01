@@ -210,6 +210,8 @@ pub struct Batch {
     pub review_page: Option<usize>,
     /// First page whose preview from this batch still exists.
     pub compare_page: Option<usize>,
+    /// Available previews whose pages do not have a chosen version yet.
+    pub unused: usize,
     pub failed: usize,
     pub state: BatchState,
     /// The page being worked on, from 1, and its progress from 0 to 1.
@@ -308,6 +310,10 @@ fn result_key(
     revisions: &Revisions,
 ) -> VariantKey {
     let mut key = VariantKey::new(source, page, recipe, mask, revisions);
+    // Do not reuse a batch result from before the output check, even on an unedited page.
+    if recipe.uses_diffusion_cream() && recipe.detect.is_some() {
+        key.runtime.push_str(":bar-check-1");
+    }
     if recipe.uses_diffusion_cream()
         && let (Some(selection), Some(masks)) = (mask, masks)
     {
@@ -397,22 +403,28 @@ impl Pipeline {
         for (book, pages) in books {
             let mut jobs = vec![];
             for &page in pages {
-                let Ok(bytes) = (self.inner.source)(book, page) else {
-                    continue;
-                };
                 let id = page_id(book, page);
-                let source = digest(&bytes);
+                // A missing page belongs in the batch too. The worker reports it as a
+                // failure instead of silently decreasing the requested page count.
+                let source = (self.inner.source)(book, page)
+                    .ok()
+                    .map(|bytes| digest(&bytes));
                 let masks = read_masks(&self.inner.root, &id)
-                    .filter(|m| m.source.as_ref().is_none_or(|s| s == &source));
+                    .filter(|m| m.source.is_none() || m.source == source);
                 let key = result_key(
-                    &source,
+                    source.as_deref().unwrap_or("missing"),
                     &id,
                     recipe,
                     keyed_mask(masks.as_ref()).as_ref(),
                     masks.as_ref(),
                     &revisions,
                 );
-                jobs.push((id, key.id(), source));
+                let reviewed = if recipe.uses_diffusion_cream() {
+                    masks
+                } else {
+                    None
+                };
+                jobs.push((id, key.id(), source, reviewed));
             }
             keyed.push((book.clone(), jobs));
         }
@@ -422,16 +434,23 @@ impl Pipeline {
             if jobs.is_empty() {
                 continue;
             }
-            state.books.next += 1;
-            let batch = state.books.next;
-            state.books.batches.insert(batch, (book, recipe.clone()));
-            for (id, key, source) in jobs {
+            let batch = state.books.next + 1;
+            let mut added = false;
+            for (id, key, source, reviewed) in jobs {
                 let State { queue, store, .. } = &mut *state;
-                let job =
-                    queue.enqueue_page(&key, &id, recipe, batch, None, |v| store.get(v).is_some());
-                state.books.sources.entry(job).or_insert(source);
+                let job = queue.enqueue_page(&key, &id, recipe, batch, reviewed.as_ref(), |v| {
+                    store.get(v).is_some()
+                });
+                added |= queue.get(job).is_some_and(|j| j.batch == batch);
+                if let Some(source) = source {
+                    state.books.sources.entry(job).or_insert(source);
+                }
             }
-            batches.push(batch);
+            if added {
+                state.books.next = batch;
+                state.books.batches.insert(batch, (book, recipe.clone()));
+                batches.push(batch);
+            }
         }
         if let Some((book, page)) = visible {
             state.queue.set_visible(Some(page_id(&book, page)));
@@ -558,6 +577,12 @@ impl Pipeline {
 
     pub fn snapshot(&self) -> Snapshot {
         let state = self.inner.lock();
+        let chosen: std::collections::HashSet<_> = state
+            .store
+            .entries()
+            .filter(|e| e.kind == Kind::Accepted)
+            .map(|e| e.page())
+            .collect();
         let mut batches = vec![];
         for (&id, (book, recipe)) in state.books.batches.iter().rev() {
             let s = state.queue.summary(Some(id));
@@ -573,10 +598,14 @@ impl Pipeline {
                 JobState::Failed { error } => Failure::from_code(error),
                 _ => None,
             });
+            let mut unused = 0;
             let compare_page = jobs
                 .clone()
                 .filter_map(|j| match &j.state {
                     JobState::Done { variant } if state.store.get(variant).is_some() => {
+                        if !chosen.contains(&j.page) {
+                            unused += 1;
+                        }
                         Some(j.page.index as usize + 1)
                     }
                     _ => None,
@@ -616,6 +645,7 @@ impl Pipeline {
                 skipped: s.skipped,
                 review_page,
                 compare_page,
+                unused,
                 failed: s.failed,
                 state,
                 current,
@@ -661,6 +691,59 @@ impl Pipeline {
             .store
             .entries()
             .any(|e| e.page().book == book)
+    }
+
+    /// Accept only this finished batch's still-available previews. Validate files off
+    /// the queue lock and recheck the user's choices before one atomic index write.
+    pub fn use_previews(&self, batch: u64, expected: usize) -> Result<(), Failure> {
+        let entries = {
+            let state = self.inner.lock();
+            let (_, recipe) = state
+                .books
+                .batches
+                .get(&batch)
+                .ok_or(Failure::ModelOutput)?;
+            if !recipe.uses_diffusion_cream() || recipe.detect.is_none() {
+                return Err(Failure::Unsupported);
+            }
+            let mut entries = Vec::new();
+            for job in state.queue.jobs().iter().filter(|j| j.batch == batch) {
+                if !job.state.is_final() {
+                    return Err(Failure::ModelOutput);
+                }
+                if let JobState::Done { variant } = &job.state
+                    && let Some(entry) = state.store.get(variant)
+                    && entry.page() == &job.page
+                    && state.store.accepted(entry.page()).is_none()
+                {
+                    entries.push((entry.clone(), state.store.path(variant)));
+                }
+            }
+            entries
+        };
+        if entries.is_empty() || entries.len() != expected {
+            return Err(Failure::ModelOutput);
+        }
+        let mut ids = Vec::with_capacity(expected);
+        for (entry, path) in entries {
+            let page = entry.page();
+            let source = (self.inner.source)(&page.book, page.index as usize + 1)
+                .map_err(|_| Failure::SourceMissing)?;
+            if digest(&source) != entry.key.source {
+                return Err(Failure::SourceChanged);
+            }
+            if digest(&fs::read(path).map_err(|_| Failure::Storage)?) != entry.sha256 {
+                return Err(Failure::ModelOutput);
+            }
+            ids.push(entry.id);
+        }
+        self.inner
+            .lock()
+            .store
+            .accept_previews(&ids)
+            .map_err(|_| Failure::Storage)?;
+        self.inner.changed();
+        Ok(())
     }
 
     /// Keeps a result for good and makes it the page's only accepted one.
@@ -886,6 +969,7 @@ fn model_step(
 
 fn detect_step(
     call: &Call,
+    name: &str,
     input: &Raster,
     settings: &koma_restore::DetectSettings,
     progress: &dyn Fn(f32),
@@ -897,8 +981,8 @@ fn detect_step(
         stop,
     } = *call;
     fs::create_dir_all(folder).map_err(|_| Failure::Storage)?;
-    let source = folder.join("detect-in.png");
-    let output = folder.join("detect-out.json");
+    let source = folder.join(format!("{name}-in.png"));
+    let output = folder.join(format!("{name}-out.json"));
     let png = input.encode_png().map_err(|_| Failure::Storage)?;
     fs::write(&source, png).map_err(|_| Failure::Storage)?;
     inner
@@ -1025,20 +1109,24 @@ fn process(
         stop: &stop,
     };
     let ops = recipe.ops();
-    let total = ops.len().max(1) as f32;
+    let verify = recipe.detect.filter(|_| recipe.uses_diffusion_cream());
+    let total = (ops.len() + usize::from(verify.is_some())).max(1) as f32;
     let mut done_steps = 0f32;
-    let mut masks = job.reviewed.clone().or_else(|| {
-        read_masks(&inner.root, &job.page).filter(|m| {
-            (m.width, m.height) == (raster.width, raster.height)
-                && m.source.as_ref().is_none_or(|s| s == &source)
-        })
-    });
-    if recipe.enabled(Op::Detect) {
+    let mut masks = job
+        .reviewed
+        .clone()
+        .filter(|m| (m.width, m.height) == (raster.width, raster.height))
+        .or_else(|| {
+            read_masks(&inner.root, &job.page).filter(|m| {
+                (m.width, m.height) == (raster.width, raster.height)
+                    && m.source.as_ref().is_none_or(|s| s == &source)
+            })
+        });
+    if let Some(settings) = recipe.detect {
         if masks.is_none() {
-            let mut found =
-                detect_step(&call, &raster, &recipe.detect.unwrap_or_default(), &|p| {
-                    step((done_steps + p) / total)
-                })?;
+            let mut found = detect_step(&call, "detect", &raster, &settings, &|p| {
+                step((done_steps + p) / total)
+            })?;
             found.source = Some(source.clone());
             write_masks(&inner.root, &job.page, &found).map_err(|_| Failure::Storage)?;
             masks = Some(found);
@@ -1063,6 +1151,27 @@ fn process(
             rebuild(&call, &mut raster, regions, mask, settings, &|p| {
                 step((done_steps + p) / total)
             })?;
+            // Check the composite at source resolution, before any optional enlargement.
+            // Never replace the source masks with detections from generated pixels.
+            if let Some(check) = verify {
+                if stop() {
+                    return Err(Failure::WorkerStopped);
+                }
+                done_steps += 1.;
+                let output = detect_step(&call, "verify", &raster, &check, &|p| {
+                    step((done_steps + p) / total)
+                })?;
+                let original = regions.regions();
+                if output.detected.iter().any(|bar| {
+                    bar.censor() == Some(Censor::Bar)
+                        && !original.iter().any(|r| {
+                            r.review == koma_restore::Review::Rejected
+                                && r.mask.intersection_area(&bar.mask) == bar.mask.area()
+                        })
+                }) {
+                    return Ok(Outcome::Skipped(Skip::Review));
+                }
+            }
             changed = true;
         }
         done_steps += 1.;

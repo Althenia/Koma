@@ -190,6 +190,14 @@ impl Recipe {
         }
     }
 
+    /// Reuse saved decisions and detect any pages that have not been scanned yet.
+    pub fn decensor_book() -> Self {
+        Self {
+            detect: Some(DetectSettings::default()),
+            ..Self::decensor(20)
+        }
+    }
+
     pub fn uses_diffusion_cream(&self) -> bool {
         self.reconstruct.is_some_and(|s| s.diffusion_cream)
     }

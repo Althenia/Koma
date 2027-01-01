@@ -1,6 +1,6 @@
-# Koma 0.4.0-alpha.7 third-party notices
+# Koma 0.4.0-beta.1 third-party notices
 
-The packaging scripts write a CycloneDX 1.5 list alongside the packages: `Koma-0.4.0-alpha.7-sbom.cdx.json` on Windows and `Koma-0.4.0-alpha.7-macos-sbom.cdx.json` on macOS. Both lists include Cargo.lock entries and font hashes. The Windows list also includes the WebView2 SDK. The lockfile includes build tools and other targets. It is not a list of linked Windows libraries or a license audit.
+The packaging scripts write a CycloneDX 1.5 list alongside the packages: `Koma-0.4.0-beta.1-sbom.cdx.json` on Windows and `Koma-0.4.0-beta.1-macos-sbom.cdx.json` on macOS. Both lists include Cargo.lock entries and font hashes. The Windows list also includes the WebView2 SDK. The lockfile includes build tools and other targets. It is not a list of linked Windows libraries or a license audit.
 
 ## Koma
 

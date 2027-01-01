@@ -174,6 +174,15 @@ impl Desk {
                     )),
             );
         }
+        if restore::on_device(self, g) {
+            words = words.child(self.button(
+                cx,
+                "reader-decensor-book",
+                ButtonKind::Quiet,
+                "Decensor book",
+                Self::decensor_in_reader,
+            ));
+        }
         words = words.child(self.drop_word(
             cx,
             "reader-tools",

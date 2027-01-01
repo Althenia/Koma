@@ -45,7 +45,7 @@ cargo build --locked -p koma-desktop
 1. Confirm the reported behavior against the source.
 2. Write a test for what a person can observe, and watch it fail.
 3. Fix the cause everywhere it occurs. Remove what the change replaces.
-4. Update the pages in `docs` and `CHANGELOG.md` for anything visible.
+4. Update the relevant pages in `docs` and record visible changes in the version’s release notes under `docs/releases/`.
 
 ## Checks
 

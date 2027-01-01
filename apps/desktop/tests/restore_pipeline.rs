@@ -33,6 +33,8 @@ struct Stand {
     missing: Mutex<HashSet<Op>>,
     /// Regions `Work::Detect` returns: `(class, score, bounds)`.
     detected: Mutex<Vec<(String, f32, Rect)>>,
+    /// Detector output for the generated candidate, not the source.
+    remaining: Mutex<Vec<(String, f32, Rect)>>,
 }
 
 impl Model for Stand {
@@ -67,7 +69,12 @@ impl Model for Stand {
             let dir = output.parent().unwrap();
             let stem = output.file_stem().unwrap().to_string_lossy();
             let mut regions = Vec::new();
-            for (k, (class, score, bounds)) in self.detected.lock().unwrap().iter().enumerate() {
+            let detections = if input.ends_with("verify-in.png") {
+                &self.remaining
+            } else {
+                &self.detected
+            };
+            for (k, (class, score, bounds)) in detections.lock().unwrap().iter().enumerate() {
                 let mask_name = format!("{stem}-{k}.png");
                 let mask_img =
                     image::GrayImage::from_pixel(bounds.width, bounds.height, image::Luma([255]));
@@ -342,6 +349,141 @@ fn decensor_refuses_detections_from_a_replaced_page_of_the_same_size() {
     assert!(w.pipeline.variants("book", 1).is_empty());
     assert!(w.pipeline.masks("book", 1).unwrap().nothing_accepted());
     assert_eq!(calls(&w), 2);
+}
+
+#[test]
+fn whole_book_uses_saved_masks_and_finds_the_rest_in_one_batch() {
+    let w = world(&[("book", 5)]);
+    let rect = Rect::new(12, 20, 32, 10);
+    let saved = square_masks(rect, Review::Auto);
+    let pending = square_masks(rect, Review::Pending);
+    w.pipeline.save_masks("book", 1, &saved).unwrap();
+    w.pipeline.save_masks("book", 2, &pending).unwrap();
+    w.pipeline
+        .save_masks("book", 3, &PageMasks::new(W, H, vec![]))
+        .unwrap();
+    w.pages.lock().unwrap().remove(&("book".into(), 5));
+    w.model.missing.lock().unwrap().insert(Op::Reconstruct);
+    w.model
+        .detected
+        .lock()
+        .unwrap()
+        .push(("bar".into(), 0.99, rect));
+    let request = [("book".into(), vec![1, 2, 3, 4, 5])];
+    let recipe = Recipe::decensor_book();
+    assert_eq!(
+        koma_desktop::restore_plan::features(&recipe),
+        [
+            koma_desktop::restore::Feature::Detect,
+            koma_desktop::restore::Feature::DiffusionCream,
+        ]
+    );
+    w.pipeline.enqueue(&request, &recipe, None);
+    w.pipeline.enqueue(&request, &recipe, None);
+    let queued = w.pipeline.snapshot();
+    assert_eq!(queued.batches.len(), 1);
+    assert_eq!(queued.batches[0].total, 5);
+    w.pipeline.save_masks("book", 1, &pending).unwrap();
+    w.model.missing.lock().unwrap().clear();
+    let s = settle(&w.pipeline, all_final);
+    let b = &s.batches[0];
+    assert_eq!((b.done, b.skipped, b.failed), (2, 2, 1));
+    assert_eq!((b.compare_page, b.review_page), (Some(1), Some(2)));
+    assert_eq!(
+        w.model
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|c| c.0)
+            .collect::<Vec<_>>(),
+        [
+            Work::DiffusionCream {
+                seed: 20,
+                kind: koma_restore::Censor::Mosaic
+            },
+            Work::Detect, // Check the generated page, not the saved source mask.
+            Work::Detect,
+            Work::DiffusionCream {
+                seed: 20,
+                kind: koma_restore::Censor::Bar
+            },
+            Work::Detect,
+        ]
+    );
+    assert!(w.pipeline.variants("book", 2).is_empty());
+    assert!(w.pipeline.variants("book", 3).is_empty());
+    assert!(w.pipeline.accepted("book", 1).is_none());
+}
+
+#[test]
+fn whole_book_withholds_a_remaining_bar_without_losing_the_original_masks() {
+    let w = world(&[("book", 2)]);
+    let bar = Rect::new(12, 20, 32, 10);
+    *w.model.detected.lock().unwrap() = vec![("bar".into(), 0.99, bar)];
+    *w.model.remaining.lock().unwrap() = vec![("bar".into(), 0.87, Rect::new(14, 20, 16, 8))];
+    let recipe = Recipe::decensor_book();
+    let pages = [("book".into(), vec![1, 2])];
+    let mut rejected = square_masks(bar, Review::Auto);
+    rejected.detected[0].class = "bar".into();
+    assert!(rejected.edit(koma_restore::MaskEdit::Exclude(1)));
+    w.pipeline.save_masks("book", 2, &rejected).unwrap();
+    let id = w.pipeline.enqueue(&pages, &recipe, None)[0];
+    let s = settle(&w.pipeline, all_final);
+    let b = &s.batches[0];
+    assert_eq!((b.done, b.skipped, b.unused), (0, 2, 0));
+    assert_eq!((b.review_page, b.compare_page), (Some(1), None));
+    assert!(w.pipeline.use_previews(id, 1).is_err());
+    assert!(w.pipeline.variants("book", 1).is_empty());
+    assert_eq!(w.pipeline.masks("book", 1).unwrap().detected[0].bounds, bar);
+    assert_eq!(calls(&w), 3);
+    assert!(w.pipeline.enqueue(&pages, &recipe, None).is_empty());
+    assert_eq!(calls(&w), 3);
+}
+
+#[test]
+fn using_book_previews_is_explicit_atomic_and_preserves_existing_choices() {
+    let w = world(&[("book", 3)]);
+    let pages = [("book".into(), vec![1, 2, 3])];
+    let rect = Rect::new(12, 20, 32, 10);
+    w.model
+        .detected
+        .lock()
+        .unwrap()
+        .push(("bar".into(), 0.99, rect));
+    w.pipeline
+        .enqueue(&[("book".into(), vec![1])], &Recipe::auto(), None);
+    settle(&w.pipeline, all_final);
+    let existing = w.pipeline.variants("book", 1)[0].id.clone();
+    w.pipeline.accept(&existing).unwrap();
+    let recipe = Recipe::decensor_book();
+    let batch = w.pipeline.enqueue(&pages, &recipe, None)[0];
+    let s = settle(&w.pipeline, all_final);
+    assert_eq!((s.batches[0].done, s.batches[0].unused), (3, 2));
+    assert!(w.pipeline.accepted("book", 2).is_none());
+    w.pages
+        .lock()
+        .unwrap()
+        .insert(("book".into(), 3), page_png(99));
+    assert_eq!(
+        w.pipeline.use_previews(batch, 2),
+        Err(Failure::SourceChanged)
+    );
+    assert!(w.pipeline.accepted("book", 2).is_none());
+    w.pages
+        .lock()
+        .unwrap()
+        .insert(("book".into(), 3), page_png(3));
+    assert!(w.pipeline.use_previews(batch, 3).is_err());
+    w.pipeline.use_previews(batch, 2).unwrap();
+    assert_eq!(w.pipeline.accepted("book", 1).unwrap().id, existing);
+    assert!(w.pipeline.accepted("book", 2).is_some());
+    assert!(w.pipeline.accepted("book", 3).is_some());
+    assert_eq!(w.pipeline.snapshot().batches[0].unused, 0);
+    let before = calls(&w);
+    w.pipeline.enqueue(&pages, &recipe, None);
+    settle(&w.pipeline, all_final);
+    assert_eq!(calls(&w), before);
 }
 
 #[test]

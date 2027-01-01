@@ -250,7 +250,12 @@ pub fn accept(
             installed,
         });
     }
-    if version_key(app) < version_key(&manifest.min_app) {
+    // Numeric driver comparison loses the channel name and sorts beta.1 below alpha.4.
+    let app = semver::Version::parse(app)
+        .map_err(|_| Refusal::Malformed("invalid Koma version".into()))?;
+    let minimum = semver::Version::parse(&manifest.min_app)
+        .map_err(|_| Refusal::Malformed("invalid minimum Koma version".into()))?;
+    if app.cmp_precedence(&minimum).is_lt() {
         return Err(Refusal::NeedsApp(manifest.min_app.clone()));
     }
     manifest.check().map_err(Refusal::Malformed)?;

@@ -982,13 +982,30 @@ impl Desk {
                     s.book_menu(book.clone(), place, w, c);
                 }),
             );
-        if self.available < koma_desktop::frame::TIGHT && self.band_height() < 380. {
-            row()
-                .gap(px(20.))
-                .child(read)
-                .child(more.min_w_0().id("more-actions").overflow_x_scroll())
+        let compact = self.available < koma_desktop::frame::TIGHT && self.band_height() < 380.;
+        let decensor = restore::on_device(self, g).then(|| {
+            let book = g.clone();
+            self.button(
+                cx,
+                "detail-decensor",
+                ButtonKind::Accent,
+                "Decensor book",
+                move |s, w, cx| s.decensor_book(&book, w, cx),
+            )
+        });
+        if compact {
+            row().gap(px(20.)).child(read).child(
+                more.children(decensor)
+                    .min_w_0()
+                    .id("more-actions")
+                    .overflow_x_scroll(),
+            )
         } else {
-            column().gap(px(6.)).child(read).child(more.flex_wrap())
+            column()
+                .gap(px(6.))
+                .child(read)
+                .children(decensor)
+                .child(more.flex_wrap())
         }
     }
     fn book_links(&self, g: &Gallery, cx: &Context<Self>) -> Stateful<Div> {

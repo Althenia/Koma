@@ -165,6 +165,27 @@ fn only_a_newer_serial_replaces_the_installed_set() {
 }
 
 #[test]
+fn beta_can_use_an_alpha_runtime_but_not_a_newer_beta() {
+    let key = key();
+    let mut m: Manifest = serde_json::from_str(manifest::EMBEDDED).unwrap();
+    for (minimum, allowed) in [
+        ("0.4.0-alpha.10", true),
+        ("0.4.0-beta.1", true),
+        ("0.4.0-beta.2", false),
+        ("0.4.0", false),
+    ] {
+        m.min_app = minimum.into();
+        let (bytes, signature) = signed(&m, &key);
+        let result = manifest::accept(&bytes, &signature, &public(&key), None, "0.4.0-beta.1");
+        if allowed {
+            assert_eq!(result.unwrap().min_app, minimum);
+        } else {
+            assert_eq!(result, Err(Refusal::NeedsApp(minimum.into())));
+        }
+    }
+}
+
+#[test]
 fn a_manifest_for_a_newer_koma_is_refused() {
     let key = key();
     let mut manifest = sample(5);

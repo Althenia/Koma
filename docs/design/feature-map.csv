@@ -674,21 +674,29 @@ move-to-new,,New,"Move to folder list, New folder…",library,key:shift+f10;pres
 move-out,,New,"Move to folder list, Take out of",library,key:shift+f10;press:menu-folder,change,
 drop-*,,New,"Drag tray while a cover is dragged, a folder",library,,change,drag only
 drop-new,,New,"Drag tray while a cover is dragged, New folder",library,,change,drag only
+ai-decensor-*,,New,AI book list,library,cmd+0,see:setup-cancel,
+detail-decensor,,New,Book details,library,cmd+4;press:book-*-{url2},see:setup-cancel,
+menu-decensor-book,,New,Book menu,library,cmd+4;press:book-*-{url2};press:detail-menu,see:setup-cancel,
+reader-decensor-book,,New,Reader header,library,cmd+4;press:book-*-{url2};press:detail-read,see:setup-cancel,
+restore-customize,,New,Enhance sheet: Adjust steps,library,cmd+4;press:book-*-{url2};press:detail-read;key:o;press:reader-enhance,see:restore-step-Detect,
+restore-decensor,,New,Enhance sheet: Decensor,library,cmd+4;press:book-*-{url2};press:detail-read;key:o;press:reader-enhance,change,
+enhance-review-*,,New,AI jobs: Review pending areas,library,cmd+0,change,needs a mixed batch
+enhance-use-*,,New,AI jobs: Use previews,library,cmd+0,change,needs a completed decensor batch
 reader-enhance,,New,"Reader, This page, Enhance…",library,press:*-{url0};press:detail-read;key:o,change,
 reader-compare,,New,"Reader, This page, Compare with the original",library,press:*-{url0};press:detail-read;key:o,change,needs an enhanced page
-restore-scope,,New,"Reader, Enhance sheet: This page, range or whole book",library,press:*-{url0};press:detail-read;key:o;press:reader-enhance,change,
-restore-first,,New,"Reader, Enhance sheet, range: From page",library,press:*-{url0};press:detail-read;key:o;press:reader-enhance;press:restore-scope,change,
-restore-last,,New,"Reader, Enhance sheet, range: To page",library,press:*-{url0};press:detail-read;key:o;press:reader-enhance;press:restore-scope,change,
-restore-auto,,New,"Enhance sheet, Use Auto",library,press:*-{url0};press:detail-read;key:o;press:reader-enhance,change,
-restore-step-*,,New,"Enhance sheet, step switches",library,press:*-{url0};press:detail-read;key:o;press:reader-enhance,change,
-restore-strength,,New,"Enhance sheet, Deblur strength",library,press:*-{url0};press:detail-read;key:o;press:reader-enhance,change,
-restore-scale,,New,"Enhance sheet, Enlarge 2× or 4×",library,press:*-{url0};press:detail-read;key:o;press:reader-enhance;press:restore-step-Upscale,change,
-restore-detect-only,,New,"Enhance sheet, Only find mosaics",library,press:*-{url0};press:detail-read;key:o;press:reader-enhance,change,
-restore-run,,New,"Enhance sheet, Enhance n pages",library,press:*-{url0};press:detail-read;key:o;press:reader-enhance,change,
-restore-remember,,New,"Enhance sheet, Remember for this book",library,press:*-{url0};press:detail-read;key:o;press:reader-enhance,change,
-restore-default,,New,"Enhance sheet, Use for all books",library,press:*-{url0};press:detail-read;key:o;press:reader-enhance,change,
-restore-close,,New,"Enhance sheet over details or Library, Close",library,key:shift+f10;press:menu-enhance,change,
-menu-enhance,,New,"Book menu, Enhance…",library,key:shift+f10,change,
+restore-scope,restore-scope-*,New,"Reader, Enhance sheet: This page, range or whole book",library,cmd+4;press:book-*-{url2};press:detail-read;key:o;press:reader-enhance,change,
+restore-first,restore-first-*,New,"Reader, Enhance sheet, range: From page",library,cmd+4;press:book-*-{url2};press:detail-read;key:o;press:reader-enhance;press:restore-scope-1,change,
+restore-last,restore-last-*,New,"Reader, Enhance sheet, range: To page",library,cmd+4;press:book-*-{url2};press:detail-read;key:o;press:reader-enhance;press:restore-scope-1,change,
+restore-auto,,New,"Enhance sheet, Auto",library,cmd+4;press:book-*-{url2};press:detail-read;key:o;press:reader-enhance,change,
+restore-step-*,,New,"Enhance sheet, step switches",library,cmd+4;press:book-*-{url2};press:detail-read;key:o;press:reader-enhance;press:restore-customize,change,
+restore-strength,restore-strength-*,New,"Enhance sheet, Deblur strength",library,cmd+4;press:book-*-{url2};press:detail-read;key:o;press:reader-enhance;press:restore-customize;press:restore-step-Deblur,change,
+restore-scale,restore-scale-1,New,"Enhance sheet, Enlarge 2× or 4×",library,cmd+4;press:book-*-{url2};press:detail-read;key:o;press:reader-enhance;press:restore-customize;press:restore-step-Upscale,change,
+restore-detect-only,,New,"Enhance sheet, Find only",library,cmd+4;press:book-*-{url2};press:detail-read;key:o;press:reader-enhance,change,
+restore-run,,New,"Enhance sheet, Enhance n pages",library,cmd+4;press:book-*-{url2};press:detail-read;key:o;press:reader-enhance,change,
+restore-remember,,New,"Enhance sheet, Remember for this book",library,cmd+4;press:book-*-{url2};press:detail-read;key:o;press:reader-enhance;press:restore-customize,change,
+restore-default,,New,"Enhance sheet, Use for all books",library,cmd+4;press:book-*-{url2};press:detail-read;key:o;press:reader-enhance;press:restore-customize,change,
+restore-close,,New,"Enhance sheet over details or Library, Close",library,cmd+4;press:book-*-{url2};press:detail-menu;press:menu-enhance,change,
+menu-enhance,,New,"Book menu, Enhance…",library,cmd+4;press:book-*-{url2};press:detail-menu,change,
 menu-enhanced,,New,"Book menu, Show enhanced pages",library,key:shift+f10,change,needs an enhanced page
 menu-revert,,New,"Book menu, Revert to originals",library,key:shift+f10,change,needs an enhanced page
 pick-enhance,,New,"Library, picked books bar, Enhance…",library,key:x,change,
@@ -698,12 +706,12 @@ setup-pause,,New,"Setting up enhancement, Pause",library,,change,needs a first r
 setup-resume,,New,"Setting up enhancement, Resume",library,,change,needs a paused or failed setup
 setup-cancel,,New,"Setting up enhancement, Stop setup",library,,change,needs a first run that downloads the runtime
 setup-done,,New,"Setting up enhancement, Done",library,,change,needs a finished setup
-enhance-setup,,New,"Downloads, Enhancing, Show setup",library,,change,needs a running setup
-enhance-pause-*,,New,"Downloads, Enhancing, Pause",library,,change,needs enhancing work
-enhance-resume-*,,New,"Downloads, Enhancing, Resume",library,,change,needs paused enhancing work
-enhance-retry-*,,New,"Downloads, Enhancing, Retry failed",library,,change,needs a failed page
-enhance-compare-*,,New,"Downloads, Enhancing, Compare",library,,change,needs an enhanced page
-enhance-cancel-*,,New,"Downloads, Enhancing, Stop",library,,change,needs enhancing work
+enhance-setup,,New,"AI jobs, Show setup",library,cmd+0,change,needs a running setup
+enhance-pause-*,,New,"AI jobs, Pause",library,cmd+0,change,needs enhancing work
+enhance-resume-*,,New,"AI jobs, Resume",library,cmd+0,change,needs paused enhancing work
+enhance-retry-*,,New,"AI jobs, Retry failed",library,cmd+0,change,needs a failed page
+enhance-compare-*,,New,"AI jobs, Compare",library,cmd+0,change,needs an enhanced page
+enhance-cancel-*,,New,"AI jobs, Stop",library,cmd+0,change,needs enhancing work
 settings-Enhancement,,New,"Settings, Enhancement",library,cmd+9,change,
 enhance-default-auto,,New,"Settings, Enhancement: Back to Auto",library,cmd+9;press:settings-Enhancement,change,needs a changed default recipe
 enhance-forget-books,,New,"Settings, Enhancement: Forget book recipes",library,cmd+9;press:settings-Enhancement,change,needs a book with its own recipe

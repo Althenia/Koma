@@ -43,6 +43,7 @@ pub(super) struct Sheet {
     books: Vec<Gallery>,
     recipe: Recipe,
     seat: Seat,
+    customize: bool,
 }
 
 pub(super) struct Restoration {
@@ -64,6 +65,7 @@ pub(super) struct Restoration {
     /// Steps the last request needs installed.
     wanted: Vec<Feature>,
     watching: bool,
+    applying: Option<u64>,
     /// The page last reported as on screen.
     visible: Option<(String, usize)>,
 }
@@ -94,6 +96,7 @@ impl Restoration {
             anchor: None,
             wanted: vec![],
             watching: false,
+            applying: None,
             visible: None,
         }
     }
@@ -137,6 +140,89 @@ impl Desk {
         }
     }
 
+    /// A shortcut for the entire book, never a change to its saved defaults.
+    pub(super) fn decensor_book(&mut self, book: &Gallery, w: &mut Window, cx: &mut Context<Self>) {
+        self.start_decensor(book, Seat::Layer, w, cx);
+    }
+
+    pub(super) fn decensor_in_reader(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(book) = self.active.clone() {
+            self.start_decensor(&book, Seat::Reader, w, cx);
+        }
+    }
+
+    fn start_decensor(
+        &mut self,
+        book: &Gallery,
+        seat: Seat,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let snap = &self.restore.engine.snapshot;
+        let warning = if !on_device(self, book) {
+            Some("Download this book first. Only pages on this device are enhanced.".to_owned())
+        } else {
+            snap.unsupported
+                .as_ref()
+                .or(snap.blocker.as_ref())
+                .map(|fault| self.fault_text(fault))
+        };
+        if let Some(warning) = warning {
+            if seat == Seat::Reader {
+                self.reader.notice = warning;
+            } else {
+                self.status = warning;
+            }
+            return;
+        }
+        self.restore.engine.wake();
+        self.queue_pages(
+            vec![(book.clone(), Target::Book.pages(book.pages))],
+            Recipe::decensor_book(),
+            seat,
+            w,
+            cx,
+        );
+    }
+
+    fn use_previews(&mut self, id: u64, cx: &mut Context<Self>) {
+        if self.restore.applying.is_some() {
+            return;
+        }
+        let engine = &self.restore.engine;
+        let Some(batch) = engine.snapshot.batches.iter().find(|b| b.id == id) else {
+            return;
+        };
+        let book = batch.book.clone();
+        let expected = batch.unused;
+        let Some(pipeline) = engine.exporter() else {
+            self.status = failure_text(Failure::Storage).into();
+            return;
+        };
+        self.restore.applying = Some(id);
+        self.status = "Applying previews…".into();
+        let task = cx.background_spawn(async move { pipeline.use_previews(id, expected) });
+        cx.spawn(async move |view, cx| {
+            let result = task.await;
+            let _ = view.update(cx, |s, cx| {
+                s.restore.applying = None;
+                s.status = match result {
+                    Ok(()) => {
+                        s.forget_restored(cx);
+                        s.show_enhanced(&book, true, cx);
+                        "Previews applied. Previous choices were kept."
+                    }
+                    Err(Failure::SourceChanged) => "The page changed. Find censored areas again.",
+                    Err(Failure::ModelOutput) => "The result file is missing. Run the page again.",
+                    Err(failure) => failure_text(failure),
+                }
+                .into();
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// Opens the enhance sheet for pages of the open book, beside the reader.
     pub(super) fn enhance_in_reader(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let Some(g) = self.active.clone() else {
@@ -153,12 +239,14 @@ impl Desk {
             _ => Target::Page(self.page),
         };
         let recipe = self.restore.saved.defaults.for_book(&g.url).clone();
+        self.restore.notice.clear();
         self.restore.engine.wake();
         self.restore.sheet = Some(Sheet {
             target,
             books: vec![g],
             recipe,
             seat: Seat::Reader,
+            customize: false,
         });
         self.open_enhance_panel(w, cx);
     }
@@ -177,6 +265,7 @@ impl Desk {
             self.restore.saved.defaults.recipe.clone()
         };
         self.restore.engine.wake();
+        self.restore.notice.clear();
         let target = if books.len() == 1 {
             Target::Book
         } else {
@@ -187,6 +276,7 @@ impl Desk {
             books,
             recipe,
             seat: Seat::Layer,
+            customize: false,
         });
         cx.notify();
     }
@@ -231,14 +321,24 @@ impl Desk {
             .map(|g| (g.clone(), sheet.target.pages(g.pages)))
             .filter(|(_, pages)| !pages.is_empty())
             .collect();
-        if books.is_empty() || sheet.recipe.is_noop() {
+        if books.is_empty() || !self.sheet_runnable(&sheet) {
             self.restore.sheet = Some(sheet);
             return;
         }
-        let visible = (sheet.seat == Seat::Reader)
+        self.queue_pages(books, self.runnable(&sheet.recipe), sheet.seat, w, cx);
+    }
+
+    fn queue_pages(
+        &mut self,
+        books: Vec<(Gallery, Vec<usize>)>,
+        recipe: Recipe,
+        seat: Seat,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let visible = (seat == Seat::Reader)
             .then(|| self.active.as_ref().map(|g| (g.url.clone(), self.page)))
             .flatten();
-        let recipe = self.runnable(&sheet.recipe);
         let features = plan::features(&recipe);
         if !self.restore.engine.snapshot.ready_for(&features) {
             self.restore.wanted = features.clone();
@@ -250,7 +350,7 @@ impl Desk {
             recipe,
             visible,
         });
-        if sheet.seat == Seat::Reader {
+        if seat == Seat::Reader {
             self.close_reader_panel(w, cx);
             self.reader.notice = "Queued. Your originals stay as they are.".into();
         } else {
@@ -362,6 +462,12 @@ impl Desk {
         if !on_device(self, g) {
             return items;
         }
+        let book = g.clone();
+        items.push(MenuItem::new(
+            "menu-decensor-book",
+            "Decensor book",
+            move |s, w, c| s.decensor_book(&book, w, c),
+        ));
         let book = g.clone();
         items.push(MenuItem::new(
             "menu-enhance",

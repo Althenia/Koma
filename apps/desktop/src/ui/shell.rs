@@ -226,7 +226,21 @@ impl Desk {
         })
         .text_color(rgb(if on { t.ink } else { t.third }))
         .hover(move |d| d.text_color(rgb(t.ink)))
-        .child(pixel(place.label(), size, size + 8.).whitespace_nowrap())
+        .child(
+            pixel(place.label(), size, size + 8.)
+                .whitespace_nowrap()
+                .when(on, |label| {
+                    label.child(
+                        div()
+                            .absolute()
+                            .bottom_0()
+                            .left_0()
+                            .right_0()
+                            .h(px(2.))
+                            .bg(rgb(t.ink)),
+                    )
+                }),
+        )
         .into_any_element()
     }
     fn work(&self) -> Option<(String, String)> {
@@ -387,8 +401,15 @@ impl Desk {
             });
         self.bar(w, vec![nav.into_any_element(), end.into_any_element()], cx)
     }
-    fn notice(&self, text: impl Caption, color: u32, actions: Vec<AnyElement>) -> Div {
+    fn notice(
+        &self,
+        id: &'static str,
+        text: impl Caption,
+        color: u32,
+        actions: Vec<AnyElement>,
+    ) -> Div {
         let t = self.theme();
+        let text = text.caption().into_owned();
         div()
             .flex()
             .items_center()
@@ -403,10 +424,14 @@ impl Desk {
             .border_color(rgb(t.rule))
             .child(
                 div()
+                    .id(id)
+                    .accessibility_id(id)
+                    .role(Role::Status)
+                    .aria_label(text.clone())
                     .flex_1()
                     .min_w_0()
                     .text_color(rgb(color))
-                    .child(text.caption().into_owned()),
+                    .child(text),
             )
             .children(actions)
     }
@@ -415,6 +440,7 @@ impl Desk {
         let mut notices = vec![];
         if self.protected {
             notices.push(self.notice(
+                "notice-protected",
                 self.tr(
                     "Library unreadable or newer than Koma. Saving is off. Your file is intact.",
                 ),
@@ -428,6 +454,7 @@ impl Desk {
             ));
         } else if self.save_error {
             notices.push(self.notice(
+                "notice-save-error",
                 self.tr("Changes could not be saved. Check the data folder and free space."),
                 t.coral,
                 vec![
@@ -444,6 +471,7 @@ impl Desk {
                 .say(&self.status)
                 .into_owned();
             notices.push(self.notice(
+                "notice-status",
                 text,
                 t.ink,
                 vec![self.icon_button(
@@ -457,6 +485,7 @@ impl Desk {
         }
         if self.clipboard_link.is_some() {
             notices.push(self.notice(
+                "notice-clipboard",
                 self.tr("Gallery link on clipboard"),
                 t.ink,
                 vec![
@@ -477,6 +506,7 @@ impl Desk {
         }
         if self.exit_prompt.is_some() {
             notices.push(self.notice(
+                "notice-exit",
                 self.tr("Press Back again to close Koma."),
                 t.ink,
                 vec![

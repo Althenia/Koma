@@ -7,12 +7,12 @@ import shutil
 import subprocess
 import time
 
-from app import KEYS, SIZES, DeadRoute, Releases, Sites, World, bundle, end, pictures, running
+from app import KEYS, SIZES, DeadRoute, Releases, Sites, World, bundle, end, pictures, png, running
 
 ALL = []
 DEBUG = None
-VERSION = "0.4.0-alpha.7"
-NEWER = "0.4.0-alpha.8"
+VERSION = "0.4.0-beta.1"
+NEWER = "0.4.0-beta.2"
 TITLE = 32
 BAR = 68
 NARROW = 1000
@@ -67,7 +67,15 @@ def ai_starts_from_books_and_keeps_setup_separate_from_downloads(work, binary, v
         world.until(lambda: world.find("ai-library"), "the AI tab has no way to choose a book")
         assert world.find("ai-import") and not world.find("download-options")
         assert not world.find("enhance-status-*") and not world.find("setup-cancel")
-        world.capture(views / "ai-empty.png")
+        world.capture(views / "ai-books.png")
+        world.click("ai-decensor-2")
+        check_book_start(world, world.url(2))
+        world.until(lambda: world.find("enhance-setup"), "stopped setup has no way back")
+        world.press("enhance-setup")
+        world.until(lambda: world.find("setup-cancel"), "cannot recover setup")
+        world.press("setup-cancel")
+        world.press("enhance-cancel-1")
+        world.until(lambda: not world.find("enhance-cancel-1"), "batch not cancelled")
         world.press("ai-library")
         world.until(lambda: card(world), "AI does not open the library")
         world.key("alt+left")
@@ -79,6 +87,11 @@ def ai_starts_from_books_and_keeps_setup_separate_from_downloads(work, binary, v
         world.until(lambda: world.find("ai-import"), "the command does not open AI")
         world.press("ai-import")
         world.until(lambda: world.find("import-back"), "AI does not open import")
+    with opened(work, binary, fixture="empty") as (world, _):
+        world.key("cmd+0")
+        world.until(lambda: world.find("ai-library"), "empty AI view offers no library route")
+        assert world.find("ai-import") and not world.find("ai-decensor-*")
+        world.capture(views / "ai-empty.png")
 
 
 @flow
@@ -622,6 +635,116 @@ def detections_open_for_decensor_before_a_preview_exists(work, binary, views):
             world.until(lambda: world.find("compare-include-1"), "undo did not restore the pending bar")
 
 
+def check_book_start(world, book):
+    world.until(lambda: world.find("setup-cancel"), "one click did not start first-use setup", 15)
+    assert not world.find("restore-run"), "whole-book shortcut still needs confirmation"
+    world.press("setup-cancel")
+    queue = world.data / "Restoration" / "queue.json"
+    world.until(lambda: queue.is_file() and len(json.loads(queue.read_text())["jobs"]) == 12,
+                "not all 12 pages were queued", 15)
+    jobs = json.loads(queue.read_text())["jobs"]
+    assert len({j["batch"] for j in jobs}) == 1
+    assert {j["page"]["book"] for j in jobs} == {book}
+    assert sorted(j["page"]["index"] for j in jobs) == list(range(12))
+    for job in jobs:
+        recipe = job["recipe"]
+        assert recipe["detect"] and recipe["reconstruct"]["diffusion_cream"]
+        assert not recipe["deblur"] and not recipe["upscale"]
+    return queue
+
+
+def seed_book_previews(queue):
+    """Stand in for the runtime only, using the submitted jobs and their real source hashes."""
+    root = queue.parent
+    saved = json.loads(queue.read_text())
+    sources = json.loads((root / "batches.json").read_text())["sources"]
+    entries = {}
+    for i, job in enumerate(saved["jobs"]):
+        if i < 2:
+            image = png(600, 900, 40 + i)
+            key = dict(page=job["page"], source=sources[str(job["id"])], mask="fixture", seed=20,
+                       runtime="fixture", models=[], settings=[["Detect", "{}"], ["Reconstruct", "{}"]])
+            variant = hashlib.sha256(image).hexdigest()
+            (root / "results" / "variants" / f"{variant}.png").write_bytes(image)
+            entries[variant] = dict(id=variant, key=key, kind="Preview", bytes=len(image), width=600,
+                                    height=900, layout="Rgb", sha256=variant, used=i + 1)
+            job["state"] = {"Done": {"variant": variant}}
+        elif i == 2:
+            job["state"] = {"Failed": {"error": "graphics-memory"}}
+        else:
+            job["state"] = {"Skipped": {"reason": "review" if i == 3 else "clean"}}
+    index = root / "results" / "index.json"
+    index.write_text(json.dumps(dict(entries=entries, clock=2, limit=None)))
+    queue.write_text(json.dumps(saved))
+    return index
+
+
+@flow
+def decensor_book_keeps_the_whole_book_in_one_request(work, binary, views):
+    for dark in (False, True):
+        with opened(work, binary, dark=dark) as (world, _):
+            book = world.url(2)
+            world.resize(800, 600)
+            world.press("nav-2")
+            world.press(f"book-*-{book}")
+            assert world.find("detail-decensor")
+            world.press("detail-menu")
+            assert world.find("menu-decensor-book")
+            world.press("menu-enhance")
+            world.press("restore-decensor")
+            assert "Decensor 12 pages" in world.texts()
+            assert not world.find("restore-step-*") and not world.find("restore-default")
+            world.key("escape")
+            world.press("detail-read")
+            world.until(lambda: world.find("reader-decensor-book"), "no whole-book action")
+            open_local_page_menu(world)
+            world.press("reader-enhance")
+            world.press("restore-scope-2")
+            world.press("restore-decensor")
+            assert "Decensor 12 pages" in world.texts() and not world.find("restore-step-*")
+            world.capture(views / f"whole-book-{dark}.png")
+            world.press("restore-scope-0")
+            assert "Decensor 1 page" in world.texts()
+            world.press("restore-scope-2")
+            world.press("restore-customize")
+            assert world.find("restore-remember") and world.find("restore-default")
+            world.press("restore-step-Deblur")
+            world.press("restore-step-Upscale")
+            assert world.find("restore-strength-*") and world.find("restore-scale-*")
+            world.press("restore-customize")
+            assert not world.find("restore-step-*") and "Decensor 12 pages" in world.texts()
+            world.press("restore-decensor")
+            world.key("escape")
+            assert not world.find("restore-run") and not world.find("setup-cancel")
+            if dark:
+                world.press("reader-back")
+                world.tab_to("detail-decensor")
+                world.key("enter")
+            else:
+                world.click("reader-decensor-book")
+            queue = check_book_start(world, book)
+            world.stop()
+            index = seed_book_previews(queue)
+            world.start()
+            world.resize(*((1366, 768) if dark else (800, 600)))
+            world.key("cmd+0")
+            world.until(lambda: world.find("enhance-use-1"), "finished previews cannot be used together")
+            assert world.find("enhance-compare-1") and world.find("enhance-review-1") and world.find("enhance-retry-1")
+            assert "Use 2 previews" in world.texts() and "1 page failed" in world.texts()
+            world.capture(views / f"ai-results-{dark}.png")
+            world.press("enhance-use-1")
+            world.until(lambda: not world.find("enhance-use-1") and "Previous choices were kept" in world.texts(),
+                        "bulk preview use did not finish")
+            assert [v["kind"] for v in json.loads(index.read_text())["entries"].values()] == ["Accepted", "Accepted"]
+            world.stop()
+            world.start()
+            world.key("cmd+0")
+            world.until(lambda: world.find("enhance-review-1"), "review missing on restart")
+            assert not world.find("enhance-use-1")
+            world.press("enhance-compare-1")
+            world.until(lambda: world.find("compare-accept"), "compare missed the generated page")
+
+
 @flow
 def pages_are_enhanced_from_the_reader_details_and_a_library_selection(work, binary, views):
     """Every way into enhancing, at the sizes the brief names, in both themes, mostly by keyboard.
@@ -638,6 +761,8 @@ def pages_are_enhanced_from_the_reader_details_and_a_library_selection(work, bin
                 open_local_page_menu(world)
                 world.press("reader-enhance")
                 world.until(lambda: world.find("restore-run"), "Enhance… opens no sheet")
+                assert not world.find("restore-step-*")
+                world.press("restore-customize")
                 for step in ("Detect", "Reconstruct", "Deblur", "Upscale"):
                     assert world.find(f"restore-step-{step}"), f"the sheet has no {step} switch"
                 world.capture(views / f"enhance-sheet-{size}-{theme}.png")
