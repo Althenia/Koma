@@ -231,6 +231,9 @@ fn embedded_reading_faces_shape_headings_digits_and_body_without_system_installs
     }
     let mut book = font(BODY);
     book.weight = FontWeight::SEMIBOLD;
+    let mut display = reading_font(koma_desktop::theme::DISPLAY);
+    display.weight = FontWeight::SEMIBOLD;
+    assert_ne!(text.font_id(&display)?, text.font_id(&book)?);
     assert_ne!(text.font_id(&book)?, text.font_id(&font(BODY))?);
     assert_ne!(text.font_id(&font(BODY))?, text.font_id(&font(PIXEL))?);
     Ok(())

@@ -39,6 +39,10 @@ pub const PIXEL: &str = "Geist Pixel Square";
 #[cfg(target_os = "macos")]
 pub const PIXEL: &str = "Geist Pixel";
 pub const BODY: &str = "Geist";
+// DirectWrite includes the optical size in the bundled face's family name.
+#[cfg(windows)]
+pub const DISPLAY: &str = "Fraunces 9pt";
+#[cfg(not(windows))]
 pub const DISPLAY: &str = "Fraunces";
 pub const GUTTER: f32 = 8.;
 pub const MIN_WIDTH: f32 = 640.;
