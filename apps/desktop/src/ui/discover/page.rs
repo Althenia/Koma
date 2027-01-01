@@ -687,7 +687,7 @@ impl Desk {
                 .child(filters);
         }
         // Keep the return to results reachable, including when long labels wrap.
-        let room = self.viewport.1 - frame::BAR - QUERY - 72.;
+        let room = self.viewport.1 - frame::BAR - tabs::STRIP - QUERY - 72.;
         column()
             .flex_shrink_0()
             .child(

@@ -45,7 +45,7 @@ cargo build --locked -p koma-desktop
 1. Confirm the reported behavior against the source.
 2. Write a test for what a person can observe, and watch it fail.
 3. Fix the cause everywhere it occurs. Remove what the change replaces.
-4. Update the relevant pages in `docs` and record visible changes in the version’s release notes under `docs/releases/`.
+4. Update the relevant pages in `docs` and record visible changes in the version’s release notes under `docs/release/`.
 
 ## Checks
 
@@ -75,7 +75,7 @@ Never put accounts, personal data or local paths in code, documentation or pictu
 
 ## Releasing
 
-Name the release files as [Release notes](docs/releases/README.md#files) lists them, or Koma will not offer the release.
+Name the release files as [Release notes](docs/release/README.md#files) lists them, or Koma will not offer the release.
 
 ## Commits
 

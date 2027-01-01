@@ -46,7 +46,7 @@ sources:
   - {id: readme, resource: 'repo:///README.md', title: Native usage and development}
   - {id: acceptance, resource: 'repo:///docs/ACCEPTANCE.md', title: Local acceptance and Windows release limits}
   - {id: install, resource: 'repo:///docs/INSTALL-GUIDE.md', title: Installation and recovery}
-  - {id: release, resource: 'repo:///docs/releases/v0.4.0-alpha.1.md', title: Release notes}
+  - {id: release, resource: 'repo:///docs/release/v0.4.0-alpha.1.md', title: Release notes}
   - {id: licenses, resource: 'repo:///docs/LICENSES.md', title: Packaged notices and inventory}
 ---
 
@@ -258,7 +258,7 @@ Record the case ID, revision or artifact hash, environment, observation and evid
 [^readme]: `README.md`
 [^acceptance]: `docs/ACCEPTANCE.md`
 [^install]: `docs/INSTALL-GUIDE.md`
-[^release]: `docs/releases/v0.4.0-alpha.1.md`
+[^release]: `docs/release/v0.4.0-alpha.1.md`
 [^licenses]: `docs/LICENSES.md`
 [^coverage]: `docs/coverage/Behaviors.csv`
 [^inventory]: `docs/coverage/README.md`

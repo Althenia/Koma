@@ -1,46 +1,52 @@
-# Koma
+<h1 align="center">
+  <img src="apps/desktop/assets/brand/koma-128.png" width="80" alt=""><br>
+  Koma
+</h1>
 
-[![Releases](https://img.shields.io/github/v/release/Althenia/Koma?include_prereleases&style=flat&color=73E3BD)](https://github.com/Althenia/Koma/releases)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](./LICENSE)
-![Platforms](https://img.shields.io/badge/platforms-Windows%20x64%20%7C%20macOS%20arm64-73E3BD)
+<p align="center">
+  <strong>A manga and doujinshi reader for Windows and Mac.</strong><br>
+  Drop in a folder, ZIP or CBZ. Read offline and pick up where you left off.
+</p>
 
-**A manga and doujinshi library and reader that runs on your own computer.** It searches ExHentai and nhentai, and reads the folders, ZIP and CBZ files you already have.
+<p align="center">
+  <a href="https://github.com/Althenia/Koma/releases/tag/v0.4.0-beta.1"><strong>Download the beta</strong></a> ·
+  <a href="docs/USING.md">Reader guide</a> ·
+  <a href="docs/release/README.md">Release notes</a>
+</p>
 
-## Who it is for
+![Koma in single-page mode with the first page of Pepper and Carrot open and three page thumbnails below](docs/design/restoration/native/windows-reimported-reader-dark.jpg)
 
-Koma is for adult readers who keep their books on their own machine. ExHentai and nhentai carry adult material.
+*Reader in Koma 0.4.0-alpha.5. Adapted pages from [Pepper&Carrot](https://www.peppercarrot.com/) by David Revoy, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).*
 
-- Search each site with filters and page through the results.
-- Import many folders at once and let Koma pick the covers.
-- Download books and read them offline.
-- Keep your library, reading places and passwords on your computer.
+## Read your first book
 
-## Quick start
+**[Koma 0.4.0-beta.1](https://github.com/Althenia/Koma/releases/tag/v0.4.0-beta.1)** is a pre-release. Windows builds are unsigned. The Mac app is ad hoc signed but not notarized. [Check the download](docs/INSTALL-GUIDE.md#check-the-download) against `SHA256SUMS.txt` before opening it. If you use 0.3.0, [back up your library and upgrade manually](docs/INSTALL-GUIDE.md#upgrade-from-030).
 
-Download [Koma 0.4.0-beta.1](https://github.com/Althenia/Koma/releases/tag/v0.4.0-beta.1) for Windows x64 or Apple silicon. This is a pre-release. The Windows packages are unsigned and the Mac app is not notarized. See the [installation guide](docs/INSTALL-GUIDE.md).
-
-| Do this | With |
+| System | Download and install |
 | --- | --- |
-| Add your own books | Ctrl+O (macOS: ⌘O), or drop folders on the window |
-| Open ExHentai | Sign in with your E-Hentai account |
-| Search nhentai | Open nhentai; no account needed |
-| Find a command | Ctrl+K (macOS: ⌘K) |
+| Windows 10 or 11 (x64) | Run `Koma-Setup-0.4.0-beta.1-x64.exe`. For a portable copy, extract all of `Koma-x64.zip` and open `Koma.exe`. |
+| macOS 13 or later (Apple silicon) | Open `Koma-0.4.0-beta.1-arm64.dmg` and drag Koma to Applications. |
 
-Koma looks for new versions on GitHub and installs one after you press **Update**. An installed 0.3.0 is not offered a pre-release, so install 0.4.0-beta.1 by hand once.
+1. Open Koma and drop a folder of images, a ZIP or a CBZ onto the window. No account is needed for local books.
+2. Check the covers and titles. Leave the files where they are or copy them into Koma’s folder.
+3. In **Library**, select a cover and press **Space** to read. Turn pages with the arrow keys. Press **S** to switch between one page and a spread.
 
-## Documentation
+## Keep your collection together
 
-| Page | Covers |
-| --- | --- |
-| [Installation](docs/INSTALL-GUIDE.md) | Download, install, upgrade, back up and remove |
-| [Using Koma](docs/USING.md) | Places, import and shortcuts |
-| [Release notes](docs/releases/README.md) | Changes by version |
-| [Documentation index](docs/README.md) | Every page |
+- **Organize books in place.** Import a whole folder tree, change a cover and filter your shelves by tag.
+- **Read right to left or left to right.** A wide illustration fills the spread on its own. The next two pages pair up again.
+- **Keep searches open.** Each tab remembers its filters, results and scroll position. Download books to read offline.
 
-## Build from source
+Koma is for adults. The optional ExHentai and nhentai catalogs contain adult material. ExHentai requires an E-Hentai account with access. You can browse nhentai without signing in.
 
-With Git and the Rust toolchain named in [CONTRIBUTING.md](./CONTRIBUTING.md), run `./scripts/macos.sh` on macOS or `.\scripts\windows.ps1` on Windows. Both write packages to `target`.
+## Enhance a book on your computer
 
-## License
+The optional **Decensor** feature in beta.1 needs 9.45 GB of models plus any missing tools. Koma downloads them on first use. It processes pages on your computer without uploading them. Rebuilt details are generated guesses, not the original artwork.
 
-Koma is licensed under the MIT License. See [LICENSE](./LICENSE) for the text and [NOTICE](./NOTICE) for the third-party software and fonts it includes.
+Open a local or downloaded book and choose **Decensor book** once. You can keep reading while it runs. Open **AI** to compare previews with the originals or review uncertain areas. **Use previews** applies finished previews without replacing versions you already chose.
+
+[Page enhancement and review](docs/USING.md#enhance-pages) · [Keyboard shortcuts](docs/USING.md#shortcuts) · [Installation and backups](docs/INSTALL-GUIDE.md)
+
+## Contributing and license
+
+[Contributing](CONTRIBUTING.md) covers building and testing Koma. The app uses the [MIT License](LICENSE). See [NOTICE](NOTICE) for third-party software and fonts.
