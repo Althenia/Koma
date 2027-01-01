@@ -9,8 +9,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Althenia/Koma/releases/tag/v0.4.0-alpha.7"><strong>Download Koma</strong></a> ·
-  <a href="https://github.com/Althenia/Koma/blob/v0.4.0-alpha.7/docs/USING.md">Reader guide</a> ·
+  <a href="https://github.com/Althenia/Koma/releases/tag/v0.4.0-beta.1"><strong>Download the beta</strong></a> ·
+  <a href="docs/USING.md">Reader guide</a> ·
   <a href="docs/release/README.md">Release notes</a>
 </p>
 
@@ -20,12 +20,12 @@
 
 ## Read your first book
 
-**[Koma 0.4.0-alpha.7](https://github.com/Althenia/Koma/releases/tag/v0.4.0-alpha.7)** is a pre-release. Windows builds are unsigned. The Mac app is ad hoc signed but not notarized. [Check the download](https://github.com/Althenia/Koma/blob/v0.4.0-alpha.7/docs/INSTALL-GUIDE.md#check-the-download) against `SHA256SUMS.txt` before opening it. If you use 0.3.0, [back up your library and upgrade manually](https://github.com/Althenia/Koma/blob/v0.4.0-alpha.7/docs/INSTALL-GUIDE.md#upgrade-from-030).
+**[Koma 0.4.0-beta.1](https://github.com/Althenia/Koma/releases/tag/v0.4.0-beta.1)** is a pre-release. Windows builds are unsigned. The Mac app is ad hoc signed but not notarized. [Check the download](docs/INSTALL-GUIDE.md#check-the-download) against `SHA256SUMS.txt` before opening it. If you use 0.3.0, [back up your library and upgrade manually](docs/INSTALL-GUIDE.md#upgrade-from-030).
 
 | System | Download and install |
 | --- | --- |
-| Windows 10 or 11 (x64) | Run `Koma-Setup-0.4.0-alpha.7-x64.exe`. For a portable copy, extract all of `Koma-x64.zip` and open `Koma.exe`. |
-| macOS 13 or later (Apple silicon) | Open `Koma-0.4.0-alpha.7-arm64.dmg` and drag Koma to Applications. |
+| Windows 10 or 11 (x64) | Run `Koma-Setup-0.4.0-beta.1-x64.exe`. For a portable copy, extract all of `Koma-x64.zip` and open `Koma.exe`. |
+| macOS 13 or later (Apple silicon) | Open `Koma-0.4.0-beta.1-arm64.dmg` and drag Koma to Applications. |
 
 1. Open Koma and drop a folder of images, a ZIP or a CBZ onto the window. No account is needed for local books.
 2. Check the covers and titles. Leave the files where they are or copy them into Koma’s folder.
@@ -41,11 +41,11 @@ Koma is for adults. The optional ExHentai and nhentai catalogs contain adult mat
 
 ## Enhance a book on your computer
 
-The optional **Decensor** feature needs 9.45 GB of models plus any missing tools. Koma downloads them on first use. It processes pages on your computer without uploading them. Rebuilt details are generated guesses, not the original artwork.
+The optional **Decensor** feature in beta.1 needs 9.45 GB of models plus any missing tools. Koma downloads them on first use. It processes pages on your computer without uploading them. Rebuilt details are generated guesses, not the original artwork.
 
-**Coming in [beta.1](docs/release/v0.4.0-beta.1.md):** Open a local or downloaded book and choose **Decensor book** once. You can keep reading while it runs. Open **AI** to compare previews with the originals or review uncertain areas. **Use previews** applies finished previews without replacing versions you already chose.
+Open a local or downloaded book and choose **Decensor book** once. You can keep reading while it runs. Open **AI** to compare previews with the originals or review uncertain areas. **Use previews** applies finished previews without replacing versions you already chose.
 
-[Page enhancement and review](https://github.com/Althenia/Koma/blob/v0.4.0-alpha.7/docs/USING.md#enhance-pages) · [Keyboard shortcuts](https://github.com/Althenia/Koma/blob/v0.4.0-alpha.7/docs/USING.md#shortcuts) · [Installation and backups](https://github.com/Althenia/Koma/blob/v0.4.0-alpha.7/docs/INSTALL-GUIDE.md)
+[Page enhancement and review](docs/USING.md#enhance-pages) · [Keyboard shortcuts](docs/USING.md#shortcuts) · [Installation and backups](docs/INSTALL-GUIDE.md)
 
 ## Contributing and license
 

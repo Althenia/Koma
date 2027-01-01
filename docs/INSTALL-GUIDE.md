@@ -1,12 +1,12 @@
 # Koma 0.4.0-beta.1 installation
 
-This guide covers the upcoming beta. For a published build, see [available downloads](https://github.com/Althenia/Koma/releases) and the installation guide included with your version. An installed 0.3.0 is not offered it, so install it by hand once. After that, Koma looks for new versions on GitHub and installs one after you press **Update**.
+This is a pre-release. Download it from the project's Releases page. An installed 0.3.0 is not offered it, so install it by hand once. After that, Koma looks for new versions on GitHub and installs one after you press **Update**.
 
 Koma keeps one profile per user: `%LOCALAPPDATA%\Koma` on Windows and `~/Library/Application Support/Koma` on macOS. The installer and portable copies share it. Close one copy before starting another.
 
 ## Check the download
 
-The Windows packages are unsigned. The Mac app is ad hoc signed, not notarized. Compare the full SHA-256 hash of your download with the entry in `SHA256SUMS.txt` on the [release page](https://github.com/Althenia/Koma/releases). Stop on a mismatch.
+The Windows packages are unsigned. The Mac app is ad hoc signed, not notarized. Compare the full SHA-256 hash of your download with the entry in `SHA256SUMS.txt` on the [release page](https://github.com/Althenia/Koma/releases/tag/v0.4.0-beta.1). Stop on a mismatch.
 
 ```powershell
 Get-FileHash .\Koma-Setup-0.4.0-beta.1-x64.exe -Algorithm SHA256
