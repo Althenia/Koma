@@ -106,7 +106,7 @@ pub(super) enum Request {
         page: usize,
         masks: PageMasks,
         recipe: Recipe,
-        seed: u64,
+        reply: mpsc::Sender<Result<u64, Failure>>,
     },
     SaveMasks {
         book: String,
@@ -156,6 +156,9 @@ impl Model for Lazy {
     fn ready(&self, op: koma_restore::Op) -> bool {
         Model::ready(self.get(), op)
     }
+    fn cream_ready(&self) -> bool {
+        Model::cream_ready(self.get())
+    }
 }
 
 pub(super) struct Probe {
@@ -167,7 +170,7 @@ pub(super) struct Probe {
 
 impl Probe {
     /// Reads the current state of setup, the device, jobs and storage.
-    pub(super) fn read(&self) -> Snapshot {
+    pub(super) fn read(&self, wanted: &[Feature]) -> Snapshot {
         let mut snap = Snapshot {
             notices: embedded_notices(),
             import: self
@@ -202,16 +205,11 @@ impl Probe {
                 status.repair
             };
             let missing: Vec<_> = snap
-                .installable(&[
-                    Feature::Detect,
-                    Feature::Decensor,
-                    Feature::Deblur,
-                    Feature::Upscale,
-                ])
+                .installable(wanted)
                 .into_iter()
                 .filter(|f| !snap.features.contains(f))
                 .collect();
-            if !missing.is_empty() && snap.setup != SetupView::Ready {
+            if !missing.is_empty() {
                 snap.plan = service.plan(&missing).ok();
             }
         }
@@ -295,9 +293,26 @@ fn handle(
             page,
             masks,
             recipe,
-            seed,
+            reply,
         } => {
-            let _ = pipeline.rerun_region(&book.url, page, &masks, &recipe, seed);
+            let result = pipeline
+                .rerun_region(&book.url, page, &masks, &recipe, recipe.seed())
+                .map_err(|error| match error {
+                    koma_restore::Error::Invalid(code) => {
+                        Failure::from_code(&code).unwrap_or(Failure::ModelOutput)
+                    }
+                    koma_restore::Error::Io(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                        Failure::SourceMissing
+                    }
+                    _ => Failure::Storage,
+                });
+            if let Ok(id) = result
+                && matches!(pipeline.job_state(id), Some(koma_restore::JobState::Queued))
+                && !service.cream_ready()
+            {
+                s().provision(&[Feature::DiffusionCream]);
+            }
+            let _ = reply.send(result);
         }
         Request::SaveMasks { book, page, masks } => {
             let _ = pipeline.save_masks(&book, page, &masks);
@@ -469,6 +484,14 @@ impl Engine {
     }
     pub(in crate::ui) fn has_page(&self, book: &str, page: usize) -> bool {
         !self.variants(book, page).is_empty()
+    }
+    pub(in crate::ui) fn has_masks(&self, book: &str, page: usize) -> bool {
+        self.pipeline
+            .as_ref()
+            .is_some_and(|p| p.has_masks(book, page))
+    }
+    pub(super) fn job_state(&self, id: u64) -> Option<koma_restore::JobState> {
+        self.pipeline.as_ref()?.job_state(id)
     }
     pub(super) fn accepted(&self, book: &str, page: usize) -> Option<Variant> {
         self.pipeline.as_ref()?.accepted(book, page)

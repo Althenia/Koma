@@ -99,6 +99,12 @@ impl Settings {
         matches!(self.pending, Some((_, Action::SignIn | Action::SignOut)))
     }
 
+    pub(super) fn select(&mut self, section: Section, w: &mut Window, cx: &mut App) {
+        self.leave();
+        self.section = section;
+        self.search.update(cx, |f, c| f.set("", w, c));
+    }
+
     fn leave(&mut self) {
         self.exhentai = false;
         self.confirm = None;
@@ -1540,9 +1546,7 @@ impl Desk {
             let label = self.tr(item.label());
             menu = menu.child(
                 self.trigger(format!("settings-{item:?}"), label, cx, move |s, w, c| {
-                    s.settings.leave();
-                    s.settings.section = item;
-                    s.settings.search.update(c, |f, c| f.set("", w, c));
+                    s.settings.select(item, w, c);
                 })
                 .when(on, |d| d.aria_description(self.tr("Chosen")))
                 .h(px(38.))

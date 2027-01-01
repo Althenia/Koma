@@ -21,8 +21,8 @@ using Windows.Graphics.DirectX.Direct3D11;
 using Windows.Graphics.Imaging;
 
 sealed class DesktopTest : IDisposable {
-    static readonly int[] Places = { 0, 1, 8, 2, 3, 7 };
-    static readonly string[] PlaceNames = { "Home", "ExHentai", "nhentai", "Library", "Downloads", "Settings" };
+    static readonly int[] Places = { 0, 1, 8, 2, 3, 11, 7 };
+    static readonly string[] PlaceNames = { "Home", "ExHentai", "nhentai", "Library", "Downloads", "AI", "Settings" };
     static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 16000000 };
     static readonly List<object> Evidence = new List<object>();
     static readonly int[] Sky = { 0x339aaf, 0xe98350, 0x7260ae, 0x3e9180 };
@@ -240,11 +240,11 @@ sealed class DesktopTest : IDisposable {
 
     void Navigation(string book, int logicalWidth, int logicalHeight) {
         Resize(logicalWidth, logicalHeight);
-        string[] names = { "home", "exhentai", "nhentai", "library", "downloads", "history", "read-later", "favorites", "settings" };
-        int[] tabs = { 0, 1, 8, 2, 3, 2, 2, 2, 7 };
-        int[] artwork = { -1, -1, -1, Sky[0], -1, Sky[1], Sky[3], Sky[0], -1 };
+        string[] names = { "home", "exhentai", "nhentai", "library", "downloads", "history", "read-later", "favorites", "settings", "ai" };
+        int[] tabs = { 0, 1, 8, 2, 3, 2, 2, 2, 7, 11 };
+        int[] artwork = { -1, -1, -1, Sky[0], -1, Sky[1], Sky[3], Sky[0], -1, -1 };
         for (int i = 0; i < names.Length; ++i) {
-            Key('1' + i, true);
+            Key("1234567890"[i], true);
             switch (i) {
                 case 0: Control("home-section-0", ""); break;
                 case 1: Control("site-sign-in", ""); break;
@@ -258,6 +258,7 @@ sealed class DesktopTest : IDisposable {
                     Invoke("settings-Appearance", "");
                     Control("theme-" + (dark ? 0 : 1), dark ? "Dark" : "Light");
                     break;
+                case 9: Control("ai-library", "Open the library"); break;
             }
             string suffix = logicalWidth == 1366 ? "" : "-" + logicalWidth;
             Snapshot(names[i] + suffix, tabs[i], artwork[i], true);

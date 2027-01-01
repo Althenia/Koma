@@ -252,7 +252,11 @@ pub fn features(recipe: &Recipe) -> Vec<Feature> {
         f.push(Feature::Detect);
     }
     if recipe.reconstruct.is_some() {
-        f.push(Feature::Decensor);
+        f.push(if recipe.uses_diffusion_cream() {
+            Feature::DiffusionCream
+        } else {
+            Feature::Decensor
+        });
     }
     if recipe.enabled(Op::Deblur) {
         f.push(Feature::Deblur);
@@ -278,6 +282,6 @@ pub fn installable(features: &[Feature], can_rebuild: bool) -> Vec<Feature> {
     features
         .iter()
         .copied()
-        .filter(|f| can_rebuild || *f != Feature::Decensor)
+        .filter(|f| can_rebuild || !matches!(f, Feature::Decensor | Feature::DiffusionCream))
         .collect()
 }

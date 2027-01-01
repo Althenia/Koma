@@ -1,6 +1,6 @@
-# Koma 0.4.0-alpha.6 third-party notices
+# Koma 0.4.0-alpha.7 third-party notices
 
-The packaging scripts write a CycloneDX 1.5 list alongside the packages: `Koma-0.4.0-alpha.6-sbom.cdx.json` on Windows and `Koma-0.4.0-alpha.6-macos-sbom.cdx.json` on macOS. Both lists include Cargo.lock entries and font hashes. The Windows list also includes the WebView2 SDK. The lockfile includes build tools and other targets. It is not a list of linked Windows libraries or a license audit.
+The packaging scripts write a CycloneDX 1.5 list alongside the packages: `Koma-0.4.0-alpha.7-sbom.cdx.json` on Windows and `Koma-0.4.0-alpha.7-macos-sbom.cdx.json` on macOS. Both lists include Cargo.lock entries and font hashes. The Windows list also includes the WebView2 SDK. The lockfile includes build tools and other targets. It is not a list of linked Windows libraries or a license audit.
 
 ## Koma
 
@@ -45,17 +45,20 @@ Koma ships these files for local restoration:
 | --- | --- |
 | Real-CUGAN up2x and up4x "latest conservative" weights | Upscaling. Converted from the official bilibili files to safetensors by `scripts/restore/convert_cugan.py`, with the same weights. Copyright (c) 2022 bilibili. MIT, text below. |
 | Decensor conditioning (`decensor_positive.safetensors`, `decensor_negative.safetensors`) | Encoded once by the MOSS-Image text encoder (OpenMOSS-Team, Apache-2.0). |
+| Koma’s bar and mosaic workflows | Based on the [DiffusionCreamPy](https://github.com/Schwi-AI/DiffusionCreamPy) Bar-CNet++ and Mosaic-CNet++ workflows by Schwi-AI, using native ComfyUI nodes. |
 | `koma_nodes` | Koma's ComfyUI nodes, under Koma's MIT license above. |
 | `koma_nodes/mrcnn.py` | The detector's input and output handling, ported from Mask R-CNN (Copyright (c) 2017 Matterport, Inc.) as modified in hent-AI (Copyright (c) 2020 Nate). MIT, texts below. |
 | `koma_nodes/deblur_arch.py` | The deblur models' network definitions, copied from Restormer (Copyright (c) 2022 Syed Waqas Zamir and contributors, MIT) and NAFNet (Copyright (c) 2022 megvii-model, MIT; parts from BasicSR, Copyright 2018-2020 BasicSR Authors, Apache-2.0, full text in `docs/GPUI-LICENSE`). Texts below. |
 
-When a person turns restoration on, Koma downloads the following from their original sources into its own data folder. Each download is pinned by SHA-256 in the signed runtime list, and its own license file comes with it. Koma does not modify them. [`docs/restoration/runtime.md`](restoration/runtime.md) lists the revisions.
+When a person turns restoration on, Koma downloads the following from their original sources into its own data folder. Each download is pinned by SHA-256 in the signed runtime list or, for the two optional DiffusionCreamPy models, in Koma itself. Koma does not modify them. [`docs/restoration/runtime.md`](restoration/runtime.md) lists the revisions.
 
 | Component | License |
 | --- | --- |
 | ComfyUI v0.50.0 | GPL-3.0. Runs as a separate local process; Koma talks to it only over loopback HTTP. |
 | ComfyUI-MOSS-Toolkit 0.17.2 | Apache-2.0 |
 | ComfyUI-Spectrum-KSampler 3.0.0 | MIT |
+| [Animagine XL 4.0 Opt](https://huggingface.co/cagliostrolab/animagine-xl-4.0) | OpenRAIL++ |
+| [ControlNet Union SDXL ProMax](https://huggingface.co/xinsir/controlnet-union-sdxl-1.0) | Apache-2.0 |
 | MOSS-I2I decensor V2 adapter (sorryhyun/MOSS-I2I-LORAs) | Apache-2.0 |
 | MOSS-Image-Base DiT and VAE (OpenMOSS-Team); MOSS-Image INT8 DiT (Comfy-Org) | Apache-2.0 |
 | hent-AI censor detector, model 268, ONNX export (vadik82/censor-mrcnn-onnx) | MIT (hent-AI's license; the export's model card says MIT) |

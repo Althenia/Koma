@@ -37,7 +37,20 @@ Sources come from codeload zips of the exact commits, and Koma strips their top 
   - Adapter `loras/moss_i2i_decensor_v2.safetensors`: 148721896 bytes, `03079f964e75377a32e4b1f796cbec54c40fbf005b34ed2fde0fcd64d87c20f9`.
   - The MOSS-Image-Base VAE: 249521372 bytes, `c3bdf94d…f17a`.
 
-## Decensor settings
+## Reviewed masks: DiffusionCreamPy
+
+The reader’s **Decensor** action runs local API adaptations of Schwi-AI’s [Bar-CNet++](https://github.com/Schwi-AI/DiffusionCreamPy/blob/main/workflows/DiffusionCreamPy-Bar-CNet%2B%2B.json) and [Mosaic-CNet++](https://github.com/Schwi-AI/DiffusionCreamPy/blob/main/workflows/DiffusionCreamPy-Mosaic-CNet%2B%2B.json) templates (source blobs `4ee8fa4e` and `2bcd3d73`). The repository provides ComfyUI workflows, not a Python package. The API graphs are `cream_bar.json` and `cream_mosaic.json`. They preserve the SDXL checkpoint, prompts, Union conditioning and 10-step Euler/beta sampler. Bar removal uses repaint with a black control mask (CFG 5, denoise 1); mosaic uses a four-level tile hint and masked latent conditioning (CFG 7, denoise 0.5).
+
+Koma supplies the reviewed mask as inverse alpha rather than requiring green paint or a mask editor in ComfyUI. It groups the selected areas by kind, gives bars priority on overlaps, adds 128 pixels of context and composites back at source resolution with a four-pixel feather. Native ComfyUI nodes replace the external node packs; Koma handles cropping, resizing and blending instead of the templates’ shader, color matching and crop/merge nodes. This is not a pixel-identical export of the browser workflows.
+
+These two additional model files are pinned by the application in `restore/manifest.rs` so existing signed runtime sets can add the feature without replacing their manifest. They use the same verified download, import and repair paths. Neither is needed by detection alone or by Auto.
+
+| Model | Bytes | SHA-256 |
+| --- | ---: | --- |
+| [Animagine XL 4.0 Opt](https://huggingface.co/cagliostrolab/animagine-xl-4.0/tree/2b7c1b397761bf5bd3cc42e5b39ec99314a75a96), OpenRAIL++ | 6938350040 | `6327eca98bfb6538dd7a4edce22484a1bbc57a8cff6b11d075d40da1afb847ac` |
+| [ControlNet Union SDXL ProMax](https://huggingface.co/xinsir/controlnet-union-sdxl-1.0/tree/801a4a3fa3d4c936f4feea95b98607bc6726f80c), Apache-2.0 | 2513342408 | `9fae2e50cb431bfcbe05822b59ec2228df545ef27f711dea8949e9f4ed9f7cdc` |
+
+## Auto: MOSS decensor settings
 
 These values come from the V2 workflow and its model card. They are fixed in the manifest and filled into [`graphs/decensor.json`](../../apps/desktop/assets/restore/graphs/decensor.json):
 

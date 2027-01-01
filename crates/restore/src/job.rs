@@ -4,7 +4,7 @@
 //! Every start hands out a run number, and a result is accepted only for the current run, so a
 //! cancelled, paused or superseded run can never land a stale result.
 
-use crate::{Error, PageId, Recipe, Result};
+use crate::{Error, PageId, PageMasks, Recipe, Result};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -70,6 +70,9 @@ pub struct Job {
     pub key: String,
     pub page: PageId,
     pub recipe: Recipe,
+    /// Frozen at submission. Later edits belong to the next preview, even across restart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviewed: Option<PageMasks>,
     /// Jobs queued together, such as one book or a page range.
     pub batch: u64,
     pub state: JobState,
@@ -137,8 +140,23 @@ impl Queue {
     /// Queues work for a page. Identical work (same key) already queued, running, paused or done
     /// is reused instead of repeated; its id is returned.
     pub fn enqueue(&mut self, key: &str, page: &PageId, recipe: &Recipe, batch: u64) -> JobId {
+        self.enqueue_page(key, page, recipe, batch, None, |_| true)
+    }
+
+    /// A reviewed preview retains the detector classes and the exact edits submitted.
+    /// Completed work can be reused only if the corresponding preview still exists.
+    pub fn enqueue_page(
+        &mut self,
+        key: &str,
+        page: &PageId,
+        recipe: &Recipe,
+        batch: u64,
+        reviewed: Option<&PageMasks>,
+        available: impl Fn(&str) -> bool,
+    ) -> JobId {
         if let Some(j) = self.jobs.iter().find(|j| {
             j.key == key
+                && !matches!(&j.state, JobState::Done { variant } if !available(variant))
                 && matches!(
                     j.state,
                     JobState::Queued
@@ -157,6 +175,7 @@ impl Queue {
             key: key.to_string(),
             page: page.clone(),
             recipe: recipe.clone(),
+            reviewed: reviewed.cloned(),
             batch,
             state: JobState::Queued,
             attempts: 0,
@@ -227,14 +246,18 @@ impl Queue {
 
     /// Records a committed result for the current run.
     pub fn finish(&mut self, id: JobId, run: u64, variant: &str) -> Result<()> {
-        self.running(id, run)?.state = JobState::Done {
+        let job = self.running(id, run)?;
+        job.reviewed = None;
+        job.state = JobState::Done {
             variant: variant.to_string(),
         };
         Ok(())
     }
 
     pub fn skip(&mut self, id: JobId, run: u64, reason: &str) -> Result<()> {
-        self.running(id, run)?.state = JobState::Skipped {
+        let job = self.running(id, run)?;
+        job.reviewed = None;
+        job.state = JobState::Skipped {
             reason: reason.to_string(),
         };
         Ok(())
@@ -290,6 +313,7 @@ impl Queue {
     pub fn cancel(&mut self, id: JobId) -> Result<()> {
         let job = self.find(id)?;
         if !job.state.is_final() {
+            job.reviewed = None;
             job.state = JobState::Cancelled;
         }
         Ok(())
@@ -340,6 +364,7 @@ impl Queue {
             .iter_mut()
             .filter(|j| &j.page == page && j.key != keep && !j.state.is_final())
         {
+            j.reviewed = None;
             j.state = JobState::Cancelled;
             n += 1;
         }

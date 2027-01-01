@@ -1,4 +1,6 @@
 import contextlib
+import hashlib
+import json
 import pathlib
 import plistlib
 import shutil
@@ -9,13 +11,13 @@ from app import KEYS, SIZES, DeadRoute, Releases, Sites, World, bundle, end, pic
 
 ALL = []
 DEBUG = None
-VERSION = "0.4.0-alpha.6"
-NEWER = "0.4.0-alpha.7"
+VERSION = "0.4.0-alpha.7"
+NEWER = "0.4.0-alpha.8"
 TITLE = 32
 BAR = 68
 NARROW = 1000
-PLACES = ("nav-0", "nav-1", "nav-8", "nav-2", "nav-3", "nav-7")
-CHORDS = ("cmd+1", "cmd+2", "cmd+3", "cmd+4", "cmd+5", "cmd+6", "cmd+7", "cmd+8", "cmd+9", "cmd+o")
+PLACES = ("nav-0", "nav-1", "nav-8", "nav-2", "nav-3", "nav-11", "nav-7")
+CHORDS = ("cmd+1", "cmd+2", "cmd+3", "cmd+4", "cmd+5", "cmd+6", "cmd+7", "cmd+8", "cmd+9", "cmd+0", "cmd+o")
 
 
 def flow(check):
@@ -56,6 +58,27 @@ def the_places_and_their_keys_share_one_top_bar(work, binary, views):
             assert "Ctrl+" not in world.texts(), f"{chord}: a label still says Ctrl on macOS"
             world.capture(views / f"key-{chord.replace('+', '-')}.png")
         assert "E-Hentai" not in [n.get("title") for n in world.tree()], "E-Hentai is offered as a source"
+
+
+@flow
+def ai_starts_from_books_and_keeps_setup_separate_from_downloads(work, binary, views):
+    with opened(work, binary) as (world, _):
+        world.press("nav-11")
+        world.until(lambda: world.find("ai-library"), "the AI tab has no way to choose a book")
+        assert world.find("ai-import") and not world.find("download-options")
+        assert not world.find("enhance-status-*") and not world.find("setup-cancel")
+        world.capture(views / "ai-empty.png")
+        world.press("ai-library")
+        world.until(lambda: card(world), "AI does not open the library")
+        world.key("alt+left")
+        world.press("ai-settings")
+        world.until(lambda: world.find("enhance-setup-now"), "AI does not open enhancement setup")
+        world.key("cmd+5")
+        assert world.find("download-options") and not world.find("ai-settings")
+        command(world, "Go to AI", "Go to AI")
+        world.until(lambda: world.find("ai-import"), "the command does not open AI")
+        world.press("ai-import")
+        world.until(lambda: world.find("import-back"), "AI does not open import")
 
 
 @flow
@@ -303,7 +326,7 @@ def every_place_fits_every_size_in_both_themes(work, binary, views):
                 if got[0] < width:
                     limits.add(f"this screen stops at {got[0]} px, so {width} px was not checked")
                 for chord, place in (("cmd+1", "home"), ("cmd+2", "exhentai"), ("cmd+3", "nhentai"),
-                                     ("cmd+4", "library"), ("cmd+5", "downloads"), ("cmd+9", "settings"),
+                                     ("cmd+4", "library"), ("cmd+5", "downloads"), ("cmd+0", "ai"), ("cmd+9", "settings"),
                                      ("cmd+o", "import"), ("cmd+4", "book")):
                     world.key(chord)
                     if place == "book":
@@ -534,6 +557,71 @@ def quitting_right_after_a_change_keeps_it(work, binary, views):
         world.capture(views / "after-quit.png")
 
 
+def open_local_page_menu(world):
+    world.until(lambda: world.find("reader-tools"), "the reader tools did not appear")
+    world.key("o")
+    world.until(lambda: world.find("reader-enhance"), "the local page menu did not open")
+
+
+@flow
+def detections_open_for_decensor_before_a_preview_exists(work, binary, views):
+    """Seed only a detector result. Nothing is installed and no model is called."""
+    for dark, size in ((True, (1366, 768)), (False, (800, 600))):
+        with opened(work, binary, dark=dark) as (world, _):
+            world.resize(*size)
+            book = world.url(2)
+            world.key("cmd+4")
+            world.press(f"book-*-{book}")
+            world.press("detail-read")
+            assert not (world.data / "Images").exists(), "the isolated reader already has an image folder"
+            open_local_page_menu(world)
+            assert world.find("reader-detect") and not world.find("reader-decensor")
+            world.press("reader-folder")
+            world.until(lambda: world.find("reader-notice"), "the missing folder left no notice")
+            assert "The folder is created when you save an image." in world.texts()
+            world.until(lambda: world.coloured(views / f"reader-notice-{size[0]}.png"),
+                        "the page behind the notice did not render")
+            world.press("reader-notice")
+            assert not world.find("reader-notice"), "pressing the notice did not dismiss it"
+            open_local_page_menu(world)
+            world.press("reader-detect")
+            world.until(lambda: world.find("restore-run"), "direct detection did not open the recipe")
+            assert "Find censored areas on 1 page" in world.texts()
+            world.key("escape")
+            assert world.find("reader-*") and not world.find("restore-run"), "Esc did not return to the reader"
+            # This book resumes on page 2. Stored mask keys use zero-based page indices.
+            folder = world.data / "Restoration" / "masks"
+            folder.mkdir(parents=True, exist_ok=True)
+            name = hashlib.sha256(f"{book}\n1".encode()).hexdigest()
+            bounds = dict(x=180, y=400, width=240, height=60)
+            mask = dict(width=600, height=900, window=bounds, runs=[0, 14400])
+            region = dict(id=1, bounds=bounds, score=0.9, cell=0, mask=mask, review="Pending")
+            region["class"] = "bar"
+            saved = folder / f"{name}.json"
+            saved.write_text(json.dumps(dict(width=600, height=900, detected=[region], edits=[])))
+            open_local_page_menu(world)
+            assert not world.find("reader-detect"), "saved detections still offer a fresh scan"
+            world.press("reader-decensor")
+            assert world.find("compare-include-1") and not world.find("compare-accept")
+            button = world.reveal("compare-rerun")
+            assert "Decensor (R)" in (button.get("title") or button.get("label") or "")
+            world.key("r")
+            assert not world.find("setup-*") and not world.find("compare-version-*")
+            world.until(lambda: world.coloured(views / f"decensor-review-{size[0]}.png"),
+                        "the page did not render for review")
+            world.press("compare-include-1")
+            world.until(lambda: json.loads(saved.read_text())["edits"] == [{"Include": 1}],
+                        "the review decision was not saved")
+            world.key("escape")
+            open_local_page_menu(world)
+            world.press("reader-decensor")
+            assert not world.find("compare-include-1"), "the reviewed area was forgotten"
+            world.until(lambda: world.coloured(views / f"decensor-ready-{size[0]}.png"),
+                        "the reviewed page did not render")
+            world.key("cmd+z")
+            world.until(lambda: world.find("compare-include-1"), "undo did not restore the pending bar")
+
+
 @flow
 def pages_are_enhanced_from_the_reader_details_and_a_library_selection(work, binary, views):
     """Every way into enhancing, at the sizes the brief names, in both themes, mostly by keyboard.
@@ -547,8 +635,7 @@ def pages_are_enhanced_from_the_reader_details_and_a_library_selection(work, bin
                 world.key("cmd+4")
                 world.press(f"book-*-{world.url(local)}")
                 world.press("detail-read")
-                world.until(lambda: world.find("reader-*"), "the reader does not open")
-                world.key("o")
+                open_local_page_menu(world)
                 world.press("reader-enhance")
                 world.until(lambda: world.find("restore-run"), "Enhance… opens no sheet")
                 for step in ("Detect", "Reconstruct", "Deblur", "Upscale"):
@@ -567,8 +654,12 @@ def pages_are_enhanced_from_the_reader_details_and_a_library_selection(work, bin
                 world.press("reader-back")
                 world.key("escape")
                 world.key("cmd+5")
+                world.until(lambda: world.find("download-options"), "Downloads did not open")
+                assert not world.find("enhance-*"), "AI work was mixed into Downloads"
+                world.key("cmd+0")
                 world.until(lambda: world.find("enhance-cancel-*") or world.find("enhance-pause-*"),
-                            "Downloads shows no enhancing work")
+                            "AI shows no enhancing work")
+                assert not world.find("download-options"), "Downloads was mixed into AI"
                 world.capture(views / f"enhance-jobs-{size}-{theme}.png")
                 for cancel in world.find("enhance-cancel-*"):
                     world.press(cancel["id"])

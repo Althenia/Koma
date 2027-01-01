@@ -369,6 +369,19 @@ impl Desk {
             items.push(item("reader-enhance", "Enhance…", |s, w, cx| {
                 s.enhance_in_reader(w, cx)
             }));
+            if self.restore.engine.has_masks(&g.url, page) {
+                items.push(item(
+                    "reader-decensor",
+                    "Review and decensor…",
+                    move |s, _, cx| s.open_compare(page, cx),
+                ));
+            } else {
+                items.push(item(
+                    "reader-detect",
+                    "Find censored areas",
+                    move |s, w, cx| s.find_censored_areas(page, w, cx),
+                ));
+            }
             if self.restore.engine.has_page(&g.url, page) {
                 items.push(item(
                     "reader-compare",

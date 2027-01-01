@@ -5,8 +5,9 @@ pub const BAR: f32 = 68.;
 pub const NARROW: f32 = 1000.;
 pub const SNUG: f32 = 1180.;
 pub const TIGHT: f32 = 760.;
-pub const TABS: usize = 11;
-pub const KEYS: [usize; 9] = [0, 1, 8, 2, 3, 4, 6, 5, 7];
+pub const TABS: usize = 12;
+/// Tabs in keyboard order, 1 through 9 followed by 0.
+pub const KEYS: [usize; 10] = [0, 1, 8, 2, 3, 4, 6, 5, 7, 11];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Place {
@@ -15,16 +16,18 @@ pub enum Place {
     Nhentai,
     Library,
     Downloads,
+    Ai,
     Settings,
 }
 
 impl Place {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Home,
         Self::ExHentai,
         Self::Nhentai,
         Self::Library,
         Self::Downloads,
+        Self::Ai,
         Self::Settings,
     ];
 
@@ -35,6 +38,7 @@ impl Place {
             3 => Self::Downloads,
             7 => Self::Settings,
             8 => Self::Nhentai,
+            11 => Self::Ai,
             _ => Self::Home,
         }
     }
@@ -46,6 +50,7 @@ impl Place {
             Self::Nhentai => 8,
             Self::Library => 2,
             Self::Downloads => 3,
+            Self::Ai => 11,
             Self::Settings => 7,
         }
     }
@@ -57,6 +62,7 @@ impl Place {
             Self::Nhentai => "nhentai",
             Self::Library => "Library",
             Self::Downloads => "Downloads",
+            Self::Ai => "AI",
             Self::Settings => "Settings",
         }
     }
@@ -71,7 +77,7 @@ impl Place {
 
     pub fn search_hint(self) -> &'static str {
         match self {
-            Self::Home | Self::ExHentai | Self::Nhentai => "Title, artist or tag",
+            Self::Home | Self::Ai | Self::ExHentai | Self::Nhentai => "Title, artist or tag",
             Self::Library => "Search your library",
             Self::Downloads => "Search downloads",
             Self::Settings => "Search settings",
@@ -90,8 +96,8 @@ pub fn menu_order(saved: &[usize]) -> Vec<Place> {
             places.push(place);
         }
     }
-    for (index, place) in Place::ALL[..5].iter().enumerate() {
-        if places.contains(place) {
+    for (index, place) in Place::ALL.iter().enumerate() {
+        if *place == Place::Settings || places.contains(place) {
             continue;
         }
         let after = Place::ALL[..index]
@@ -104,7 +110,7 @@ pub fn menu_order(saved: &[usize]) -> Vec<Place> {
 }
 
 pub fn key_of(tab: usize) -> Option<usize> {
-    KEYS.iter().position(|t| *t == tab).map(|index| index + 1)
+    KEYS.iter().position(|t| *t == tab).map(|i| (i + 1) % 10)
 }
 
 pub fn start_tab(saved: usize) -> usize {

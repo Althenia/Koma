@@ -1,11 +1,17 @@
-//! Enhancing work in Downloads: each batch with its progress and the controls that apply.
+//! The AI tab: local enhancement jobs, setup and ways to choose books.
 
 use super::*;
+use engine::SetupView;
 use koma_desktop::restore::pipeline::{Batch, BatchState};
 
 impl Desk {
     fn batch_line(&self, b: &Batch) -> String {
-        let steps = steps_text(self, &b.recipe);
+        let steps = if b.recipe.uses_diffusion_cream() {
+            self.tr("DiffusionCreamPy · Animagine XL 4.0 Opt")
+                .to_owned()
+        } else {
+            steps_text(self, &b.recipe)
+        };
         let count = self
             .tr("{done} of {total} pages")
             .replace("{done}", &b.finished.to_string())
@@ -37,7 +43,7 @@ impl Desk {
             ),
         };
         if matches!(b.state, BatchState::Done | BatchState::Cancelled) {
-            if b.skipped > 0 {
+            if b.skipped > 0 && b.review_page.is_none() {
                 line.push_str(" · ");
                 line.push_str(
                     &self
@@ -80,12 +86,7 @@ impl Desk {
             b.state,
             BatchState::Done | BatchState::Cancelled | BatchState::Failed(_)
         );
-        let mut actions = row()
-            .gap(px(14.))
-            .w(px(248.))
-            .h(px(40.))
-            .flex_none()
-            .justify_end();
+        let mut actions = row().gap(px(20.)).flex_none().justify_end();
         match b.state {
             BatchState::Running | BatchState::Queued => {
                 actions = actions.child(self.action(
@@ -118,19 +119,20 @@ impl Desk {
                 move |s, _, _| s.restore.engine.send(Request::RetryFailed(id)),
             ));
         }
-        let mut compare = row().w(px(88.)).justify_end();
-        if b.done > 0 {
+        let review = b.review_page;
+        if let Some(page) = review.or(b.compare_page) {
             let book = b.book.clone();
-            compare = compare.child(self.button(
+            actions = actions.child(self.button(
                 cx,
                 format!("enhance-compare-{id}"),
                 ButtonKind::Quiet,
-                "Compare",
-                move |s, w, cx| s.compare_book(&book, w, cx),
+                if review.is_some() {
+                    "Review"
+                } else {
+                    "Compare"
+                },
+                move |s, w, cx| s.compare_book(&book, page, w, cx),
             ));
-        }
-        if b.done > 0 || !settled {
-            actions = actions.child(compare);
         }
         if !settled {
             actions = actions.child(self.icon_button(
@@ -146,6 +148,7 @@ impl Desk {
         let status = self.batch_line(b);
         column()
             .w_full()
+            .flex_none()
             .py(px(10.))
             .border_b_1()
             .border_color(rgb(t.rule))
@@ -168,8 +171,6 @@ impl Desk {
                                     .w_full()
                                     .min_w_0()
                                     .text_color(rgb(color))
-                                    .truncate()
-                                    .whitespace_nowrap()
                                     .child(status.clone()),
                             ),
                     )
@@ -192,69 +193,116 @@ impl Desk {
             .into_any_element()
     }
 
-    /// The Enhancing section above transfers, only while there is enhancing work to show.
-    pub(in crate::ui) fn enhancing_section(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let snap = &self.restore.engine.snapshot;
-        let setting_up = matches!(
-            snap.setup,
-            engine::SetupView::Working(_) | engine::SetupView::Paused(_)
-        );
-        if snap.batches.is_empty() && !setting_up {
-            return None;
-        }
+    fn ai_setup(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let t = self.theme();
-        let head = [
-            self.device_line(),
-            self.tr("{used} of enhancement storage").replace(
-                "{used}",
-                &self.bytes(snap.disk.accepted + snap.disk.previews),
-            ),
-        ];
-        let mut header = row()
-            .min_h(px(40.))
-            .w_full()
-            .justify_between()
-            .gap(px(16.))
-            .pt(px(8.))
-            .child(
-                heading("Enhancing", 18.)
-                    .flex_shrink_0()
-                    .whitespace_nowrap(),
-            )
-            .child(
-                meta(head.join(" · "), t)
-                    .flex_1()
-                    .min_w_0()
-                    .text_right()
-                    .truncate()
-                    .whitespace_nowrap(),
-            );
-        if setting_up {
-            header = header
-                .child(
-                    meta("Setting up enhancement", t)
-                        .max_w(relative(0.35))
-                        .min_w_0()
-                        .truncate(),
-                )
+        let (text, ink) = match &self.restore.engine.snapshot.setup {
+            SetupView::Working(_) => (self.tr("Setting up enhancement").to_owned(), t.second),
+            SetupView::Paused(_) => (self.tr("Setup paused").to_owned(), t.amber),
+            SetupView::Failed(fault) => (self.fault_text(fault), t.amber),
+            SetupView::Ready | SetupView::NotInstalled => return None,
+        };
+        Some(
+            row()
+                .w_full()
+                .flex_none()
+                .py(px(8.))
+                .gap(px(16.))
+                .border_b_1()
+                .border_color(rgb(t.rule))
+                .child(Icon::Info.draw(18., ink))
+                .child(div().flex_1().min_w_0().text_color(rgb(ink)).child(text))
                 .child(self.button(
                     cx,
                     "enhance-setup",
-                    ButtonKind::Quiet,
-                    "Show",
-                    |s, _, cx| {
-                        s.restore.setup_open = true;
-                        cx.notify();
-                    },
-                ));
-        }
-        Some(
-            column()
-                .w_full()
-                .flex_none()
-                .child(header)
-                .children(snap.batches.iter().take(6).map(|b| self.batch_row(b, cx)))
+                    ButtonKind::Secondary,
+                    "Show setup",
+                    |s, _, _| s.restore.setup_open = true,
+                ))
                 .into_any_element(),
         )
+    }
+
+    pub(in crate::ui) fn render_ai(
+        &mut self,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.restore.engine.wake();
+        let t = self.theme();
+        let mut screen = column()
+            .id("ai-jobs")
+            .size_full()
+            .overflow_y_scroll()
+            .px(px(self.pad()))
+            .pb(px(24.));
+        if self.active.is_some() {
+            screen = screen.child(self.book_band(w, cx));
+        }
+        let snap = &self.restore.engine.snapshot;
+        let empty = snap.batches.is_empty();
+        let library = self.action(
+            cx,
+            "ai-library",
+            ButtonKind::Primary,
+            Icon::Read,
+            "Open the library",
+            |s, w, cx| s.go(Place::Library.tab(), w, cx),
+        );
+        let settings = self.button(
+            cx,
+            "ai-settings",
+            ButtonKind::Secondary,
+            "Enhancement settings",
+            |s, w, cx| {
+                s.go(Place::Settings.tab(), w, cx);
+                s.settings.select(settings::Section::Enhancement, w, cx);
+            },
+        );
+        let storage = self.tr("{used} of enhancement storage").replace(
+            "{used}",
+            &self.bytes(snap.disk.accepted + snap.disk.previews),
+        );
+        let header = row()
+            .flex_none()
+            .w_full()
+            .py(px(16.))
+            .gap(px(24.))
+            .border_b_1()
+            .border_color(rgb(t.rule))
+            .child(
+                column()
+                    .flex_1()
+                    .gap(px(4.))
+                    .child(heading("AI jobs", 28.))
+                    .child(meta(format!("{} · {storage}", self.device_line()), t)),
+            )
+            .child(settings);
+        screen = screen.child(header).children(self.ai_setup(cx));
+        if empty {
+            screen = screen.child(self.message(
+                cx,
+                "Enhance pages on this device",
+                "Open a local or downloaded book. Choose Enhance… to sharpen or enlarge pages, or Find censored areas. When detection finishes, choose Review here to decensor.",
+                None,
+                vec![
+                    library,
+                    self.button(cx, "ai-import", ButtonKind::Secondary, "Import folders", |s, w, cx| {
+                        s.go(shell::IMPORT, w, cx);
+                    }),
+                ],
+            ));
+        } else {
+            screen = screen
+                .children(snap.batches.iter().map(|b| self.batch_row(b, cx)))
+                .child(
+                    row()
+                        .flex_none()
+                        .pt(px(20.))
+                        .gap(px(20.))
+                        .child(library)
+                        .child(meta("Stays on this device. Pages are never uploaded.", t)),
+                );
+        }
+        screen.into_any_element()
     }
 }

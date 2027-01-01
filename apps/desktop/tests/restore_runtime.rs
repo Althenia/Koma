@@ -666,6 +666,69 @@ fn unused_blobs_and_stale_sets_are_collected() {
 // ---------------------------------------------------------------- graphs
 
 #[test]
+fn diffusion_cream_graphs_use_the_pinned_xl_pair_and_the_submitted_mask() {
+    use koma_restore::Censor;
+    let manifest = manifest::embedded();
+    for profile in &manifest.profiles {
+        let files: Vec<_> = profile.models_for(&[Feature::DiffusionCream]).collect();
+        if profile.decensor.is_none() {
+            assert!(files.is_empty());
+            continue;
+        }
+        assert_eq!(files.len(), 2);
+        assert_eq!(
+            files.iter().map(|m| m.artifact.size).sum::<u64>(),
+            9_451_692_448
+        );
+        for model in files {
+            assert!(model.dest.ends_with(&model.artifact.name));
+            assert!(model.artifact.url.starts_with("https://huggingface.co/"));
+            assert_eq!(model.artifact.sha256.len(), 64);
+        }
+    }
+    for (kind, control, cfg, denoise) in [
+        (Censor::Bar, "repaint", 5, 1.0),
+        (Censor::Mosaic, "tile", 7, 0.5),
+    ] {
+        let g = graph::diffusion_cream(kind, "crop.png", "out.png", 321).unwrap();
+        assert_eq!(g["68"]["inputs"]["image"], "crop.png");
+        assert_eq!(
+            g["12"]["inputs"]["ckpt_name"],
+            "animagine-xl-4.0-opt.safetensors"
+        );
+        assert_eq!(
+            g["45"]["inputs"]["control_net_name"],
+            "controlnet-union-sdxl-1.0.safetensors"
+        );
+        assert_eq!(g["46"]["inputs"]["type"], control);
+        assert_eq!(g["55"]["inputs"]["image"], serde_json::json!(["hint", 0]));
+        let sample = &g["3"]["inputs"];
+        assert_eq!(sample["seed"], 321);
+        assert_eq!(sample["steps"], 10);
+        assert_eq!(sample["sampler_name"], "euler");
+        assert_eq!(sample["scheduler"], "beta");
+        assert_eq!(sample["cfg"], cfg);
+        assert_eq!(sample["denoise"].as_f64(), Some(denoise));
+        let mask_node = if kind == Censor::Bar { "hint" } else { "102" };
+        assert_eq!(g[mask_node]["inputs"]["mask"], serde_json::json!(["68", 1]));
+        assert_eq!(g["out"]["inputs"]["name"], "out.png");
+        for node in g.as_object().unwrap().values() {
+            for input in node["inputs"]
+                .as_object()
+                .unwrap()
+                .values()
+                .filter(|v| v.is_array())
+            {
+                assert!(
+                    g.get(input[0].as_str().unwrap()).is_some(),
+                    "broken link: {input}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn the_decensor_graph_binds_the_pinned_adapter_and_settings() {
     let manifest = manifest::embedded();
     let settings = manifest.profiles[0].decensor.clone().unwrap();

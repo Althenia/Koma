@@ -138,6 +138,10 @@ impl Desk {
             (Feature::Decensor, "Rebuilding censored areas"),
             (Feature::Deblur, "Removing blur"),
             (Feature::Upscale, "Enlarging 2× and 4×"),
+            (
+                Feature::DiffusionCream,
+                "DiffusionCreamPy · Animagine XL 4.0 Opt",
+            ),
         ]
         .into_iter()
         .enumerate()

@@ -1,6 +1,10 @@
 id,new_id,was,now,start,route,expect,limit
 nav-1,,Sidebar,"Top bar, or Library, Shelf",library,,change,
 nav-3,,Sidebar,"Top bar, or Library, Shelf",library,,change,
+nav-11,,Enhancing in Downloads,"Top bar, AI",library,,see:ai-settings,
+ai-library,,Enhancing in Downloads,AI,library,cmd+0,change,
+ai-import,,Enhancing in Downloads,AI,library,cmd+0,change,
+ai-settings,,Enhancement settings,AI,library,cmd+0,see:enhance-default-recipe,
 nav-7,,Sidebar,"Top bar, or Library, Shelf",library,,change,
 nav-0,,"Sidebar, Home","Top bar, Home",library,cmd+2,change,
 nav-2,,Sidebar,"Top bar, or Library, Shelf",library,,change,
@@ -427,6 +431,7 @@ reader-fit,,Reader controls,Reader header and footer,library,press:*-{url0};pres
 reader-strip,strip-*,Reader controls,Reader footer pages,library,press:*-{url0};press:detail-read;i,change,
 reader-options,,Reader controls,Reader header and footer,library,press:*-{url0};press:detail-read;i,change,
 reader-tools,,Reader controls,Reader header and footer,library,press:*-{url0};press:detail-read;i,change,
+reader-detect,,Enhance,Reader page menu,library,cmd+4;press:book-*-{url2};press:detail-read;o,see:restore-run,
 jump-pct-*,,Jump panel,Pager date popover,library,press:*-{url0};press:detail-read;i;press:reader-jump,change,
 jump-stop-*,jump-pct-*,Jump panel,"Reader, position",library,press:*-{url0};press:detail-read;i;press:reader-jump,change,
 reader-close,,Reading options,"Reader options panel and Settings, Reading",library,press:*-{url0};press:detail-read;i;press:reader-options,change,

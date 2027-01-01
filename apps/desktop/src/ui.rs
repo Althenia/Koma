@@ -137,7 +137,7 @@ struct Desk {
     #[cfg(target_os = "macos")]
     lights_away: bool,
     input: Entity<input::TextInput>,
-    fields: [Entity<input::TextInput>; 6],
+    fields: [Entity<input::TextInput>; Place::ALL.len()],
     commands: Entity<input::TextInput>,
     palette: bool,
     command_index: usize,
@@ -156,7 +156,7 @@ struct Desk {
     save_error: bool,
     adopting: bool,
     query: Query,
-    queries: [Query; 6],
+    queries: [Query; Place::ALL.len()],
     catalog: Catalog,
     search_pool: discover::SearchPool,
     sites: discover::Sites,

@@ -4,8 +4,8 @@
 use super::*;
 use koma_desktop::restore::pipeline::Variant;
 use koma_desktop::restore_lens::{Lens, Ticket, Zoom};
-use koma_restore::{Censor, ExportTarget, MaskEdit, PageMasks, Region, Review, Shape};
-use std::{cell::Cell, rc::Rc};
+use koma_restore::{Censor, ExportTarget, JobState, MaskEdit, PageMasks, Region, Review, Shape};
+use std::{cell::Cell, rc::Rc, sync::mpsc};
 
 const HEADER: f32 = 56.;
 const STRIP: f32 = 56.;
@@ -29,6 +29,11 @@ enum Drag {
     Paint,
 }
 
+enum Decensor {
+    Submitting(mpsc::Receiver<Result<u64, Failure>>),
+    Queued(u64),
+}
+
 pub(in crate::ui) struct Compare {
     book: Gallery,
     page: usize,
@@ -48,6 +53,7 @@ pub(in crate::ui) struct Compare {
     stroke: Vec<(u32, u32)>,
     drag: Option<Drag>,
     seed: u64,
+    decensor: Option<Decensor>,
     /// Stage origin and size in window pixels, measured as it is painted.
     stage: Rc<Cell<(f32, f32, f32, f32)>>,
     message: String,
@@ -111,6 +117,7 @@ impl Desk {
         let Some(g) = self.active.clone() else {
             return;
         };
+        self.restore.engine.wake();
         let variants = self.restore.engine.variants(&g.url, page);
         let masks = self.restore.engine.masks(&g.url, page);
         let chosen = variants.iter().position(|v| v.accepted).unwrap_or(0);
@@ -134,6 +141,7 @@ impl Desk {
             stroke: vec![],
             drag: None,
             seed,
+            decensor: None,
             stage: Rc::new(Cell::new((STRIP, HEADER, 1., 1.))),
             message: String::new(),
             exporting: false,
@@ -143,15 +151,23 @@ impl Desk {
         self.redraw_overlay(cx);
     }
 
-    /// From Downloads: open the book at its first enhanced page and compare it.
-    pub(super) fn compare_book(&mut self, url: &str, w: &mut Window, cx: &mut Context<Self>) {
+    /// From AI: open the page belonging to this batch, not another result in the book.
+    pub(super) fn compare_book(
+        &mut self,
+        url: &str,
+        page: usize,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(g) = self.lib.entries.iter().find(|g| g.url == url).cloned() else {
             self.status = "This book is not in your library.".into();
             return;
         };
-        let page = (1..=g.pages)
-            .find(|p| !self.restore.engine.variants(url, *p).is_empty())
-            .unwrap_or(1);
+        if page > g.pages || !on_device(self, &g) {
+            self.status =
+                "Download this book first. Only pages on this device are enhanced.".into();
+            return;
+        }
         self.open_book_at(&g, w, cx);
         self.show(g, page);
         self.open_compare(page, cx);
@@ -172,6 +188,7 @@ impl Desk {
         if let Some(old) = c.result.take() {
             ImageSource::Image(old).remove_asset(cx);
         }
+        c.result_ticket = None;
         let Some(variant) = c.variant().cloned() else {
             return;
         };
@@ -181,8 +198,12 @@ impl Desk {
         cx.spawn(async move |view, cx| {
             let bytes = task.await;
             let _ = view.update(cx, |s, cx| {
-                let current = s.restore.tickets.current(&ticket);
-                let Some(c) = s.restore.compare.as_mut().filter(|_| current) else {
+                let Some(c) = s
+                    .restore
+                    .compare
+                    .as_mut()
+                    .filter(|c| c.result_ticket.as_ref() == Some(&ticket))
+                else {
                     return;
                 };
                 match bytes {
@@ -242,6 +263,9 @@ impl Desk {
             return;
         };
         if masks.edit(edit) {
+            if c.decensor.is_none() {
+                c.message.clear();
+            }
             c.mask_shown = true;
             let (book, page, masks) = (c.book.url.clone(), c.page, masks.clone());
             self.restore
@@ -296,6 +320,25 @@ impl Desk {
         let Some(c) = self.restore.compare.as_mut() else {
             return;
         };
+        if let Some(pending) = &c.decensor {
+            let snap = &self.restore.engine.snapshot;
+            if matches!(pending, Decensor::Queued(_)) && !snap.ready_for(&[Feature::DiffusionCream])
+            {
+                self.restore.wanted = vec![Feature::DiffusionCream];
+                self.restore.setup_open = true;
+                if matches!(
+                    snap.setup,
+                    engine::SetupView::NotInstalled | engine::SetupView::Ready
+                ) {
+                    self.restore
+                        .engine
+                        .send(Request::Provision(vec![Feature::DiffusionCream]));
+                }
+                cx.notify();
+            }
+            return;
+        }
+        cx.notify();
         let Some(masks) = c.masks.clone() else {
             c.message = "Find censored areas on this page first, then correct the mask.".into();
             return;
@@ -308,25 +351,90 @@ impl Desk {
             c.message = "The mask is empty, so nothing is rebuilt. Add an area first.".into();
             return;
         }
-        let base = self.restore.saved.defaults.for_book(&c.book.url);
-        let recipe = plan::set_seed(&plan::toggle(base, plan::Step::Reconstruct, true), c.seed);
+        // The editor already has a detection. Don't redetect or apply book-wide filters.
+        let recipe = Recipe::decensor(c.seed);
         let (book, page) = (c.book.clone(), c.page);
-        c.message =
-            "Running this area again. The current version stays until the new one is ready.".into();
-        let features = plan::features(&recipe);
-        if !self.restore.engine.snapshot.ready_for(&features) {
-            self.restore.wanted = features.clone();
-            self.restore.engine.send(Request::Provision(features));
-            self.restore.setup_open = true;
-        }
-        let seed = c.seed;
+        let (reply, received) = mpsc::channel();
+        c.decensor = Some(Decensor::Submitting(received));
+        c.message = "Generating a preview from the mask…".into();
         self.restore.engine.send(Request::Rerun {
             book,
             page,
             masks,
             recipe,
-            seed,
+            reply,
         });
+    }
+
+    /// Follow only the request made in this editor, including an already cached result.
+    pub(super) fn refresh_decensor(&mut self, cx: &mut Context<Self>) {
+        let Some(c) = self.restore.compare.as_mut() else {
+            return;
+        };
+        let job = match c.decensor.as_ref() {
+            None => return,
+            Some(Decensor::Submitting(rx)) => match rx.try_recv() {
+                Ok(Ok(id)) => {
+                    c.decensor = Some(Decensor::Queued(id));
+                    if !self
+                        .restore
+                        .engine
+                        .snapshot
+                        .ready_for(&[Feature::DiffusionCream])
+                        && matches!(self.restore.engine.job_state(id), Some(JobState::Queued))
+                    {
+                        self.restore.wanted = vec![Feature::DiffusionCream];
+                        self.restore.setup_open = true;
+                        cx.notify();
+                    }
+                    id
+                }
+                Err(mpsc::TryRecvError::Empty) => return,
+                failed => {
+                    let failure = match failed {
+                        Ok(Err(failure)) => failure,
+                        _ => Failure::WorkerStopped,
+                    };
+                    c.decensor = None;
+                    c.message = if failure == Failure::SourceChanged {
+                        "The page changed. Find censored areas again.".into()
+                    } else {
+                        failure_text(failure).into()
+                    };
+                    cx.notify();
+                    return;
+                }
+            },
+            Some(Decensor::Queued(id)) => *id,
+        };
+        match self.restore.engine.job_state(job) {
+            Some(JobState::Queued) if self.restore.engine.snapshot.blocker.is_some() => {
+                c.message = failure_text(Failure::Unsupported).into();
+            }
+            Some(JobState::Queued | JobState::Running { .. } | JobState::Paused) => return,
+            Some(JobState::Done { variant }) => {
+                let versions = self.restore.engine.variants(&c.book.url, c.page);
+                if let Some(index) = versions.iter().position(|v| v.id == variant) {
+                    c.variants = versions;
+                    c.chosen = index;
+                    c.original_only = false;
+                    c.mask_shown = false;
+                    c.message.clear();
+                    c.decensor = None;
+                    self.load_variant(cx);
+                    cx.notify();
+                    return;
+                }
+                c.message = "The result file is missing. Run the page again.".into();
+            }
+            Some(JobState::Failed { error }) => {
+                c.message =
+                    failure_text(Failure::from_code(&error).unwrap_or(Failure::ModelOutput)).into();
+            }
+            Some(JobState::Cancelled) => c.message = "Stopped".into(),
+            _ => c.message = failure_text(Failure::ModelOutput).into(),
+        }
+        c.decensor = None;
         cx.notify();
     }
 
@@ -454,7 +562,7 @@ impl Desk {
 
     /// Keys of the comparison view. Returns whether the key was used.
     pub(in crate::ui) fn compare_key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
-        if self.restore.compare.is_none() {
+        if self.restore.compare.is_none() || self.restore.setup_open {
             return false;
         }
         let key = e.keystroke.key.as_str();
@@ -509,7 +617,7 @@ impl Desk {
                 self.edit_mask(MaskEdit::Expand(px), cx);
                 return true;
             }
-            "r" => {
+            "r" if !e.is_held => {
                 self.rerun(cx);
                 return true;
             }
@@ -991,13 +1099,17 @@ impl Desk {
                 .child(meta(detail, t).truncate()),
             );
         }
-        if c.variants.is_empty() {
+        let pending = c.masks.as_ref().map(PageMasks::pending).unwrap_or_default();
+        if c.variants.is_empty() && pending.is_empty() {
             list = list.child(meta(
-                "No result for this page yet. Enhance it from the reader.",
+                if c.masks.is_some() {
+                    "Decensor generates a preview for the marked areas. The original stays unchanged."
+                } else {
+                    "No result for this page yet. Enhance it from the reader."
+                },
                 t,
             ));
         }
-        let pending = c.masks.as_ref().map(PageMasks::pending).unwrap_or_default();
         let mut uncertain = column();
         for r in &pending {
             let id = r.id;
@@ -1051,11 +1163,15 @@ impl Desk {
                     .min_h_0()
                     .overflow_y_scroll()
                     .p(px(14.))
-                    .child(heading("Versions", 18.))
-                    .child(list.mt(px(10.)))
+                    .when(!c.variants.is_empty() || pending.is_empty(), |d| {
+                        d.child(heading("Versions", 18.)).child(list.mt(px(10.)))
+                    })
                     .when(!pending.is_empty(), |d| {
-                        d.child(heading("Needs a look", 16.).mt(px(18.)))
-                            .child(uncertain.mt(px(6.)))
+                        d.child(
+                            heading("Needs a look", 16.)
+                                .when(!c.variants.is_empty(), |d| d.mt(px(18.))),
+                        )
+                        .child(uncertain.mt(px(6.)))
                     }),
             )
             .child(
@@ -1066,6 +1182,7 @@ impl Desk {
                     .gap(px(8.))
                     .border_t_1()
                     .border_color(rgb(t.rule))
+                    .child(meta("DiffusionCreamPy · Animagine XL 4.0 Opt", t).truncate())
                     .child(
                         row()
                             .w_full()
@@ -1108,9 +1225,13 @@ impl Desk {
                     .child(self.action(
                         cx,
                         "compare-rerun",
-                        ButtonKind::Secondary,
+                        ButtonKind::Primary,
                         Icon::Refresh,
-                        "Run this area again (R)",
+                        if c.decensor.is_some() {
+                            "Decensoring…"
+                        } else {
+                            "Decensor (R)"
+                        },
                         |s, _, cx| s.rerun(cx),
                     )),
             )
@@ -1309,6 +1430,7 @@ impl Desk {
             column()
                 .id("compare-view")
                 .size_full()
+                .text_color(rgb(self.theme().ink))
                 .bg(rgb(self.theme().ground))
                 .child(self.compare_header(c, cx))
                 .child(
@@ -1325,7 +1447,7 @@ impl Desk {
                     d.child(
                         self.versions(c, narrow, cx)
                             .w_full()
-                            .h(px(150.))
+                            .h(px(170.))
                             .border_l_0()
                             .border_t_1(),
                     )

@@ -190,7 +190,7 @@ impl Desk {
         cx.stop_propagation();
         cx.notify();
     }
-    fn go(&mut self, tab: usize, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn go(&mut self, tab: usize, w: &mut Window, cx: &mut Context<Self>) {
         self.navigate(tab, cx);
         self.focus.focus(w, cx);
     }
@@ -199,7 +199,7 @@ impl Desk {
         self.settings.section = settings::Section::Accounts;
     }
     fn focus_search(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.place() == Place::Home || self.tab == IMPORT {
+        if matches!(self.place(), Place::Home | Place::Ai) || self.tab == IMPORT {
             self.navigate(Place::Library.tab(), cx);
         }
         if self.page > 0 {
@@ -319,9 +319,9 @@ impl Desk {
         let (size, gap) = if width >= SNUG {
             (24., 30.)
         } else if width >= TIGHT {
-            (19., 20.)
+            (19., 16.)
         } else {
-            (16., 14.)
+            (16., 12.)
         };
         let settings = self.place() == Place::Settings;
         let nav = div()
@@ -347,12 +347,14 @@ impl Desk {
                 s.go(Place::Downloads.tab(), w, c)
             })
             .flex_shrink_0()
-            .w(px(if width >= SNUG { 224. } else { 124. }))
+            .max_w(px(if width >= SNUG { 224. } else { 124. }))
             .justify_end()
             .gap(px(8.))
             .hover(move |d| d.text_color(rgb(t.ink)))
             .child(Icon::Download.draw(16., t.second))
-            .child(div().min_w_0().truncate().child(shown))
+            .when(width >= TIGHT, |d| {
+                d.child(div().min_w_0().truncate().child(shown))
+            })
         });
         let end = div()
             .flex()
@@ -502,6 +504,7 @@ impl Desk {
             (_, IMPORT) => self.render_import(w, cx),
             (Place::Library, _) => self.render_library(w, cx),
             (Place::Downloads, _) => self.render_downloads(w, cx),
+            (Place::Ai, _) => self.render_ai(w, cx),
             (Place::Settings, _) => self.render_settings(w, cx),
             (Place::ExHentai, _) => self.render_site(Site::Ex, w, cx),
             (Place::Nhentai, _) => self.render_site(Site::Nh, w, cx),
@@ -688,6 +691,7 @@ impl Desk {
             simple(Command::Fullscreen, "Full screen", "F11"),
             visit(0),
             visit(3),
+            visit(Place::Ai.tab()),
             visit(5),
             visit(10),
             visit(7),
@@ -749,7 +753,7 @@ impl Desk {
             Command::Layout(mode) => {
                 if matches!(
                     self.place(),
-                    Place::Home | Place::Downloads | Place::Settings
+                    Place::Home | Place::Downloads | Place::Ai | Place::Settings
                 ) || self.tab == IMPORT
                 {
                     self.go(Place::Library.tab(), w, cx);
@@ -886,8 +890,8 @@ impl Desk {
             }
             return true;
         }
-        let shelved =
-            !matches!(self.place(), Place::Downloads | Place::Settings) && self.tab != IMPORT;
+        let shelved = !matches!(self.place(), Place::Downloads | Place::Ai | Place::Settings)
+            && self.tab != IMPORT;
         shelved && self.collection_key(e, w, cx)
     }
     pub(super) fn handle_key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
@@ -987,11 +991,12 @@ impl Desk {
             } else {
                 w.focus_next(cx)
             }
-        } else if primary && ("1"..="9").contains(&key) && key.len() == 1 {
-            self.go(KEYS[(key.as_bytes()[0] - b'1') as usize], w, cx);
+        } else if primary && let [digit @ b'0'..=b'9'] = key.as_bytes() {
+            let index = usize::from(*digit - b'0' + 9) % 10;
+            self.go(KEYS[index], w, cx);
         } else if primary && key == "f" {
             self.focus_search(w, cx);
-        } else if primary && key == "b" && self.page == 0 {
+        } else if primary && key == "b" && self.page == 0 && self.place() != Place::Ai {
             self.toggle_layer(FILTERS, w, cx);
         } else if key == "escape" && cx.has_active_drag() && self.shelving.dragging.is_some() {
             self.shelving.dragging = None;

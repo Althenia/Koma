@@ -500,6 +500,10 @@ pub fn launch(store: &Store, set: &Path, accel: Accel, ready_within: Duration) -
         "--offline".into(),
         "--dont-print-server".into(),
     ];
+    let cream_paths = set.join("models/cream.yaml");
+    if cream_paths.is_file() {
+        args.extend(["--extra-model-paths-config".into(), os(cream_paths)]);
+    }
     match accel {
         Accel::Cpu => args.push("--cpu".into()),
         // Leave room for the desktop, the browser and games on the same card.

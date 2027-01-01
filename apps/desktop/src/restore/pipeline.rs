@@ -8,8 +8,8 @@
 //! reconstruction never calls the model when no mask is accepted.
 
 use koma_restore::{
-    ExportItem, ExportReport, ExportTarget, Mask, ModelSize, Op, PageId, PageMasks, Queue, Raster,
-    Recipe, Revisions, Store, Usage, VariantKey, composite, deblur, digest,
+    Censor, ExportItem, ExportReport, ExportTarget, Mask, ModelSize, Op, PageId, PageMasks, Queue,
+    Raster, Recipe, Revisions, Store, Usage, VariantKey, composite, deblur, digest,
     job::JobState,
     store::{Kind, write_atomic},
 };
@@ -108,6 +108,7 @@ impl Failure {
 pub enum Work {
     Detect,
     Reconstruct { seed: u64 },
+    DiffusionCream { seed: u64, kind: Censor },
     Deblur,
     Upscale { scale: u32 },
 }
@@ -132,6 +133,9 @@ pub trait Model: Send + Sync {
     fn ready(&self, _op: Op) -> bool {
         true
     }
+    fn cream_ready(&self) -> bool {
+        self.ready(Op::Reconstruct)
+    }
 }
 
 /// The next job to start: the page on screen first, then in order, skipping jobs whose
@@ -149,7 +153,10 @@ fn next_runnable(queue: &Queue, model: &dyn Model) -> Option<u64> {
                 .ops()
                 .into_iter()
                 .filter(|op| op.needs_model())
-                .all(|op| model.ready(op))
+                .all(|op| match op {
+                    Op::Reconstruct if j.recipe.uses_diffusion_cream() => model.cream_ready(),
+                    _ => model.ready(op),
+                })
         })
         .min_by_key(|j| (queue.priority(j), j.id))
         .map(|j| j.id)
@@ -163,6 +170,8 @@ pub type Source = Arc<dyn Fn(&str, usize) -> io::Result<Vec<u8>> + Send + Sync>;
 pub enum Skip {
     /// Detection alone ran; its masks are kept for review.
     MasksOnly,
+    /// Detection found regions to review, but no image was requested or generated.
+    Review,
     /// Nothing on the page needed a change.
     Clean,
 }
@@ -171,6 +180,7 @@ impl Skip {
     fn code(self) -> &'static str {
         match self {
             Self::MasksOnly => "masks-only",
+            Self::Review => "review",
             Self::Clean => "clean",
         }
     }
@@ -196,6 +206,10 @@ pub struct Batch {
     pub finished: usize,
     pub done: usize,
     pub skipped: usize,
+    /// A page in this batch with detections to inspect, even without a preview.
+    pub review_page: Option<usize>,
+    /// First page whose preview from this batch still exists.
+    pub compare_page: Option<usize>,
     pub failed: usize,
     pub state: BatchState,
     /// The page being worked on, from 1, and its progress from 0 to 1.
@@ -284,6 +298,32 @@ fn keyed_mask(masks: Option<&PageMasks>) -> Option<Mask> {
         .map(PageMasks::accepted)
 }
 
+/// A bar and a mosaic with the same outline use different conditioning and samplers.
+fn result_key(
+    source: &str,
+    page: &PageId,
+    recipe: &Recipe,
+    mask: Option<&Mask>,
+    masks: Option<&PageMasks>,
+    revisions: &Revisions,
+) -> VariantKey {
+    let mut key = VariantKey::new(source, page, recipe, mask, revisions);
+    if recipe.uses_diffusion_cream()
+        && let (Some(selection), Some(masks)) = (mask, masks)
+    {
+        let [(_, bars), (_, mosaics)] = masks.cream_masks(selection);
+        key.mask = digest(format!("{}:{}", bars.digest(), mosaics.digest()).as_bytes());
+        let [checkpoint, union] = &*super::manifest::CREAM_MODELS;
+        if let Some((_, revision)) = key.models.iter_mut().find(|(op, _)| *op == Op::Reconstruct) {
+            *revision = format!(
+                "DiffusionCreamPy/1:{}:{}",
+                checkpoint.artifact.sha256, union.artifact.sha256
+            );
+        }
+    }
+    key
+}
+
 impl Inner {
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
@@ -361,15 +401,18 @@ impl Pipeline {
                     continue;
                 };
                 let id = page_id(book, page);
-                let masks = read_masks(&self.inner.root, &id);
-                let key = VariantKey::new(
-                    &digest(&bytes),
+                let source = digest(&bytes);
+                let masks = read_masks(&self.inner.root, &id)
+                    .filter(|m| m.source.as_ref().is_none_or(|s| s == &source));
+                let key = result_key(
+                    &source,
                     &id,
                     recipe,
                     keyed_mask(masks.as_ref()).as_ref(),
+                    masks.as_ref(),
                     &revisions,
                 );
-                jobs.push((id, key.id(), digest(&bytes)));
+                jobs.push((id, key.id(), source));
             }
             keyed.push((book.clone(), jobs));
         }
@@ -383,7 +426,9 @@ impl Pipeline {
             let batch = state.books.next;
             state.books.batches.insert(batch, (book, recipe.clone()));
             for (id, key, source) in jobs {
-                let job = state.queue.enqueue(&key, &id, recipe, batch);
+                let State { queue, store, .. } = &mut *state;
+                let job =
+                    queue.enqueue_page(&key, &id, recipe, batch, None, |v| store.get(v).is_some());
                 state.books.sources.entry(job).or_insert(source);
             }
             batches.push(batch);
@@ -421,6 +466,14 @@ impl Pipeline {
         read_masks(&self.inner.root, &page_id(book, page))
     }
 
+    pub fn has_masks(&self, book: &str, page: usize) -> bool {
+        masks_path(&self.inner.root, &page_id(book, page)).is_file()
+    }
+
+    pub fn job_state(&self, id: u64) -> Option<JobState> {
+        self.inner.lock().queue.get(id).map(|j| j.state.clone())
+    }
+
     /// Runs a page again with corrected masks and a seed, ahead of other work. Older unfinished
     /// work on the page is cancelled so it can't land after this.
     pub fn rerun_region(
@@ -432,27 +485,39 @@ impl Pipeline {
         seed: u64,
     ) -> koma_restore::Result<u64> {
         let id = page_id(book, page);
-        write_masks(&self.inner.root, &id, masks)?;
         let bytes = (self.inner.source)(book, page)?;
         let source = digest(&bytes);
+        if masks.source.as_ref().is_some_and(|s| s != &source) {
+            return Err(koma_restore::Error::Invalid(
+                Failure::SourceChanged.code().into(),
+            ));
+        }
+        let accepted = masks.accepted();
+        if accepted.is_empty() {
+            return Err(koma_restore::Error::Invalid("empty mask".into()));
+        }
+        write_masks(&self.inner.root, &id, masks)?;
         let recipe = recipe.with_seed(seed);
-        let key = VariantKey::new(
+        let key = result_key(
             &source,
             &id,
             &recipe,
-            Some(&masks.accepted()),
+            Some(&accepted),
+            Some(masks),
             &self.inner.model.revisions(),
         )
         .id();
         let mut state = self.inner.lock();
         state.queue.supersede(&id, &key);
-        state.books.next += 1;
-        let batch = state.books.next;
-        state
-            .books
-            .batches
-            .insert(batch, (book.to_owned(), recipe.clone()));
-        let job = state.queue.enqueue(&key, &id, &recipe, batch);
+        let batch = state.books.next + 1;
+        let State { queue, store, .. } = &mut *state;
+        let job = queue.enqueue_page(&key, &id, &recipe, batch, Some(masks), |v| {
+            store.get(v).is_some()
+        });
+        if state.queue.get(job).is_some_and(|j| j.batch == batch) {
+            state.books.next = batch;
+            state.books.batches.insert(batch, (book.to_owned(), recipe));
+        }
         state.books.sources.entry(job).or_insert(source);
         state.queue.set_visible(Some(id));
         self.inner.save(&state);
@@ -508,6 +573,26 @@ impl Pipeline {
                 JobState::Failed { error } => Failure::from_code(error),
                 _ => None,
             });
+            let compare_page = jobs
+                .clone()
+                .filter_map(|j| match &j.state {
+                    JobState::Done { variant } if state.store.get(variant).is_some() => {
+                        Some(j.page.index as usize + 1)
+                    }
+                    _ => None,
+                })
+                .min();
+            let review_page = jobs
+                .filter_map(|j| match &j.state {
+                    JobState::Skipped { reason }
+                        if reason == Skip::Review.code() || reason == Skip::MasksOnly.code() =>
+                    {
+                        Some((reason != Skip::Review.code(), j.page.index as usize + 1))
+                    }
+                    _ => None,
+                })
+                .min()
+                .map(|(_, page)| page);
             let state = if s.running > 0 {
                 BatchState::Running
             } else if s.queued > 0 {
@@ -529,6 +614,8 @@ impl Pipeline {
                 finished: s.finished(),
                 done: s.done,
                 skipped: s.skipped,
+                review_page,
+                compare_page,
                 failed: s.failed,
                 state,
                 current,
@@ -824,6 +911,90 @@ fn detect_step(
         .map_err(|_| Failure::ModelOutput)
 }
 
+/// Pack the prepared selection for ComfyUI LoadImage. Its mask is 1 - alpha;
+/// the final compositor always retains the page's own alpha channel.
+fn cream_input(input: &Raster, mask: &Raster) -> Raster {
+    let mut rgba = input.to_image().to_rgba8();
+    for (pixel, coverage) in rgba.pixels_mut().zip(&mask.data) {
+        pixel[3] = 255 - coverage;
+    }
+    Raster::from_image(::image::DynamicImage::ImageRgba8(rgba))
+}
+
+fn rebuild(
+    call: &Call,
+    page: &mut Raster,
+    regions: &PageMasks,
+    mask: &Mask,
+    settings: koma_restore::ReconstructSettings,
+    progress: &dyn Fn(f32),
+) -> Result<(), Failure> {
+    let seed = settings.seed;
+    let passes = if settings.diffusion_cream {
+        regions
+            .cream_masks(mask)
+            .into_iter()
+            .filter(|(_, m)| !m.is_empty())
+            .map(|(kind, m)| (Work::DiffusionCream { seed, kind }, m))
+            .collect::<Vec<_>>()
+    } else {
+        vec![(Work::Reconstruct { seed }, mask.clone())]
+    };
+    let mut part = 0;
+    let count = passes.len() as f32;
+    for (index, (work, selection)) in passes.into_iter().enumerate() {
+        if (call.stop)() {
+            return Err(Failure::WorkerStopped);
+        }
+        let rebuilt = composite::reconstruct(
+            page,
+            &selection,
+            settings.context,
+            ModelSize::default(),
+            settings.feather,
+            |input, model_mask| {
+                part += 1;
+                let packed = settings
+                    .diffusion_cream
+                    .then(|| cream_input(input, model_mask));
+                let out = model_step(
+                    call,
+                    &format!("rebuild-{part}"),
+                    work,
+                    packed.as_ref().unwrap_or(input),
+                    &|p| progress((index as f32 + p) / count),
+                )
+                .map_err(|f| koma_restore::Error::Invalid(f.code().into()))?;
+                // MOSS may return a different canvas. SDXL must decode at input size.
+                if settings.diffusion_cream
+                    && (out.width, out.height) != (input.width, input.height)
+                {
+                    return Err(koma_restore::Error::Invalid(
+                        Failure::ModelOutput.code().into(),
+                    ));
+                }
+                Ok(
+                    if out.width.is_multiple_of(input.width)
+                        && out.height.is_multiple_of(input.height)
+                    {
+                        out
+                    } else {
+                        out.resize(input.width, input.height)
+                    },
+                )
+            },
+        )
+        .map_err(|e| match e {
+            koma_restore::Error::Invalid(code) => {
+                Failure::from_code(&code).unwrap_or(Failure::ModelOutput)
+            }
+            _ => Failure::ModelOutput,
+        })?;
+        *page = rebuilt.ok_or(Failure::ModelOutput)?;
+    }
+    Ok(())
+}
+
 fn process(
     inner: &Inner,
     job: &koma_restore::Job,
@@ -856,71 +1027,43 @@ fn process(
     let ops = recipe.ops();
     let total = ops.len().max(1) as f32;
     let mut done_steps = 0f32;
-    let mut masks = read_masks(&inner.root, &job.page);
-    if masks
-        .as_ref()
-        .is_some_and(|m| (m.width, m.height) != (raster.width, raster.height))
-    {
-        masks = None;
-    }
+    let mut masks = job.reviewed.clone().or_else(|| {
+        read_masks(&inner.root, &job.page).filter(|m| {
+            (m.width, m.height) == (raster.width, raster.height)
+                && m.source.as_ref().is_none_or(|s| s == &source)
+        })
+    });
     if recipe.enabled(Op::Detect) {
         if masks.is_none() {
-            let found = detect_step(&call, &raster, &recipe.detect.unwrap_or_default(), &|p| {
-                step((done_steps + p) / total)
-            })?;
+            let mut found =
+                detect_step(&call, &raster, &recipe.detect.unwrap_or_default(), &|p| {
+                    step((done_steps + p) / total)
+                })?;
+            found.source = Some(source.clone());
             write_masks(&inner.root, &job.page, &found).map_err(|_| Failure::Storage)?;
             masks = Some(found);
         }
         done_steps += 1.;
         step(done_steps / total);
     }
-    let keyed = keyed_mask(masks.as_ref());
+    let accepted = masks
+        .as_ref()
+        .filter(|_| recipe.reconstruct.is_some())
+        .map(PageMasks::accepted);
+    let keyed = accepted.as_ref().filter(|_| {
+        job.reviewed.is_some()
+            || recipe.uses_diffusion_cream()
+            || masks.as_ref().is_some_and(|m| !m.edits.is_empty())
+    });
     let mut changed = false;
     if let Some(settings) = recipe.reconstruct {
-        if let Some(mask) = masks
-            .as_ref()
-            .map(PageMasks::accepted)
-            .filter(|m| !m.is_empty())
+        if let (Some(regions), Some(mask)) =
+            (masks.as_ref(), accepted.as_ref().filter(|m| !m.is_empty()))
         {
-            let seed = settings.seed;
-            let mut part = 0;
-            let rebuilt = composite::reconstruct(
-                &raster,
-                &mask,
-                settings.context,
-                ModelSize::default(),
-                settings.feather,
-                |input, _| {
-                    part += 1;
-                    let out = model_step(
-                        &call,
-                        &format!("rebuild-{part}"),
-                        Work::Reconstruct { seed },
-                        input,
-                        &|p| step((done_steps + p) / total),
-                    )
-                    .map_err(|f| koma_restore::Error::Invalid(f.code().into()))?;
-                    Ok(
-                        if (out.width, out.height) == (input.width, input.height)
-                            || (out.width % input.width == 0 && out.height % input.height == 0)
-                        {
-                            out
-                        } else {
-                            out.resize(input.width, input.height)
-                        },
-                    )
-                },
-            )
-            .map_err(|e| match e {
-                koma_restore::Error::Invalid(code) => {
-                    Failure::from_code(&code).unwrap_or(Failure::ModelOutput)
-                }
-                _ => Failure::ModelOutput,
+            rebuild(&call, &mut raster, regions, mask, settings, &|p| {
+                step((done_steps + p) / total)
             })?;
-            if let Some(rebuilt) = rebuilt {
-                raster = rebuilt;
-                changed = true;
-            }
+            changed = true;
         }
         done_steps += 1.;
         step(done_steps / total);
@@ -975,17 +1118,23 @@ fn process(
         done_steps += 1.;
         step(done_steps / total);
     }
-    if !recipe.makes_pixels() {
-        return Ok(Outcome::Skipped(Skip::MasksOnly));
+    if !changed
+        && recipe.enabled(Op::Detect)
+        && masks
+            .as_ref()
+            .is_some_and(|m| !m.detected.is_empty() || !m.edits.is_empty())
+    {
+        return Ok(Outcome::Skipped(Skip::Review));
     }
     if !changed {
         return Ok(Outcome::Skipped(Skip::Clean));
     }
-    let key = VariantKey::new(
+    let key = result_key(
         &source,
         &job.page,
         recipe,
-        keyed.as_ref(),
+        keyed,
+        masks.as_ref(),
         &inner.model.revisions(),
     );
     Ok(Outcome::Result(Box::new((key, raster))))
@@ -1007,6 +1156,7 @@ impl Model for super::Service {
                 model: super::DetectModel::HentaiMrcnn268,
             },
             Work::Reconstruct { seed } => super::Work::Decensor { seed },
+            Work::DiffusionCream { seed, kind } => super::Work::DiffusionCream { seed, kind },
             Work::Deblur => super::Work::Deblur {
                 model: super::DeblurModel::RestormerMotion,
             },
@@ -1037,6 +1187,14 @@ impl Model for super::Service {
             }
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
+    }
+
+    fn cream_ready(&self) -> bool {
+        let status = self.status();
+        status.setup == super::Setup::Ready
+            && status
+                .installed
+                .is_some_and(|i| i.features.contains(&super::Feature::DiffusionCream))
     }
 
     fn ready(&self, op: Op) -> bool {

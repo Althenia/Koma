@@ -1016,10 +1016,8 @@ impl Desk {
                 .py(px(4.))
                 .truncate(),
         );
-        let enhancing = (!local).then(|| self.enhancing_section(cx)).flatten();
-        let importing = self.import_row(cx);
-        if enhancing.is_some() || importing.is_some() {
-            // Transfers must remain reachable even with both queues at minimum height.
+        if let Some(importing) = self.import_row(cx) {
+            // Transfers must remain reachable even at minimum height during import.
             screen = screen.child(
                 div()
                     .id("processing-queues")
@@ -1027,8 +1025,7 @@ impl Desk {
                     .flex_none()
                     .max_h(px((self.viewport.1 - 320.).clamp(80., 360.)))
                     .overflow_y_scroll()
-                    .children(enhancing)
-                    .children(importing),
+                    .child(importing),
             );
         }
         screen = if self.transfers.listing.items.is_empty() {

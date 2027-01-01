@@ -214,7 +214,7 @@ impl Store {
         for id in &keep {
             if let Some(manifest) = self.set_manifest(id) {
                 for profile in &manifest.profiles {
-                    for model in &profile.models {
+                    for model in profile.model_files() {
                         wanted.insert(model.artifact.sha256.clone());
                     }
                 }
@@ -282,8 +282,7 @@ impl Store {
     pub fn import(&self, file: &Path, profile: &Profile) -> io::Result<Option<String>> {
         let size = fs::metadata(file)?.len();
         let candidates: Vec<_> = profile
-            .models
-            .iter()
+            .model_files()
             .map(|m| &m.artifact)
             .filter(|a| a.size == size)
             .collect();
@@ -319,6 +318,13 @@ impl Store {
         let models = set.join("models");
         for model in profile.models_for(features) {
             install::place(&self.blob(&model.artifact), &below(&models, &model.dest)?)?;
+        }
+        if features.contains(&Feature::DiffusionCream) {
+            // Also works when adding the workflow to a set installed by an older Koma.
+            write_atomic(
+                &models.join("cream.yaml"),
+                b"cream:\n  checkpoints: checkpoints\n  controlnet: controlnet\n",
+            )?;
         }
         Ok(())
     }
@@ -361,7 +367,7 @@ impl Store {
 
     /// Deletes a damaged model's blob and set copy so the next install fetches it again.
     pub fn discard_model(&self, id: &str, profile: &Profile, name: &str) -> io::Result<()> {
-        for model in profile.models.iter().filter(|m| m.artifact.name == name) {
+        for model in profile.model_files().filter(|m| m.artifact.name == name) {
             let _ = fs::remove_file(self.blob(&model.artifact));
             let _ = fs::remove_file(self.part(&model.artifact));
             let linked = below(&self.set_dir(id).join("models"), &model.dest)?;

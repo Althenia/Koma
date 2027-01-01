@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.0-alpha.7](docs/releases/v0.4.0-alpha.7.md) (pre-release)
+
+- **Find censored areas** in the reader marks bars and mosaics without changing the page.
+- **Review and decensor…** uses DiffusionCreamPy to generate a preview from selected areas without repeating detection.
+- The **AI** tab brings setup, jobs and review together; open it with Cmd+0 or Ctrl+0.
+- **Downloads** now shows transfers and imports separately from AI jobs.
+- Reader notifications stay legible over light and dark pages and have a visible dismiss button.
+
 ## [0.4.0-alpha.6](docs/releases/v0.4.0-alpha.6.md) (pre-release)
 
 - Enhance now rebuilds censor bars as well as mosaics. The detector's `bar` regions reach Auto and review like `mosaic` ones, so a page censored with bars is rebuilt instead of reported clean. Only the detector's null `background` class is dropped.

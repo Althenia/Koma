@@ -548,6 +548,9 @@ pub enum MaskEdit {
 /// Detected regions of one page plus the edits made on top of them.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PageMasks {
+    /// Digest of the original page, absent on masks saved before source tracking.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
     pub width: u32,
     pub height: u32,
     pub detected: Vec<Region>,
@@ -559,6 +562,7 @@ pub struct PageMasks {
 impl PageMasks {
     pub fn new(width: u32, height: u32, detected: Vec<Region>) -> Self {
         Self {
+            source: None,
             width,
             height,
             detected,
@@ -639,7 +643,7 @@ impl PageMasks {
     /// erasures and excluded regions, in edit order.
     pub fn accepted(&self) -> Mask {
         let mut m = Mask::empty(self.width, self.height);
-        for r in self.detected.iter().filter(|r| r.review == Review::Auto) {
+        for r in self.detected.iter().filter(|r| r.accepted()) {
             m.union_with(&r.mask);
         }
         for e in &self.edits {
@@ -661,6 +665,24 @@ impl PageMasks {
         }
         m.compact();
         m
+    }
+
+    /// Split only selected pixels. Bars take precedence on overlap. Hand-painted areas
+    /// with no detector class use ordinary inpainting (the bar workflow).
+    pub fn cream_masks(&self, accepted: &Mask) -> [(Censor, Mask); 2] {
+        let mut mosaic = Mask::empty(self.width, self.height);
+        let mut bars = Mask::empty(self.width, self.height);
+        for region in self.regions().iter().filter(|r| r.accepted()) {
+            match region.censor() {
+                Some(Censor::Mosaic) => mosaic.union_with(&region.mask),
+                _ => bars.union_with(&region.mask),
+            }
+        }
+        mosaic.intersect_with(accepted);
+        mosaic.subtract(&bars);
+        bars = accepted.clone();
+        bars.subtract(&mosaic);
+        [(Censor::Bar, bars), (Censor::Mosaic, mosaic)]
     }
 
     /// True when nothing would be reconstructed, so the generative model is not called at all.

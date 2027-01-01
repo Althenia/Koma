@@ -162,7 +162,7 @@ fn the_russian_menu_is_as_wide_as_its_letters_in_geist() -> anyhow::Result<()> {
         };
         Ok(f32::from(text.layout_line(word, px(18.), &[run]).width))
     };
-    for name in ["Home", "Library", "Downloads", "Settings"] {
+    for name in ["Home", "Library", "Downloads", "AI", "Settings"] {
         let word = Locale::from_code("ru").text(name).unwrap();
         let (menu, letters) = (width(word, &heading_font(word))?, width(word, &font(BODY))?);
         assert!(

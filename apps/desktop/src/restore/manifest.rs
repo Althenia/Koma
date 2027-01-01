@@ -56,6 +56,8 @@ pub enum Accel {
 pub enum Feature {
     Upscale,
     Decensor,
+    /// DiffusionCreamPy SDXL + ControlNet Union ProMax, separate from MOSS.
+    DiffusionCream,
     /// Finding censored regions on a page with a published detector.
     Detect,
     /// Removing motion or defocus blur with published deblur weights.
@@ -280,7 +282,7 @@ impl Manifest {
             let artifacts = std::iter::once(&profile.python)
                 .chain(&profile.wheels)
                 .chain(profile.sources.iter().map(|s| &s.artifact))
-                .chain(profile.models.iter().map(|m| &m.artifact));
+                .chain(profile.model_files().map(|m| &m.artifact));
             for artifact in artifacts {
                 if artifact.size == 0
                     || artifact.sha256.len() != 64
@@ -302,7 +304,7 @@ impl Manifest {
                 .sources
                 .iter()
                 .map(|s| &s.dest)
-                .chain(profile.models.iter().map(|m| &m.dest))
+                .chain(profile.model_files().map(|m| &m.dest))
             {
                 if !relative(dest) {
                     return Err(format!("{dest} leaves the runtime folder"));
@@ -351,11 +353,41 @@ impl Manifest {
     }
 }
 
+// Application-pinned additions for existing signed runtime sets. No external workflows,
+// Python plugins or unverified model paths are loaded from the user's filesystem.
+pub(super) static CREAM_MODELS: std::sync::LazyLock<[ModelFile; 2]> = std::sync::LazyLock::new(
+    || {
+        [
+    ModelFile {
+        feature: Feature::DiffusionCream,
+        dest: "checkpoints/animagine-xl-4.0-opt.safetensors".into(),
+        artifact: Artifact {
+            name: "animagine-xl-4.0-opt.safetensors".into(),
+            url: "https://huggingface.co/cagliostrolab/animagine-xl-4.0/resolve/2b7c1b397761bf5bd3cc42e5b39ec99314a75a96/animagine-xl-4.0-opt.safetensors".into(),
+            size: 6_938_350_040,
+            sha256: "6327eca98bfb6538dd7a4edce22484a1bbc57a8cff6b11d075d40da1afb847ac".into(),
+        },
+    },
+    ModelFile {
+        feature: Feature::DiffusionCream,
+        dest: "controlnet/controlnet-union-sdxl-1.0.safetensors".into(),
+        artifact: Artifact {
+            name: "controlnet-union-sdxl-1.0.safetensors".into(),
+            url: "https://huggingface.co/xinsir/controlnet-union-sdxl-1.0/resolve/801a4a3fa3d4c936f4feea95b98607bc6726f80c/diffusion_pytorch_model_promax.safetensors".into(),
+            size: 2_513_342_408,
+            sha256: "9fae2e50cb431bfcbe05822b59ec2228df545ef27f711dea8949e9f4ed9f7cdc".into(),
+        },
+    },
+]
+    },
+);
+
 impl Profile {
     pub fn features(&self) -> Vec<Feature> {
         let mut features = vec![Feature::Upscale];
         if self.decensor.is_some() {
             features.push(Feature::Decensor);
+            features.push(Feature::DiffusionCream);
         }
         if !self.detect.is_empty() {
             features.push(Feature::Detect);
@@ -366,12 +398,18 @@ impl Profile {
         features
     }
 
+    pub(super) fn model_files(&self) -> impl Iterator<Item = &ModelFile> {
+        self.models
+            .iter()
+            .chain(CREAM_MODELS.iter().filter(|_| self.decensor.is_some()))
+    }
+
     /// Model files a feature set needs.
     pub fn models_for<'a>(
         &'a self,
         features: &'a [Feature],
     ) -> impl Iterator<Item = &'a ModelFile> {
-        self.models.iter().filter(|m| features.contains(&m.feature))
+        self.model_files().filter(|m| features.contains(&m.feature))
     }
 
     /// Everything a fresh install of the base runtime downloads.

@@ -868,22 +868,63 @@ impl Desk {
             Panel::Enhance => stage = stage.child(self.enhance_panel(cx)),
         }
         if !self.reader.notice.is_empty() {
+            let message = self.translated(&self.reader.notice);
+            let mut above = 20.;
+            if self.bars_shown() {
+                if self.reader.footer {
+                    above += FOOTER;
+                }
+                if self.reader.controls && self.lib.reader.bottom_menu {
+                    above += HEADER;
+                }
+            }
             stage = stage.child(
                 div()
                     .absolute()
-                    .bottom(px(144.))
+                    .bottom(px(above))
                     .left_0()
                     .w(px(self.stage_size().0))
                     .px(px(16.))
                     .flex()
                     .justify_center()
-                    .child(self.button(
-                        cx,
-                        "reader-notice",
-                        ButtonKind::Secondary,
-                        self.reader.notice.clone(),
-                        |s, _, _| s.reader.notice.clear(),
-                    )),
+                    .child(
+                        self.labeled_trigger(
+                            "reader-notice",
+                            message.clone(),
+                            false,
+                            cx,
+                            |s, _, _| {
+                                s.reader.notice.clear();
+                            },
+                        )
+                        .aria_description(self.tr("Dismiss message"))
+                        .occlude()
+                        .flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .min_h(px(44.))
+                        .max_w(px((self.stage_size().0 - 32.).clamp(1., 520.)))
+                        .px(px(14.))
+                        .py(px(10.))
+                        .rounded(px(8.))
+                        .bg(rgb(t.raised))
+                        .border_1()
+                        .border_color(rgb(t.edge))
+                        .shadow(vec![
+                            BoxShadow::new(px(0.), px(4.), rgba(0x00000066).into())
+                                .blur_radius(px(16.)),
+                        ])
+                        .hover(move |h| h.bg(rgb(t.hover)))
+                        .child(Icon::Info.draw(18., t.accent))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .text_color(rgb(t.ink))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(message),
+                        )
+                        .child(Icon::Close.draw(16., t.second)),
+                    ),
             );
         }
         stage.into_any_element()

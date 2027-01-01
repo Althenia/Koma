@@ -14,10 +14,11 @@ fn saved_tab_numbers_open_the_same_things_in_the_new_places() {
             Library, Library
         ]
     );
-    for tab in 0..11 {
+    assert_eq!(Place::of(11), Ai);
+    for tab in 0..12 {
         assert_eq!(start_tab(tab), tab);
     }
-    assert_eq!(start_tab(11), 0);
+    assert_eq!(start_tab(12), 0);
     assert_eq!(start_tab(usize::MAX), 0);
 }
 
@@ -25,13 +26,15 @@ fn saved_tab_numbers_open_the_same_things_in_the_new_places() {
 fn only_the_two_site_places_have_a_site() {
     assert_eq!(
         Place::ALL.map(Place::site),
-        [None, Some(Site::Ex), Some(Site::Nh), None, None, None]
+        [None, Some(Site::Ex), Some(Site::Nh), None, None, None, None]
     );
 }
 
 #[test]
 fn number_keys_follow_the_menu_and_then_the_shelves() {
-    assert_eq!(KEYS, [0, 1, 8, 2, 3, 4, 6, 5, 7]);
+    assert_eq!(KEYS, [0, 1, 8, 2, 3, 4, 6, 5, 7, 11]);
+    assert_eq!(key_of(Place::Ai.tab()), Some(0));
+    assert_eq!(key_of(Place::Downloads.tab()), Some(5));
     assert_eq!(key_of(8), Some(3));
     assert_eq!(key_of(7), Some(9));
     assert_eq!(key_of(9), None);
@@ -42,15 +45,23 @@ fn an_older_menu_order_is_kept_and_gains_nhentai_beside_exhentai() {
     use Place::*;
     assert_eq!(
         menu_order(&[]),
-        [Home, ExHentai, Nhentai, Library, Downloads]
+        [Home, ExHentai, Nhentai, Library, Downloads, Ai]
     );
     assert_eq!(
         menu_order(&[2, 1, 0, 3, 4, 5, 6]),
-        [Library, ExHentai, Nhentai, Home, Downloads]
+        [Library, ExHentai, Nhentai, Home, Downloads, Ai]
     );
     assert_eq!(
         menu_order(&[8, 7, 99, 8, 0, 1, 2, 3]),
-        [Nhentai, Home, ExHentai, Library, Downloads]
+        [Nhentai, Home, ExHentai, Library, Downloads, Ai]
+    );
+    assert_eq!(
+        menu_order(&[3, 2, 8, 1, 0]),
+        [Downloads, Ai, Library, Nhentai, ExHentai, Home]
+    );
+    assert_eq!(
+        menu_order(&[11, 0, 1, 8, 2, 3, 11, 7]),
+        [Ai, Home, ExHentai, Nhentai, Library, Downloads]
     );
 }
 
@@ -58,6 +69,7 @@ fn an_older_menu_order_is_kept_and_gains_nhentai_beside_exhentai() {
 fn a_mac_reads_its_own_key_signs() {
     for (written, mac) in [
         ("Ctrl+K", "⌘K"),
+        ("Ctrl+0", "⌘0"),
         ("Ctrl+Shift+F", "⇧⌘F"),
         ("Ctrl+Shift+L", "⌃⌘L"),
         ("F11", "⌃⌘F"),

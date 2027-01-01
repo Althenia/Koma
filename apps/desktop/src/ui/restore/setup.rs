@@ -25,6 +25,11 @@ impl Desk {
     pub(super) fn setup_sheet(&self, cx: &Context<Self>) -> Div {
         let t = self.theme();
         let snap = &self.restore.engine.snapshot;
+        let setup = if snap.setup == SetupView::Ready && !snap.ready_for(&self.restore.wanted) {
+            &SetupView::NotInstalled
+        } else {
+            &snap.setup
+        };
         let mut body = column()
             .child(div().mt(px(6.)).text_color(rgb(t.second)).child(self.tr(
                 "Koma downloads its own tools once into its own folder, then continues the pages you asked for. Nothing else on this computer changes.",
@@ -63,6 +68,7 @@ impl Desk {
                 .map(|f| match f {
                     Feature::Detect => self.tr("Finding censored areas"),
                     Feature::Decensor => self.tr("Rebuilding censored areas"),
+                    Feature::DiffusionCream => self.tr("DiffusionCreamPy · Animagine XL 4.0 Opt"),
                     Feature::Deblur => self.tr("Removing blur"),
                     Feature::Upscale => self.tr("Enlarging 2× and 4×"),
                 })
@@ -82,7 +88,7 @@ impl Desk {
             .child(fact("Free on this disk", bytes(snap.disk.free)));
         facts = facts.child(fact("Graphics", self.device_line()));
         body = body.child(facts);
-        let (line, fraction) = match &snap.setup {
+        let (line, fraction) = match setup {
             SetupView::Working(p) | SetupView::Paused(p) => self.phase_line(p),
             SetupView::Ready => (
                 self.tr("Ready. Your pages continue now.").into(),
@@ -165,7 +171,7 @@ impl Desk {
             }
         }
         let primary = row().w(px(156.)).min_h(px(40.)).flex_none();
-        let primary = match &snap.setup {
+        let primary = match setup {
             SetupView::Ready => primary.child(self.button(
                 cx,
                 "setup-done",
@@ -197,7 +203,7 @@ impl Desk {
             )),
         };
         let mut actions = row().w_full().gap(px(20.)).child(primary);
-        if snap.setup != SetupView::Ready {
+        if *setup != SetupView::Ready {
             actions = actions.child(self.button(
                 cx,
                 "setup-cancel",
@@ -254,7 +260,7 @@ impl Desk {
                     .border_t_1()
                     .border_color(rgb(t.rule))
                     .child(actions)
-                    .when(snap.setup != SetupView::Ready, |d| {
+                    .when(*setup != SetupView::Ready, |d| {
                         d.child(
                             meta(
                                 "You can keep reading while this runs. Downloaded parts are kept if you stop.",

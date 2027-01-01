@@ -123,6 +123,20 @@ impl Desk {
         .detach();
     }
 
+    /// A page-menu detection is intentionally independent of the book's saved recipe.
+    pub(super) fn find_censored_areas(
+        &mut self,
+        page: usize,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.enhance_in_reader(w, cx);
+        if let Some(sheet) = &mut self.restore.sheet {
+            sheet.recipe = Recipe::detect_only();
+            sheet.target = Target::Page(page);
+        }
+    }
+
     /// Opens the enhance sheet for pages of the open book, beside the reader.
     pub(super) fn enhance_in_reader(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let Some(g) = self.active.clone() else {
@@ -533,7 +547,8 @@ impl Desk {
         cx: &mut AsyncApp,
     ) -> Option<bool> {
         let read = probe.clone();
-        let snapshot = cx.background_spawn(async move { read.read() }).await;
+        let wanted = view.update(cx, |s, _| s.restore.wanted.clone()).ok()?;
+        let snapshot = cx.background_spawn(async move { read.read(&wanted) }).await;
         let busy = matches!(snapshot.setup, engine::SetupView::Working(_))
             || matches!(
                 snapshot.repair,
@@ -551,6 +566,7 @@ impl Desk {
                 s.restore.engine.snapshot = snapshot;
                 cx.notify();
             }
+            s.refresh_decensor(cx);
         })
         .ok()?;
         Some(busy)

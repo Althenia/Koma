@@ -60,6 +60,9 @@ impl Default for Context {
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ReconstructSettings {
+    /// Use the reviewed bar and mosaic workflows instead of Auto's MOSS adapter.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub diffusion_cream: bool,
     pub seed: u64,
     pub steps: u32,
     pub context: Context,
@@ -70,6 +73,7 @@ pub struct ReconstructSettings {
 impl Default for ReconstructSettings {
     fn default() -> Self {
         Self {
+            diffusion_cream: false,
             seed: 0,
             steps: 20,
             context: Context::default(),
@@ -170,6 +174,24 @@ impl Recipe {
             deblur: None,
             upscale: None,
         }
+    }
+
+    /// DiffusionCreamPy acts on a submitted mask, without detecting the page again.
+    pub fn decensor(seed: u64) -> Self {
+        Self {
+            reconstruct: Some(ReconstructSettings {
+                diffusion_cream: true,
+                seed,
+                steps: 10,
+                context: Context::Crop { pad: 128 },
+                feather: 4,
+            }),
+            ..Self::none()
+        }
+    }
+
+    pub fn uses_diffusion_cream(&self) -> bool {
+        self.reconstruct.is_some_and(|s| s.diffusion_cream)
     }
 
     /// Detection alone: masks and scores, no pixels change.

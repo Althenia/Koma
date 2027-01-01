@@ -6,6 +6,8 @@ use super::manifest::{Deblurrer, Decensor, Detector, Upscale};
 use serde_json::{Map, Value, json};
 
 pub const DECENSOR: &str = include_str!("../../assets/restore/graphs/decensor.json");
+const BAR: &str = include_str!("../../assets/restore/graphs/cream_bar.json");
+const MOSAIC: &str = include_str!("../../assets/restore/graphs/cream_mosaic.json");
 pub const UPSCALE: &str = include_str!("../../assets/restore/graphs/upscale.json");
 pub const DETECT: &str = include_str!("../../assets/restore/graphs/detect.json");
 pub const DEBLUR: &str = include_str!("../../assets/restore/graphs/deblur.json");
@@ -30,7 +32,7 @@ impl std::fmt::Display for Unfilled {
 /// Replaces each `"$name"` string in `template` with `values[name]`.
 /// Every node class the shipped graphs use; the smoke test requires them all.
 pub fn required_nodes() -> Vec<String> {
-    let mut nodes: Vec<String> = [DECENSOR, UPSCALE, DETECT, DEBLUR]
+    let mut nodes: Vec<String> = [DECENSOR, BAR, MOSAIC, UPSCALE, DETECT, DEBLUR]
         .iter()
         .filter_map(|text| serde_json::from_str::<Map<String, Value>>(text).ok())
         .flat_map(|graph| graph.into_values())
@@ -91,6 +93,30 @@ fn object(value: Value) -> Map<String, Value> {
         Value::Object(map) => map,
         _ => Map::new(),
     }
+}
+
+/// DiffusionCreamPy Bar/Mosaic-CNet++ with Koma's crop and inverse-alpha mask.
+pub fn diffusion_cream(
+    kind: koma_restore::Censor,
+    image: &str,
+    output: &str,
+    seed: u64,
+) -> Result<Value, Unfilled> {
+    let [checkpoint, union] = &*super::manifest::CREAM_MODELS;
+    let template = match kind {
+        koma_restore::Censor::Bar => BAR,
+        koma_restore::Censor::Mosaic => MOSAIC,
+    };
+    fill(
+        template,
+        &object(json!({
+            "checkpoint": checkpoint.artifact.name,
+            "union": union.artifact.name,
+            "image": image,
+            "output": output,
+            "seed": seed,
+        })),
+    )
 }
 
 /// The decensor graph for one input and seed, with the profile's pinned settings.

@@ -106,6 +106,11 @@ enum Install {
 pub enum Work {
     /// MOSS-I2I decensor V2 on a prepared crop; the output has the graph's canvas size.
     Decensor { seed: u64 },
+    /// The prepared crop encodes the selected pixels as inverse alpha.
+    DiffusionCream {
+        seed: u64,
+        kind: koma_restore::Censor,
+    },
     /// Real-CUGAN at 2× or 4×.
     Upscale { scale: u32 },
     /// Censored regions on a whole page. The output is a JSON [`Detection`] with one
@@ -202,6 +207,7 @@ impl Work {
     fn feature(self) -> Feature {
         match self {
             Self::Decensor { .. } => Feature::Decensor,
+            Self::DiffusionCream { .. } => Feature::DiffusionCream,
             Self::Upscale { .. } => Feature::Upscale,
             Self::Detect { .. } => Feature::Detect,
             Self::Deblur { .. } => Feature::Deblur,
@@ -395,10 +401,24 @@ impl Service {
 
     /// License notices for the active runtime manifest, or the target manifest before install.
     pub fn notices(&self) -> Vec<Notice> {
-        self.inner
+        let mut notices = self
+            .inner
             .target()
             .map(|(manifest, _)| manifest.notices)
-            .unwrap_or_else(|_| self.inner.options.manifest.notices.clone())
+            .unwrap_or_else(|_| self.inner.options.manifest.notices.clone());
+        notices.extend([
+            Notice {
+                component: "Animagine XL 4.0 Opt".into(),
+                license: "OpenRAIL++".into(),
+                origin: "https://huggingface.co/cagliostrolab/animagine-xl-4.0".into(),
+            },
+            Notice {
+                component: "ControlNet Union SDXL ProMax".into(),
+                license: "Apache-2.0".into(),
+                origin: "https://huggingface.co/xinsir/controlnet-union-sdxl-1.0".into(),
+            },
+        ]);
+        notices
     }
 
     /// What installing `features` would download and occupy.
@@ -631,7 +651,7 @@ impl Inner {
             Work::Deblur { model } => {
                 (!profile.deblur.iter().any(|d| d.id == model.id())).then(|| model.id())
             }
-            Work::Decensor { .. } | Work::Upscale { .. } => None,
+            Work::Decensor { .. } | Work::DiffusionCream { .. } | Work::Upscale { .. } => None,
         };
         missing.map_or(Ok(()), |id| {
             Err(Issue::new(Fault::NoProfile, format!("no {id} here")))
@@ -1007,14 +1027,25 @@ impl Worker {
         // Base runtime, upscaling and detection first: the device test decides whether
         // the large reconstruction models are worth downloading.
         let mut light = vec![Feature::Upscale];
-        light.extend(
-            wanted
-                .iter()
-                .copied()
-                .filter(|f| !matches!(f, Feature::Decensor | Feature::Upscale)),
-        );
+        light.extend(wanted.iter().copied().filter(|f| {
+            !matches!(
+                f,
+                Feature::Decensor | Feature::DiffusionCream | Feature::Upscale
+            )
+        }));
         let mut result = self.inner.install(&light, Install::Missing);
-        if result.is_ok() && wanted.contains(&Feature::Decensor) {
+        if result.is_ok()
+            && wanted
+                .iter()
+                .any(|f| matches!(f, Feature::Decensor | Feature::DiffusionCream))
+        {
+            if wanted.contains(&Feature::DiffusionCream)
+                && result
+                    .as_ref()
+                    .is_ok_and(|i| !i.features.contains(&Feature::DiffusionCream))
+            {
+                self.stop_runtime(); // Load the extra model paths on the next start.
+            }
             self.inner.refresh_blocker();
             let blocker = self.inner.lock().status.decensor_blocker.clone();
             result = match blocker {
@@ -1036,7 +1067,7 @@ impl Worker {
             .as_ref()
             .is_some_and(|i| i.features.contains(&feature))
         {
-            if feature == Feature::Decensor {
+            if matches!(feature, Feature::Decensor | Feature::DiffusionCream) {
                 self.inner.refresh_blocker();
                 if let Some(fault) = self.inner.lock().status.decensor_blocker.clone() {
                     return Err(fault.into());
@@ -1076,7 +1107,7 @@ impl Worker {
                 _ => {}
             }
             if let Some(fault) = shared.status.decensor_blocker.clone()
-                && feature == Feature::Decensor
+                && matches!(feature, Feature::Decensor | Feature::DiffusionCream)
             {
                 return Err(fault.into());
             }
@@ -1323,6 +1354,9 @@ impl Worker {
                 Work::Decensor { seed } => {
                     let settings = profile.decensor.as_ref().ok_or(Fault::ProcessorOnly)?;
                     graph::decensor(settings, name, name, seed)
+                }
+                Work::DiffusionCream { seed, kind } => {
+                    graph::diffusion_cream(kind, name, name, seed)
                 }
                 Work::Upscale { scale } => {
                     graph::upscale(&profile.upscale, scale, name, name, tile)

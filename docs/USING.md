@@ -2,7 +2,7 @@
 
 ## Find your way around
 
-The top bar holds Home, ExHentai, nhentai, Library, Downloads and Settings.
+The top bar holds Home, ExHentai, nhentai, Library, Downloads, AI and Settings.
 
 - **ExHentai and nhentai** each keep their own tabs, and every tab keeps its own search, filters and page. Type the words you search for and pick the rest from the filter rows. The bar at the bottom turns pages, and ExHentai can also jump to a date.
 - **Library** holds saved books, reading history and folders.
@@ -63,13 +63,17 @@ Koma can find censored areas, rebuild them, remove blur and enlarge pages, all o
 
 **Auto** finds censored areas and rebuilds the ones it is confident about. Turn steps on or off yourself, including **Remove blur**, or choose **Only find censored areas, change no pixels**. Before you start, the sheet shows the steps in order, the page count, the space the results take and the graphics device. **Remember for this book** keeps the recipe for that book; **Use for all books** makes it the default.
 
-The first time, Koma downloads its own runtime and models into its own folder and shows the size, progress, **Pause**, **Resume** and **Stop setup**. You can keep reading. The pages you asked for continue by themselves when setup is done. Downloads lists enhancing work with Pause, Resume, Retry failed, Compare and Stop.
+The first time, Koma downloads its own runtime and models into its own folder and shows the size, progress, **Pause**, **Resume** and **Stop setup**. You can keep reading. The pages you asked for continue by themselves when setup is done. **AI** lists enhancement jobs and their controls. **Downloads** is for transfers.
 
 Rebuilt areas are generated. They approximate what the censor hid and are labeled that way.
 
 ### Compare and correct
 
-Choose **Compare with the original** on a page, or **Compare** in Downloads. Both pictures share one view: drag the split, press F to fit or 1 for actual pixels, scroll with Cmd or Ctrl to zoom, hold Space for the original, press M for the mask. Correct the mask with Add (A), Erase (E), Leave out or take in (X) and Expand (G); undo with Cmd+Z. **Run this area again (R)** makes a new version with the seed shown; pick versions on the right, then **Use this version** (Enter) or **Discard**. **Export…** writes the book in reading order to a new folder or CBZ, each page as its chosen version or its original. **Revert this book to its originals** removes the results; the original files are never changed.
+For a detection-only pass, choose **This page → Find censored areas**. When detections are available, choose **Review** in the **AI** tab or **This page → Review and decensor…** in the reader. Amber marks selected areas. Uncertain bars and mosaics stay out until you choose **Take in**. Correct the mask with Add (A), Erase (E), Leave out or take in (X) and Expand (G); undo with Cmd+Z.
+
+**Decensor (R)** runs the [DiffusionCreamPy](https://github.com/Schwi-AI/DiffusionCreamPy) workflows locally on the selected areas without running detection, deblurring or enlarging again. On first use, Koma needs Animagine XL 4.0 Opt and ControlNet Union SDXL ProMax (9.45 GB together). Matching files can be imported under **Settings → Enhancement**. The generated preview opens in the same view. It is an approximation, not the original hidden detail. A different seed makes another version. **Auto** continues to use MOSS.
+
+To revisit a result, choose **Compare with the original** on a page or **Compare** in **AI**. Drag the split, press F to fit or 1 for actual pixels, scroll with Cmd or Ctrl to zoom, hold Space for the original, press M for the mask. Pick a version, then **Use this version** (Enter) or **Discard**. **Export…** writes the book in reading order to a new folder or CBZ, each page as its chosen version or its original. **Revert this book to its originals** removes the results; the original files are never changed.
 
 The reader shows chosen versions in place of the originals without changing the page order, spreads, direction, bookmarks or your place. **Show enhanced pages** in the book menu switches back to the originals. Settings → Enhancement holds the default recipe, the runtime and models, and the storage limit for previews.
 
@@ -84,6 +88,7 @@ On macOS, use Command for Ctrl, except in Ctrl+Tab. Elsewhere in Koma, Ctrl+Tab 
 | Keys | Action |
 | --- | --- |
 | Ctrl+1 to Ctrl+9 | Home, ExHentai, nhentai, Library, Downloads, History, Read later, Favorites, Settings |
+| Ctrl+0 | AI |
 | Ctrl+O | Import |
 | Ctrl+K / Ctrl+F | Commands / search |
 | Ctrl+B / Ctrl+Shift+F | More filters / saved searches |

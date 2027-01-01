@@ -99,7 +99,11 @@ impl Model for Stand {
         }
         let out = match work {
             Work::Detect => unreachable!(),
-            Work::Reconstruct { .. } => {
+            Work::Reconstruct { .. } | Work::DiffusionCream { .. } => {
+                if matches!(work, Work::DiffusionCream { .. }) {
+                    assert!(picture.pixels().any(|px| px[3] == 0));
+                    assert!(picture.pixels().any(|px| px[3] == 255));
+                }
                 let mut p = picture.clone();
                 p.pixels_mut()
                     .for_each(|px| *px = image::Rgba([128, 128, 128, 255]));
@@ -249,6 +253,7 @@ fn finding_mosaics_alone_runs_detect_only_and_changes_no_pixels() {
         .enqueue(&[("book".into(), vec![1, 2])], &Recipe::detect_only(), None);
     let s = settle(&w.pipeline, all_final);
     assert_eq!((s.batches[0].skipped, s.batches[0].done), (2, 0));
+    assert_eq!(s.batches[0].review_page, None);
     let recorded = w.model.calls.lock().unwrap();
     assert_eq!(recorded.len(), 2);
     assert!(recorded.iter().all(|(work, _, _)| *work == Work::Detect));
@@ -258,6 +263,176 @@ fn finding_mosaics_alone_runs_detect_only_and_changes_no_pixels() {
         w.pipeline.masks("book", 1).is_some(),
         "masks are kept for review"
     );
+}
+
+#[test]
+fn decensor_uses_the_reviewed_detection_even_if_the_editor_changes_while_waiting() {
+    let w = world(&[("book", 2)]);
+    *w.model.detected.lock().unwrap() = vec![
+        ("bar".into(), 0.99, Rect::new(8, 8, 25, 12)),
+        ("mosaic".into(), 0.89, Rect::new(40, 60, 20, 20)),
+    ];
+    w.pipeline
+        .enqueue(&[("book".into(), vec![2])], &Recipe::detect_only(), None);
+    settle(&w.pipeline, all_final);
+    assert_eq!(w.pipeline.snapshot().batches[0].review_page, Some(2));
+    let mut masks = w.pipeline.masks("book", 2).unwrap();
+    let mosaic = masks.pending()[0].id;
+    assert!(masks.edit(koma_restore::MaskEdit::Include(mosaic)));
+    let recipe = koma_desktop::restore_plan::set_seed(&Recipe::none(), 17);
+    let run = || {
+        w.pipeline
+            .rerun_region("book", 2, &masks, &recipe, 17)
+            .unwrap()
+    };
+    w.model
+        .missing
+        .lock()
+        .unwrap()
+        .extend([Op::Detect, Op::Reconstruct]);
+    let id = run();
+    assert_eq!(run(), id, "repeated submission should join the job");
+    let mut later = masks.clone();
+    assert!(later.undo());
+    w.pipeline.save_masks("book", 2, &later).unwrap();
+    w.model.missing.lock().unwrap().remove(&Op::Reconstruct);
+    w.pipeline.resume(2);
+    settle(&w.pipeline, all_final);
+    let v = &w.pipeline.variants("book", 2)[0];
+    let result = image::open(&v.path).unwrap().to_rgb8();
+    assert_eq!(result.get_pixel(15, 12).0, [128; 3]);
+    assert_eq!(result.get_pixel(50, 70).0, [128; 3]);
+    assert_eq!(v.ops, [Op::Reconstruct]);
+    assert!(!v.accepted);
+    assert_eq!(w.pipeline.masks("book", 2).unwrap(), later);
+    assert_eq!(run(), id);
+    assert_eq!(calls(&w), 2, "one detection, one reconstruction");
+    w.pipeline.discard(&v.id).unwrap();
+    assert_ne!(run(), id, "a discarded preview must be rebuildable");
+    settle(&w.pipeline, all_final);
+    assert_eq!(w.pipeline.variants("book", 2)[0].id, v.id);
+    assert_eq!(calls(&w), 3);
+}
+
+#[test]
+fn decensor_refuses_detections_from_a_replaced_page_of_the_same_size() {
+    let w = world(&[("book", 1)]);
+    w.model
+        .detected
+        .lock()
+        .unwrap()
+        .push(("bar".into(), 0.99, Rect::new(8, 8, 30, 8)));
+    w.pipeline
+        .enqueue(&[("book".into(), vec![1])], &Recipe::detect_only(), None);
+    settle(&w.pipeline, all_final);
+    let masks = w.pipeline.masks("book", 1).unwrap();
+    w.pages
+        .lock()
+        .unwrap()
+        .insert(("book".into(), 1), page_png(3));
+    assert!(
+        w.pipeline
+            .rerun_region("book", 1, &masks, &rebuild_only(), 7)
+            .is_err()
+    );
+    w.model.detected.lock().unwrap().clear();
+    w.pipeline
+        .enqueue(&[("book".into(), vec![1])], &Recipe::auto(), None);
+    settle(&w.pipeline, all_final);
+    assert!(w.pipeline.variants("book", 1).is_empty());
+    assert!(w.pipeline.masks("book", 1).unwrap().nothing_accepted());
+    assert_eq!(calls(&w), 2);
+}
+
+#[test]
+fn diffusion_cream_routes_reviewed_bars_and_mosaics_without_redetecting() {
+    use koma_restore::{Censor, JobState, MaskEdit};
+    let mut w = world(&[("book", 1)]);
+    let bar = Rect::new(8, 16, 32, 8);
+    let mosaic = Rect::new(40, 52, 32, 24);
+    *w.model.detected.lock().unwrap() = vec![
+        ("bar".into(), 0.99, bar),
+        ("mosaic".into(), 0.89, mosaic),
+        ("bar".into(), 0.86, Rect::new(6, 100, 20, 10)),
+    ];
+    w.pipeline
+        .enqueue(&[("book".into(), vec![1])], &Recipe::detect_only(), None);
+    settle(&w.pipeline, all_final);
+    let mut masks = w.pipeline.masks("book", 1).unwrap();
+    let id = masks
+        .pending()
+        .iter()
+        .find(|r| r.censor() == Some(Censor::Mosaic))
+        .unwrap()
+        .id;
+    assert!(masks.edit(MaskEdit::Include(id)));
+    let recipe = Recipe::decensor(79);
+    assert_eq!(
+        koma_desktop::restore_plan::features(&recipe),
+        [koma_desktop::restore::Feature::DiffusionCream]
+    );
+    w.model
+        .missing
+        .lock()
+        .unwrap()
+        .extend([Op::Detect, Op::Reconstruct]);
+    let job = w
+        .pipeline
+        .rerun_region("book", 1, &masks, &recipe, 79)
+        .unwrap();
+    assert_eq!(w.pipeline.job_state(job), Some(JobState::Queued));
+    w.pipeline.shutdown();
+    w.model.missing.lock().unwrap().remove(&Op::Reconstruct);
+    let p = Pipeline::open(&w.root, w.model.clone(), source(&w.pages)).unwrap();
+    settle(&p, all_final);
+    let variants = p.variants("book", 1);
+    assert_eq!(variants.len(), 1);
+    assert_eq!(p.snapshot().batches[0].compare_page, Some(1));
+    assert_eq!(
+        p.job_state(job),
+        Some(JobState::Done {
+            variant: variants[0].id.clone()
+        })
+    );
+    assert_eq!(
+        w.model
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|c| c.0)
+            .collect::<Vec<_>>(),
+        [
+            Work::Detect,
+            Work::DiffusionCream {
+                seed: 79,
+                kind: Censor::Bar
+            },
+            Work::DiffusionCream {
+                seed: 79,
+                kind: Censor::Mosaic
+            },
+        ]
+    );
+    let page = image::open(&variants[0].path).unwrap().to_rgb8();
+    let original = image::load_from_memory(&page_png(1)).unwrap().to_rgb8();
+    let footprint = koma_restore::composite::grown(&masks.accepted(), 4);
+    for (x, y, pixel) in page.enumerate_pixels() {
+        if bar.contains(x, y) || mosaic.contains(x, y) {
+            assert_eq!(pixel.0, [128; 3]);
+        } else if !footprint.get(x, y) {
+            assert_eq!(pixel, original.get_pixel(x, y));
+        }
+    }
+    assert_eq!(p.rerun_region("book", 1, &masks, &recipe, 79).unwrap(), job);
+    assert_eq!(calls(&w), 3);
+    for region in &mut masks.detected {
+        region.class = "bar".into();
+    }
+    assert_ne!(p.rerun_region("book", 1, &masks, &recipe, 79).unwrap(), job);
+    settle(&p, all_final);
+    assert_eq!(p.variants("book", 1).len(), 2);
+    assert_eq!(calls(&w), 4);
 }
 
 #[test]
