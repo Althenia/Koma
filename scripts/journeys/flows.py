@@ -12,8 +12,8 @@ from app import KEYS, SIZES, DeadRoute, Releases, Sites, World, bundle, end, pic
 
 ALL = []
 DEBUG = None
-VERSION = "0.4.0-beta.2"
-NEWER = "0.4.0-beta.3"
+VERSION = "0.4.0"
+NEWER = "0.4.1"
 TITLE = 32
 BAR = 68
 NARROW = 1000

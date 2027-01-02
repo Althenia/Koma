@@ -946,7 +946,7 @@ impl Desk {
 
     fn tool_strip(&self, c: &Compare, cx: &Context<Self>) -> Stateful<Div> {
         let t = self.theme();
-        let tool = |id: &'static str, glyph: &'static str, label: &'static str, which: Tool| {
+        let tool = |id: &'static str, icon: Icon, label: &'static str, which: Tool| {
             let on = c.tool == which;
             self.trigger(id, label, cx, move |s, _, _| {
                 if let Some(c) = s.restore.compare.as_mut() {
@@ -964,7 +964,7 @@ impl Desk {
             .text_color(rgb(if on { t.accent } else { t.second }))
             .when(on, |d| d.bg(rgb(t.selected)))
             .hover(move |h| h.bg(rgb(t.hover)))
-            .child(pixel(glyph, 16., 18.))
+            .child(icon.draw(18., if on { t.accent } else { t.second }))
         };
         let can_undo = c.masks.as_ref().is_some_and(PageMasks::can_undo);
         column()
@@ -979,17 +979,22 @@ impl Desk {
             .border_r_1()
             .border_color(rgb(t.rule))
             .bg(rgb(t.ground))
-            .child(tool("compare-move", "✥", "Move (H)", Tool::Move))
-            .child(tool("compare-add", "+", "Add to mask (A)", Tool::Add))
+            .child(tool("compare-move", Icon::Move, "Move (H)", Tool::Move))
+            .child(tool(
+                "compare-add",
+                Icon::Plus,
+                "Add to mask (A)",
+                Tool::Add,
+            ))
             .child(tool(
                 "compare-erase",
-                "−",
+                Icon::Minus,
                 "Erase from mask (E)",
                 Tool::Erase,
             ))
             .child(tool(
                 "compare-exclude",
-                "×",
+                Icon::Exclude,
                 "Leave an area out or take it in (X)",
                 Tool::Exclude,
             ))
@@ -1010,7 +1015,7 @@ impl Desk {
                 .justify_center()
                 .rounded(px(4.))
                 .hover(move |h| h.bg(rgb(t.hover)))
-                .child(pixel("⤢", 16., 18.)),
+                .child(Icon::Expand.draw(18., t.ink)),
             )
             .child(
                 self.trigger(
@@ -1031,7 +1036,7 @@ impl Desk {
                 .rounded(px(4.))
                 .text_color(rgb(if can_undo { t.ink } else { t.third }))
                 .hover(move |h| h.bg(rgb(t.hover)))
-                .child(pixel("↶", 16., 18.)),
+                .child(Icon::Undo.draw(18., if can_undo { t.ink } else { t.third })),
             )
             .child(div().flex_1())
             .child(

@@ -9,7 +9,6 @@ pub(super) struct Form {
     tab: bool,
     icon: QuickIcon,
     error: &'static str,
-    more: Option<String>,
     removing: Option<String>,
     cleared: Option<Vec<Query>>,
 }
@@ -23,7 +22,6 @@ impl Form {
             tab: false,
             icon: QuickIcon::Search,
             error: "",
-            more: None,
             removing: None,
             cleared: None,
         }
@@ -133,7 +131,6 @@ impl Desk {
         form.tab = edit.is_some_and(|item| item.tab);
         form.icon = edit.map_or(QuickIcon::Search, |item| item.icon);
         form.error = "";
-        form.more = None;
         form.name.update(cx, |field, c| field.set(&name, w, c));
         form.name.focus_handle(cx).focus(w, cx);
         if !self.layer_open(SAVED) {
@@ -245,7 +242,6 @@ impl Desk {
         self.sites.news.remove(name);
         self.sites.opened.retain(|_, open| open != name);
         self.sites.form.removing = None;
-        self.sites.form.more = None;
         self.save();
     }
 
@@ -263,8 +259,7 @@ impl Desk {
         let news = self
             .saved_news(&name)
             .map(|news| self.tr("{n} new").replace("{n}", &news.count.to_string()));
-        let more = self.sites.form.more.as_ref() == Some(&name);
-        let (open, key) = (name.clone(), name.clone());
+        let open = name.clone();
         let line = div()
             .flex()
             .items_center()
@@ -298,69 +293,65 @@ impl Desk {
                     news.map(|news| div().flex_shrink_0().text_color(rgb(t.accent)).child(news)),
                 ),
             )
-            .child(self.icon_button(
+            .children(self.saved_row_actions(site, item, cx));
+        column().child(line).into_any_element()
+    }
+
+    /// Edit, reorder and remove, as named icons on the row itself. Removing asks once
+    /// more in words, because it cannot be undone.
+    fn saved_row_actions(
+        &self,
+        site: Site,
+        item: &QuickSearch,
+        cx: &Context<Self>,
+    ) -> Vec<AnyElement> {
+        let name = item.name.clone();
+        let (up, down, gone, edit) = (name.clone(), name.clone(), name.clone(), item.clone());
+        let removing = self.sites.form.removing.as_ref() == Some(&name);
+        let mut actions = vec![
+            self.icon_button(
                 cx,
-                format!("saved-more-{name}"),
-                Icon::More,
-                format!("{} {name}", self.tr("Change")),
-                move |s, _, _| {
-                    let form = &mut s.sites.form;
-                    form.removing = None;
-                    form.more = (!more).then(|| key.clone());
+                format!("saved-edit-{name}"),
+                Icon::Edit,
+                format!("{} {name}", self.tr("Edit")),
+                move |s, w, c| {
+                    s.open_saved_search(&edit.name, w, c);
+                    s.start_form(site, Some(&edit), w, c);
                 },
-            ));
-        let actions = more.then(|| {
-            let removing = self.sites.form.removing.as_ref() == Some(&name);
-            let (up, down, gone, edit) = (name.clone(), name.clone(), name.clone(), item.clone());
-            div()
-                .flex()
-                .flex_wrap()
-                .px(px(18.))
-                .pb(px(6.))
-                .gap_x(px(24.))
-                .child(self.button(
-                    cx,
-                    format!("saved-edit-{name}"),
-                    Quiet,
-                    "Edit",
-                    move |s, w, c| {
-                        s.open_saved_search(&edit.name, w, c);
-                        s.start_form(site, Some(&edit), w, c);
-                    },
-                ))
-                .child(self.button(
-                    cx,
-                    format!("saved-up-{name}"),
-                    Quiet,
-                    "Move up",
-                    move |s, _, _| s.move_saved(&up, true),
-                ))
-                .child(self.button(
-                    cx,
-                    format!("saved-down-{name}"),
-                    Quiet,
-                    "Move down",
-                    move |s, _, _| s.move_saved(&down, false),
-                ))
-                .child(self.button(
-                    cx,
-                    format!("saved-remove-{name}"),
-                    if removing { Danger } else { Quiet },
-                    if removing {
-                        "Remove for good"
-                    } else {
-                        "Remove"
-                    },
-                    move |s, _, _| {
-                        if removing {
-                            s.remove_saved(&gone);
-                        } else {
-                            s.sites.form.removing = Some(gone.clone());
-                        }
-                    },
-                ))
+            ),
+            self.icon_button(
+                cx,
+                format!("saved-up-{name}"),
+                Icon::ArrowUp,
+                format!("{} {name}", self.tr("Move up")),
+                move |s, _, _| s.move_saved(&up, true),
+            ),
+            self.icon_button(
+                cx,
+                format!("saved-down-{name}"),
+                Icon::ArrowDown,
+                format!("{} {name}", self.tr("Move down")),
+                move |s, _, _| s.move_saved(&down, false),
+            ),
+        ];
+        actions.push(if removing {
+            self.button(
+                cx,
+                format!("saved-remove-{name}"),
+                Danger,
+                "Remove for good",
+                move |s, _, _| s.remove_saved(&gone),
+            )
+        } else {
+            self.icon_button(
+                cx,
+                format!("saved-remove-{name}"),
+                Icon::Trash,
+                format!("{} {name}", self.tr("Remove")),
+                move |s, _, _| s.sites.form.removing = Some(gone.clone()),
+            )
         });
-        column().child(line).children(actions).into_any_element()
+        actions
     }
 
     fn form_panel(&self, site: Site, cx: &Context<Self>) -> Div {
@@ -397,8 +388,9 @@ impl Desk {
                     .flex()
                     .items_center()
                     .text_size(px(16.))
-                    .border_b_2()
-                    .border_color(rgb(t.accent))
+                    .px(px(10.))
+                    .rounded(px(4.))
+                    .bg(rgb(t.recess))
                     .child(form.name.clone()),
             )
             .child(
@@ -578,8 +570,6 @@ impl Desk {
             .role(Role::Dialog)
             .aria_label(self.tr("Saved searches"))
             .rounded(px(12.))
-            .border_1()
-            .border_color(rgb(t.rule))
             .overflow_hidden()
             .absolute()
             .top(px(top))

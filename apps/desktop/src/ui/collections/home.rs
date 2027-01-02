@@ -317,96 +317,103 @@ impl Desk {
         }
     }
 
-    fn start_panel(
-        &self,
-        title: &'static str,
-        text: &'static str,
-        size: f32,
-        line: f32,
-        action: AnyElement,
-    ) -> Div {
+    /// The two sites as a pair of quiet entries: which one needs an account and how to
+    /// open it. Shown on the first start and under the shelves of Home.
+    fn source_tiles(&self, cx: &Context<Self>) -> Div {
         let t = self.theme();
-        tone(t, (180., 0.64))
-            .flex()
-            .flex_col()
-            .justify_end()
-            .min_w_0()
-            .p(px(32.))
-            .child(pixel(title, size, line).max_w(px(640.)))
-            .child(
-                div()
-                    .mt(px(12.))
-                    .max_w(px(480.))
-                    .text_size(px(16.))
-                    .line_height(px(24.))
-                    .text_color(rgb(t.second))
-                    .child(self.tr(text)),
-            )
-            .child(div().flex().mt(px(22.)).child(action))
-    }
-
-    fn first_start(&self, cx: &Context<Self>) -> AnyElement {
-        let signed_in = self.settings.signed_in(Site::Ex);
-        let (sign_in, note) = if signed_in {
+        let (sign_in, note) = if self.settings.signed_in(Site::Ex) {
             ("Open ExHentai", "You are signed in.")
         } else {
             ("Sign in", "Sign in once with your E-Hentai account.")
         };
-        let import = self.start_panel(
-            "Your books will start here",
-            "Open a site, or add the books you already have. What you read stays on this page so you can go on with one click.",
-            if self.narrow() { 34. } else { 44. },
-            if self.narrow() { 40. } else { 50. },
-            self.action(
+        let tile = |icon: Icon, name: &'static str, note: &'static str, action: AnyElement| {
+            column()
+                .flex_basis(px(0.))
+                .flex_grow(1.)
+                .min_w(px(240.))
+                .gap(px(8.))
+                .p(px(20.))
+                .rounded(px(4.))
+                .bg(rgb(t.recess))
+                .child(
+                    row()
+                        .gap(px(10.))
+                        .child(icon.draw(18., t.accent))
+                        .child(heading(name, 18.).text_color(rgb(t.ink))),
+                )
+                .child(
+                    div()
+                        .text_size(px(14.))
+                        .line_height(px(20.))
+                        .text_color(rgb(t.second))
+                        .child(self.tr(note)),
+                )
+                .child(div().flex().mt(px(6.)).child(action))
+        };
+        div()
+            .flex()
+            .flex_wrap()
+            .gap(px(16.))
+            .w_full()
+            .child(tile(
+                Icon::Globe,
+                "ExHentai",
+                note,
+                self.button(cx, "start-exhentai", Secondary, sign_in, |s, w, c| {
+                    s.visit(1, w, c)
+                }),
+            ))
+            .child(tile(
+                Icon::Compass,
+                "nhentai",
+                "No account needed to search and read.",
+                self.button(cx, "start-nhentai", Secondary, "Open nhentai", |s, w, c| {
+                    s.visit(8, w, c)
+                }),
+            ))
+    }
+
+    fn first_start(&self, cx: &Context<Self>) -> AnyElement {
+        let t = self.theme();
+        let narrow = self.narrow();
+        let page = column()
+            .w_full()
+            .max_w(px(1280.))
+            .px(px(self.pad()))
+            .pt(px(if narrow { 40. } else { 72. }))
+            .pb(px(40.))
+            .gap(px(12.))
+            .child(
+                pixel(
+                    "Your books will start here",
+                    if narrow { 34. } else { 44. },
+                    if narrow { 40. } else { 50. },
+                )
+                .max_w(px(720.)),
+            )
+            .child(
+                div()
+                    .max_w(px(560.))
+                    .text_size(px(16.))
+                    .line_height(px(24.))
+                    .text_color(rgb(t.second))
+                    .child(self.tr("Open a site, or add the books you already have. What you read stays on this page so you can go on with one click.")),
+            )
+            .child(div().flex().mt(px(12.)).child(self.action(
                 cx,
                 "start-import",
                 Primary,
                 Icon::Plus,
                 "Import folders or ZIP files",
                 |s, w, c| s.visit(9, w, c),
-            ),
-        );
-        let exhentai = self.start_panel(
-            "ExHentai",
-            note,
-            28.,
-            34.,
-            self.button(cx, "start-exhentai", Primary, sign_in, |s, w, c| {
-                s.visit(1, w, c)
-            }),
-        );
-        let nhentai = self.start_panel(
-            "nhentai",
-            "No account needed to search and read.",
-            28.,
-            34.,
-            self.button(cx, "start-nhentai", Primary, "Open nhentai", |s, w, c| {
-                s.visit(8, w, c)
-            }),
-        );
+            )))
+            .child(self.rack_section_head("home-head-sources", "From your sources", None))
+            .child(self.source_tiles(cx));
         div()
             .id("first-start")
             .size_full()
             .overflow_y_scroll()
-            .px(px(self.pad()))
-            .child(
-                div()
-                    .flex()
-                    .gap(px(8.))
-                    .w_full()
-                    .h_full()
-                    .min_h(px(520.))
-                    .pb(px(40.))
-                    .child(import.flex_basis(px(0.)).flex_grow(1.62))
-                    .child(
-                        column()
-                            .flex_basis(px(0.))
-                            .flex_grow(1.)
-                            .gap(px(8.))
-                            .child(exhentai.flex_1())
-                            .child(nhentai.flex_1()),
-                    ),
-            )
+            .child(div().flex().justify_center().w_full().child(page))
             .into_any_element()
     }
 
@@ -525,6 +532,9 @@ impl Desk {
                 .child(self.rack_section_head("home-head-library", "Your library", Some(all_btn)))
                 .child(self.home_rack(&indices, cx));
         }
+        inner = inner
+            .child(self.rack_section_head("home-head-sources", "From your sources", None))
+            .child(self.source_tiles(cx));
         body = body.child(div().w_full().flex().justify_center().child(inner));
         div()
             .id("home-scroll")
@@ -578,14 +588,16 @@ impl Desk {
         let lang = self.language_text(g).map(str::to_owned);
         let pages_label = (g.pages > 0).then(|| self.count_text(g.pages, "1 page", "{n} pages"));
         let hero_img = (!self.lib.hide_covers && !self.lib.no_images)
-            .then(|| self.picture_at(g, 0, (self.viewport.0 * 0.72).max(400.)))
+            .then(|| self.picture_at(g, 0, self.viewport.0.max(400.)))
             .flatten();
+        // The picture spans the whole band, so no hard edge of it can show as a dark
+        // stripe; the scrims alone keep the words readable.
         let pano = div()
             .absolute()
             .top_0()
             .right_0()
             .bottom_0()
-            .w(relative(if narrow { 1.0 } else { 0.72 }))
+            .w_full()
             .overflow_hidden()
             .bg(rgb(t.ground))
             .children(hero_img.map(|image| img(image).size_full().object_fit(ObjectFit::Cover)));
@@ -683,12 +695,10 @@ impl Desk {
             .px(px(18.))
             .gap(px(8.))
             .rounded(px(9.))
-            .bg(rgb(t.raised))
-            .border_1()
-            .border_color(rgb(t.rule))
+            .bg(rgb(t.hover))
             .text_color(rgb(t.ink))
             .font_weight(FontWeight::SEMIBOLD)
-            .hover(move |h| h.bg(rgb(t.hover)))
+            .hover(move |h| h.bg(rgb(t.selected)))
             .child(self.tr("Book details"))
             .child(Icon::Right.draw(15., t.second));
         let actions = div()
@@ -781,7 +791,8 @@ impl Desk {
     fn home_rack(&self, indices: &[usize], cx: &Context<Self>) -> AnyElement {
         let t = self.theme();
         let pad = self.pad();
-        let width = (self.viewport.0 - 2. * pad).min(1280.);
+        // The rows sit in a column of at most 1280 px that keeps the gutter inside it.
+        let width = self.viewport.0.min(1280.) - 2. * pad;
         let dense = self.lib.density == Density::Small;
         let cols = if dense {
             if width >= 1100. {

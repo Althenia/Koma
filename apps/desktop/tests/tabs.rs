@@ -526,3 +526,41 @@ fn forgetting_a_site_clears_every_tab_but_keeps_their_searches() {
     c.select_tab(site, 0);
     assert!(c.wake(site).is_some());
 }
+
+fn rust_sources(folder: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+    for entry in std::fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            rust_sources(&path, found);
+        } else if path.extension().is_some_and(|ext| ext == "rs") {
+            found.push(path);
+        }
+    }
+}
+
+/// Closing a tab with motion on starts its closing animation from the click. GPUI's
+/// `Window::request_animation_frame` reads the view being drawn and panics outside
+/// a draw, so no handler may call it; frames are asked for with `on_next_frame`.
+#[test]
+fn no_code_asks_gpui_for_a_frame_outside_a_draw() {
+    let mut files = Vec::new();
+    rust_sources(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+        &mut files,
+    );
+    assert!(files.len() > 10, "{} source files", files.len());
+    let mut calls = Vec::new();
+    for file in files {
+        let source = std::fs::read_to_string(&file).unwrap();
+        for (line, text) in source.lines().enumerate() {
+            let code = text.split("//").next().unwrap_or_default();
+            if code.contains(".request_animation_frame(") {
+                calls.push(format!("{}:{}", file.display(), line + 1));
+            }
+        }
+    }
+    assert!(
+        calls.is_empty(),
+        "request_animation_frame called at {calls:?}"
+    );
+}

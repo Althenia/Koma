@@ -25,6 +25,7 @@ use ureq::{
 };
 
 mod interrupt;
+mod lookup;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(windows)]
@@ -199,10 +200,45 @@ pub fn validate(p: &ConnectionOptions) -> Result<()> {
     Ok(())
 }
 
-#[derive(Debug)]
 struct Routes {
     hosts: BTreeMap<String, IpAddr>,
     blocked: bool,
+    /// Asks a public resolver when the system cannot find a provider; only for a
+    /// direct connection, so a proxy keeps doing its own lookups.
+    fallback: Option<lookup::Lookup>,
+}
+
+impl std::fmt::Debug for Routes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Routes")
+            .field("hosts", &self.hosts)
+            .field("blocked", &self.blocked)
+            .field("fallback", &self.fallback.is_some())
+            .finish()
+    }
+}
+
+impl Routes {
+    fn recover(
+        &self,
+        host: Option<&str>,
+        port: u16,
+        failed: ureq::Error,
+    ) -> Result<ResolvedSocketAddrs, ureq::Error> {
+        let (Some(lookup), Some(host)) = (self.fallback, host) else {
+            return Err(failed);
+        };
+        if !PROVIDERS.contains(&host) {
+            return Err(failed);
+        }
+        let mut out = self.empty();
+        for ip in lookup(host) {
+            if out.try_push(SocketAddr::new(ip, port)).is_err() {
+                break;
+            }
+        }
+        if out.is_empty() { Err(failed) } else { Ok(out) }
+    }
 }
 
 impl Resolver for Routes {
@@ -220,7 +256,9 @@ impl Resolver for Routes {
             out.push(SocketAddr::new(*ip, uri.port_u16().unwrap_or(443)));
             return Ok(out);
         }
-        DefaultResolver::default().resolve(uri, config, timeout)
+        DefaultResolver::default()
+            .resolve(uri, config, timeout)
+            .or_else(|failed| self.recover(uri.host(), uri.port_u16().unwrap_or(443), failed))
     }
 }
 
@@ -413,6 +451,7 @@ struct Active {
 
 impl Active {
     fn new(p: &ConnectionOptions, proxy: Option<Proxy>, blocked: bool) -> Self {
+        let direct = proxy.is_none();
         let connect = Duration::from_secs(p.connect_seconds.into());
         let receive = Duration::from_secs(p.receive_seconds.into());
         let config = requests()
@@ -450,6 +489,7 @@ impl Active {
             Routes {
                 hosts: p.hosts.clone(),
                 blocked,
+                fallback: direct.then_some(lookup::public as lookup::Lookup),
             },
         );
         Self {

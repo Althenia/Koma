@@ -348,7 +348,6 @@ impl Desk {
         let height = (width * 1.416).round();
         let dark = t.is_dark();
         let spine_edge = if dark { 0xd5c8af } else { 0xb5a486 };
-        let rim = rgba(if dark { 0xffffff38 } else { 0x0000001e });
         let deep = if dark { 0x050908b8 } else { 0x1a1e1c4a };
         let soft = if dark { 0x080b0978 } else { 0x1a1e1c28 };
         self.covers
@@ -360,8 +359,6 @@ impl Desk {
             .overflow_hidden()
             .rounded(px(6.))
             .bg(rgb(t.raised))
-            .border_1()
-            .border_color(rim)
             .shadow(vec![
                 BoxShadow::new(px(6.), px(14.), rgba(deep).into()).blur_radius(px(20.)),
                 BoxShadow::new(px(12.), px(26.), rgba(soft).into()).blur_radius(px(34.)),

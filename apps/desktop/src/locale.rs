@@ -1734,6 +1734,7 @@ labels! {
     "Sign in once with your E-Hentai account." => ["用你的 E-Hentai 账户登录一次即可。", "用你的 E-Hentai 帳號登入一次即可。", "E-Hentai 계정으로 한 번만 로그인하세요.", "Entre uma vez com sua conta E-Hentai.", "Войдите один раз через учётную запись E-Hentai."],
     "Your books will start here" => ["你的书将从这里开始", "你的書將從這裡開始", "책이 여기에서 시작됩니다", "Seus livros começam aqui", "Здесь появятся ваши книги"],
     "Open a site, or add the books you already have. What you read stays on this page so you can go on with one click." => ["打开一个网站，或添加你已有的书。读过的内容留在此页，一点即可继续。", "開啟一個網站，或加入你已有的書。讀過的內容留在此頁，一點即可繼續。", "사이트를 열거나 가진 책을 추가하세요. 읽던 것은 여기에 남아 한 번에 이어 읽습니다.", "Abra um site ou adicione seus livros. O que você lê fica aqui para continuar com um clique.", "Откройте сайт или добавьте свои книги. Прочитанное остаётся здесь, и продолжить можно одним нажатием."],
+    "From your sources" => ["来自你的来源", "來自你的來源", "내 소스에서", "Das suas fontes", "Из ваших источников"],
     "No account needed to search and read." => ["搜索和阅读无需账户。", "搜尋與閱讀不需帳號。", "검색과 읽기에는 계정이 필요 없습니다.", "Não precisa de conta para buscar e ler.", "Для поиска и чтения учётная запись не нужна."],
     "{n} books open" => ["{n} 本书打开中", "{n} 本書開啟中", "열린 책 {n}권", "{n} livros abertos", "Открытых книг: {n}"],
     "Columns" => ["列数", "欄數", "열", "Colunas", "Столбцы"],

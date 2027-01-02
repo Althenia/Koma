@@ -4,6 +4,7 @@ One page per version, newest first.
 
 | Version | Status |
 | --- | --- |
+| [v0.4.0](v0.4.0.md) | Release |
 | [v0.4.0-beta.2](v0.4.0-beta.2.md) | Pre-release |
 | [v0.4.0-beta.1](v0.4.0-beta.1.md) | Pre-release |
 | [v0.4.0-alpha.7](v0.4.0-alpha.7.md) | Pre-release |

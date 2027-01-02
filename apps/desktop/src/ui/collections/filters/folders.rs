@@ -265,9 +265,7 @@ impl Desk {
                         .flex()
                         .items_center()
                         .rounded(px(10.))
-                        .bg(rgb(t.ground))
-                        .border_1()
-                        .border_color(rgb(t.edge))
+                        .bg(rgb(t.recess))
                         .text_size(px(15.))
                         .child(s.name.clone()),
                 )
@@ -413,9 +411,7 @@ impl Desk {
                 .p(px(8.))
                 .gap(px(10.))
                 .rounded(px(10.))
-                .bg(rgb(t.ground))
-                .border_1()
-                .border_color(rgb(t.rule))
+                .bg(rgb(t.recess))
                 .aria_label(label)
                 .drag_over::<DraggedBook>(move |style, _, _, _| {
                     style.border_color(rgb(t.accent)).bg(rgb(t.hover))

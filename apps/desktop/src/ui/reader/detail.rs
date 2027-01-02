@@ -898,17 +898,15 @@ impl Desk {
     ) -> AnyElement {
         let t = self.theme();
         let label = local_label(label, cx);
-        let (ink, bg, hover, border) = match kind {
+        let (ink, bg, hover) = match kind {
             ButtonKind::Primary => (
                 t.on_accent,
                 t.accent,
                 koma_desktop::theme::mix(t.accent, t.ink, 0.16),
-                t.accent,
             ),
-            ButtonKind::Secondary => (t.ink, t.raised, t.hover, t.rule),
-            ButtonKind::Accent => (t.accent, t.raised, t.hover, t.rule),
-            ButtonKind::Selected => (t.accent, t.selected, t.hover, t.accent),
-            _ => (t.ink, t.raised, t.hover, t.rule),
+            ButtonKind::Accent => (t.accent, t.hover, t.selected),
+            ButtonKind::Selected => (t.accent, t.selected, t.hover),
+            _ => (t.ink, t.hover, t.selected),
         };
         let (drop, blur, shade) = if t.is_dark() {
             (4., 12., 0x04070670)
@@ -926,9 +924,6 @@ impl Desk {
             .font_weight(FontWeight::SEMIBOLD)
             .bg(rgb(bg))
             .text_color(rgb(ink))
-            .when(kind != ButtonKind::Primary, |d| {
-                d.border_1().border_color(rgb(border))
-            })
             .shadow(vec![
                 BoxShadow::new(px(0.), px(drop), rgba(shade).into()).blur_radius(px(blur)),
             ])
@@ -1232,13 +1227,23 @@ impl Desk {
                 .role(Role::Tab)
                 .aria_selected(on)
                 .flex_none()
+                .relative()
                 .py(px(9.))
-                .border_b_2()
-                .border_color(if on { rgb(t.accent) } else { rgba(0) })
                 .when(on, |d| d.aria_description(self.tr("Chosen")))
+                // A drawn line, not the border: the border is the keyboard focus
+                // ring, and its colour would box the chosen tab on every side.
                 .when(on, |d| {
                     d.text_color(rgb(t.accent))
                         .font_weight(FontWeight::SEMIBOLD)
+                        .child(
+                            div()
+                                .absolute()
+                                .bottom_0()
+                                .left_0()
+                                .right_0()
+                                .h(px(2.))
+                                .bg(rgb(t.accent)),
+                        )
                 })
                 .child(label),
             );
@@ -1372,8 +1377,6 @@ impl Desk {
                         .h(px(height))
                         .rounded(px(4.))
                         .overflow_hidden()
-                        .border_1()
-                        .border_color(rgb(t.rule))
                         .shadow(vec![
                             BoxShadow::new(px(6.), px(drop), rgba(shade).into())
                                 .blur_radius(px(blur)),
@@ -1619,7 +1622,17 @@ impl Desk {
             .text_color(rgb(tag_color(&tag.kind, t)))
             .when(active, |d| d.font_weight(FontWeight::SEMIBOLD))
             .when(excluded, |d| d.line_through())
-            .when_some(watch, |d, color| d.border_b_2().border_color(rgb(color)))
+            .when_some(watch, |d, color| {
+                d.relative().child(
+                    div()
+                        .absolute()
+                        .bottom_0()
+                        .left_0()
+                        .right_0()
+                        .h(px(2.))
+                        .bg(rgb(color)),
+                )
+            })
             .hover(move |d| d.bg(rgb(t.hover)))
             .on_aux_click(cx.listener(move |s, e: &ClickEvent, w, c| {
                 if e.is_middle_click() {
@@ -1750,8 +1763,7 @@ impl Desk {
             .justify_center()
             .rounded(px(6.))
             .overflow_hidden()
-            .border(px(if current { 2. } else { 1. }))
-            .border_color(rgb(if current { t.accent } else { t.rule }))
+            .when(current, |d| d.border_2().border_color(rgb(t.accent)))
             .bg(rgb(t.recess));
         let mut failed = false;
         if !self.lib.hide_covers && self.image_policy(g, p) == ImageAccess::Open {

@@ -269,9 +269,14 @@ impl Desk {
         }
     }
 
+    /// Ask for one more frame. Callable from render and from event handlers alike:
+    /// `Window::request_animation_frame` reads the view being drawn, which does not
+    /// exist while a click or key is handled, so closing a tab with motion on ended
+    /// the program.
     pub(super) fn animation_frame(&self, w: &mut Window, cx: &mut Context<Self>) {
         let Some(delay) = self.lib.maintenance.frames.interval() else {
-            w.request_animation_frame();
+            let view = cx.entity_id();
+            w.on_next_frame(move |_, cx| cx.notify(view));
             return;
         };
         if self.maintenance.frame_pending.replace(true) {
@@ -906,9 +911,7 @@ impl Desk {
                     .py(px(6.))
                     .mb(px(18.))
                     .rounded(px(12.))
-                    .bg(rgb(t.raised))
-                    .border_1()
-                    .border_color(rgb(t.rule))
+                    .bg(rgb(t.recess))
                     .child(setting_row(
                         format!("Koma {VERSION}"),
                         answer,

@@ -181,7 +181,7 @@ The handoff adds the following flows. The owner also requires “Library must su
 |---|---|
 | H09, H15 | Incoming gallery links use `koma-gallery:` or explicit Open. The reader is a Windows Share **source** for the selected bitmap, not a registered Share target for incoming galleries.[^instance][^setup][^share] |
 | H21 | Windows can fetch an online-only snapshot for review. A local write or deletion does not prove propagation to another device. Check the sync provider separately.[^sync] |
-| H23 | Direct mode accepts manual addresses or a local UTF-8 hosts file. Import takes a snapshot. Cancel interrupts a pending read; DNS and new connections remain subject to timeouts.[^routes][^interrupt] |
+| H23 | Direct mode accepts manual addresses or a local UTF-8 hosts file. Import takes a snapshot. Without them, a listed provider that system DNS cannot find is looked up through DNS over HTTPS at 1.1.1.1, then 8.8.8.8. Cancel interrupts a pending read; DNS and new connections remain subject to timeouts.[^routes][^interrupt] |
 
 ### Provider and coverage boundaries
 

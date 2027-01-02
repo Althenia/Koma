@@ -9,29 +9,31 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Althenia/Koma/releases/tag/v0.4.0-beta.2"><strong>Download the beta</strong></a> ·
+  <a href="https://github.com/Althenia/Koma/releases/tag/v0.4.0"><strong>Download Koma 0.4.0</strong></a> ·
   <a href="docs/USING.md">Reader guide</a> ·
   <a href="docs/release/README.md">Release notes</a>
 </p>
 
-![Koma in single-page mode with the first page of Pepper and Carrot open and three page thumbnails below](docs/design/restoration/native/windows-reimported-reader-dark.jpg)
+![Koma Home in the dark theme: the book being read, Pepper&Carrot episode 6, spans the window above a row of library covers](docs/design/readme/home-dark.jpg)
 
-*Reader in Koma 0.4.0-alpha.5. Adapted pages from [Pepper&Carrot](https://www.peppercarrot.com/) by David Revoy, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).*
+*Home in Koma 0.4.0 on macOS. Pages from [Pepper&Carrot](https://www.peppercarrot.com/) by David Revoy, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).*
 
 ## Read your first book
 
-**[Koma 0.4.0-beta.2](https://github.com/Althenia/Koma/releases/tag/v0.4.0-beta.2)** is a pre-release. Windows builds are unsigned. The Mac app is ad hoc signed but not notarized. [Check the download](docs/INSTALL-GUIDE.md#check-the-download) against `SHA256SUMS.txt` before opening it. If you use 0.3.0, [back up your library and upgrade manually](docs/INSTALL-GUIDE.md#upgrade-from-030).
+**[Koma 0.4.0](https://github.com/Althenia/Koma/releases/tag/v0.4.0)** is the current release. Windows builds are unsigned. The Mac app is ad hoc signed but not notarized. [Check the download](docs/INSTALL-GUIDE.md#check-the-download) against `SHA256SUMS.txt` before opening it. If you use 0.3.0, [back up your library and upgrade manually](docs/INSTALL-GUIDE.md#upgrade-from-030).
 
 | System | Download and install |
 | --- | --- |
-| Windows 10 or 11 (x64) | Run `Koma-Setup-0.4.0-beta.2-x64.exe`. For a portable copy, extract all of `Koma-x64.zip` and open `Koma.exe`. |
-| macOS 13 or later (Apple silicon) | Open `Koma-0.4.0-beta.2-arm64.dmg` and drag Koma to Applications. |
+| Windows 10 or 11 (x64) | Run `Koma-Setup-0.4.0-x64.exe`. For a portable copy, extract all of `Koma-x64.zip` and open `Koma.exe`. |
+| macOS 13 or later (Apple silicon) | Open `Koma-0.4.0-arm64.dmg` and drag Koma to Applications. |
 
 1. Open Koma and drop a folder of images, a ZIP or a CBZ onto the window. No account is needed for local books.
 2. Check the covers and titles. Leave the files where they are or copy them into Koma’s folder.
 3. In **Library**, select a cover and press **Space** to read. Turn pages with the arrow keys. Press **S** to switch between one page and a spread.
 
 ## Keep your collection together
+
+![Koma reading Pepper&Carrot episode 6 as a two-page spread with the controls hidden](docs/design/readme/reader-dark.jpg)
 
 - **Organize books in place.** Import a whole folder tree, change a cover and filter your shelves by tag.
 - **Read right to left or left to right.** A wide illustration fills the spread on its own. The next two pages pair up again.

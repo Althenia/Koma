@@ -265,8 +265,6 @@ impl Desk {
                 let panel = self
                     .popover(Some(width), self.menu(cx, format!("{id}-menu"), items))
                     .rounded(px(12.))
-                    .border_1()
-                    .border_color(rgb(self.theme().rule))
                     .overflow_hidden();
                 let anchor = if right {
                     anchored().anchor(Anchor::TopRight)
@@ -826,9 +824,8 @@ impl Desk {
                     .flex_col()
                     .items_center()
                     .justify_center()
-                    .border(px(1.5))
-                    .border_dashed()
-                    .border_color(rgb(t.edge))
+                    .rounded(px(4.))
+                    .bg(rgb(t.recess))
                     .text_color(rgb(t.second))
                     .drag_over::<ExternalPaths>(move |d, _, _, _| d.border_color(rgb(t.accent)))
                     .on_drop(cx.listener(|s, paths: &ExternalPaths, _, c| {

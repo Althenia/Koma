@@ -69,6 +69,13 @@ icons! {
     Eye => r"M2 12Q12 -2 22 12 12 26 2 12ZM15 12A3 3 0 1 1 9 12 3 3 0 1 1 15 12Z",
     Info => r"M21 12A9 9 0 1 1 3 12 9 9 0 1 1 21 12ZM12 11V17M12 7V8",
     Star => r"M12 3.5L14.6 9.1L20.6 9.8L16.1 13.9L17.3 19.9L12 16.9L6.7 19.9L7.9 13.9L3.4 9.8L9.4 9.1Z",
+    Edit => r"M4 20H8L19 9 15 5 4 16ZM13.5 6.5 17.5 10.5",
+    ArrowUp => r"M12 19V5M6 11 12 5 18 11",
+    ArrowDown => r"M12 5V19M6 13 12 19 18 13",
+    Move => r"M12 3V21M3 12H21M9 6 12 3 15 6M9 18 12 21 15 18M6 9 3 12 6 15M18 9 21 12 18 15",
+    Expand => r"M4 9V4H9M20 9V4H15M4 15V20H9M20 15V20H15",
+    Undo => r"M9 14 4 9 9 4M4 9H15A5 5 0 0 1 15 19H12",
+    Exclude => r"M21 12A9 9 0 1 1 3 12 9 9 0 1 1 21 12ZM5.6 5.6 18.4 18.4",
 }
 
 #[derive(IntoElement)]
@@ -850,14 +857,18 @@ impl Desk {
                 } else {
                     d.gap(px(8.))
                         .when(kind == ButtonKind::Secondary, |d| {
-                            d.mx_0()
-                                .px(px(12.))
-                                .bg(rgb(t.raised))
-                                .border_1()
-                                .border_color(rgb(t.rule))
+                            d.mx_0().px(px(12.)).bg(rgb(t.hover))
                         })
                         .when(kind == ButtonKind::Selected, |d| d.bg(rgb(t.hover)))
-                        .hover(move |h| h.bg(rgb(t.hover)))
+                        .hover(move |h| {
+                            h.bg(rgb(
+                                if matches!(kind, ButtonKind::Secondary | ButtonKind::Selected) {
+                                    t.selected
+                                } else {
+                                    t.hover
+                                },
+                            ))
+                        })
                 }
             })
             .children(icon.map(|icon| {
@@ -1358,49 +1369,40 @@ impl Desk {
         actions: Vec<AnyElement>,
     ) -> AnyElement {
         let t = self.theme();
+        // The words and actions sit at the top of the place, never below a filler that
+        // can grow past the window: a failed site must say so where it can be read.
         div()
             .flex()
-            .flex_1()
+            .flex_col()
+            .items_center()
             .w_full()
-            .min_h(px(360.))
-            .gap(px(8.))
-            .pt(px(12.))
-            .when(!self.narrow(), |d| {
-                d.child(tone(t, (200., 0.88)).flex_basis(px(0.)).flex_grow(1.))
-            })
+            .pt(px(if self.narrow() { 48. } else { 88. }))
+            .pb(px(48.))
+            .px(px(24.))
+            .child(pixel(title, 28., 34.).max_w(px(640.)).text_center())
             .child(
-                tone(t, (180., 0.46))
-                    .flex_basis(px(0.))
-                    .flex_grow(1.45)
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .justify_end()
-                    .p(px(if self.narrow() { 24. } else { 40. }))
-                    .child(pixel(title, 38., 46.).max_w(px(640.)))
-                    .child(
-                        div()
-                            .mt(px(14.))
-                            .max_w(px(560.))
-                            .text_size(px(16.))
-                            .line_height(px(24.))
-                            .text_color(rgb(t.second))
-                            .child(caption(text)),
-                    )
-                    .children(extra)
-                    .when(!actions.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .items_center()
-                                .mt(px(24.))
-                                .gap_x(px(26.))
-                                .gap_y(px(8.))
-                                .children(actions),
-                        )
-                    }),
+                div()
+                    .mt(px(12.))
+                    .max_w(px(560.))
+                    .text_size(px(15.))
+                    .line_height(px(22.))
+                    .text_center()
+                    .text_color(rgb(t.second))
+                    .child(caption(text)),
             )
+            .children(extra)
+            .when(!actions.is_empty(), |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .justify_center()
+                        .items_center()
+                        .mt(px(24.))
+                        .gap(px(10.))
+                        .children(actions),
+                )
+            })
             .into_any_element()
     }
     pub(super) fn pager(

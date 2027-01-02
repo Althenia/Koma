@@ -974,13 +974,11 @@ impl Desk {
             });
         let zoom_control = row()
             .gap(px(6.))
-            .child(self.button(
-                cx,
-                "reader-zoom-out",
-                ButtonKind::Secondary,
-                "−",
-                |s, _, _| s.zoom(s.reader.zoom - 0.25),
-            ))
+            .child(
+                self.icon_button(cx, "reader-zoom-out", Icon::Minus, "Zoom out", |s, _, _| {
+                    s.zoom(s.reader.zoom - 0.25)
+                }),
+            )
             .child(
                 div()
                     .min_w(px(48.))
@@ -988,13 +986,11 @@ impl Desk {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(format!("{zoom_pct}%")),
             )
-            .child(self.button(
-                cx,
-                "reader-zoom-in",
-                ButtonKind::Secondary,
-                "+",
-                |s, _, _| s.zoom(s.reader.zoom + 0.25),
-            ))
+            .child(
+                self.icon_button(cx, "reader-zoom-in", Icon::Plus, "Zoom in", |s, _, _| {
+                    s.zoom(s.reader.zoom + 0.25)
+                }),
+            )
             .child(self.button(
                 cx,
                 "reader-zoom-reset",
